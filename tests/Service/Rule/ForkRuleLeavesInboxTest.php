@@ -13,14 +13,14 @@ use App\Entity\Mail\Message;
 use App\Entity\Rule\MailRule;
 use App\Entity\User\User;
 use App\Infrastructure\Messaging\Message\ApplyImapFlagsMessage;
-use App\Jmap\State\ChangeLogRepository;
+use App\Repository\Jmap\ChangeLog\ChangeLogRepository;
 use App\Jmap\State\StateManager;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Label\LabelBindingRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\InboxCategoryRepository;
-use App\Repository\Mail\MailboxRepository;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Label\LabelBinding\LabelBindingRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\InboxCategory\InboxCategoryRepository;
+use App\Repository\Mail\Mailbox\MailboxRepository;
+use App\Repository\Mail\Message\MessageImapRepository;
 use App\Service\Graph\GraphLabelPolicy;
 use App\Service\Label\LabelChangePropagator;
 use App\Service\Label\LabelResolver;
@@ -167,7 +167,7 @@ final class ForkRuleLeavesInboxTest extends TestCase
         $executor = new RuleActionExecutor(
             $labels,
             $resolver,
-            new LabelChangePropagator($bus, $this->createStub(MailboxRepository::class), $labels, new GraphLabelPolicy(), new NullLogger(), $this->createStub(MessageRepository::class), $resolver),
+            new LabelChangePropagator($bus, $this->createStub(MailboxRepository::class), $labels, new GraphLabelPolicy(), new NullLogger(), $this->createStub(MessageImapRepository::class), $resolver),
             new ThreadLabelSynchronizer($entityManager),
             $this->createStub(IntegrationRepository::class),
             $bus,

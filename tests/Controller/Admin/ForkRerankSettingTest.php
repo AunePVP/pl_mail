@@ -6,7 +6,7 @@ namespace App\Tests\Controller\Admin;
 
 use App\Entity\User\User;
 use App\Repository\Fork\ForkAiOptionsRepository;
-use App\Repository\User\UserRepository;
+use App\Repository\User\User\UserRepository;
 use App\Service\Fork\Search\ForkReranker;
 use Doctrine\DBAL\Connection;
 use Psr\Log\NullLogger;
