@@ -18,6 +18,8 @@ use App\Repository\Fork\ForkMessageProjectRepository;
 use App\Repository\Label\LabelBinding\LabelBindingRepository;
 use App\Repository\Mail\Message\MessageJmapRepository;
 use App\Service\Mail\ReplyFromResolver;
+use App\Service\Mail\SenderPicture\SenderPictures;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 /**
  * "Email/get" (RFC 8621 §4.2).
@@ -52,6 +54,19 @@ use App\Service\Mail\ReplyFromResolver;
  * something it does not read. A server that predates the property ignores the
  * name, as it ignores any it does not know, so a client asks unconditionally
  * and treats absent as null.
+ *
+ * A SECOND ONE: `senderPicture` (#639)
+ *
+ * The picture the web shows beside this Email's sender, as a path on this
+ * server under `/jmap/sender-picture/`, fetched with the same token as every
+ * other JMAP request — or null for initials. The same choice the web makes,
+ * from the same service (SenderPictures): another user's profile picture, a
+ * contact's photo, then what the background lookups found and this user
+ * allows. The path changes whenever the picture does, so a client may cache
+ * the bytes by path for as long as it likes.
+ *
+ * Only when asked for by name, like `replyFrom`: it costs a query per source
+ * per call, and a client that does not draw it should not pay for it.
  */
 final class EmailGetMethod implements JmapMethod
 {
@@ -62,6 +77,9 @@ final class EmailGetMethod implements JmapMethod
 
     /** The property name; see the class docblock. */
     private const string REPLY_FROM = 'replyFrom';
+
+    /** The property name; see the class docblock. */
+    private const string SENDER_PICTURE = 'senderPicture';
 
     /**
      * FORK (FORK.md): Projektakte's project for this mail — null, or
@@ -77,6 +95,8 @@ final class EmailGetMethod implements JmapMethod
         private readonly StateManager $stateManager,
         private readonly LabelBindingRepository $bindingRepository,
         private readonly IdentityResolver $identityResolver,
+        private readonly SenderPictures $senderPictures,
+        private readonly UrlGeneratorInterface $urls,
         private readonly ReplyFromResolver $replyFrom = new ReplyFromResolver(),
         private readonly ?ForkMessageProjectRepository $forkProjects = null, // FORK (FORK.md): Projektakte
     ) {
@@ -136,6 +156,11 @@ final class EmailGetMethod implements JmapMethod
         $bindingIdByLabelId = $this->bindingRepository->bindingIdsByLabelId($accountId);
 
         $withReplyFrom = null !== $properties && true === in_array(self::REPLY_FROM, $properties, true);
+        $withPicture   = null !== $properties && true === in_array(self::SENDER_PICTURE, $properties, true);
+
+        if (true === $withPicture) {
+            $this->senderPictures->preload(array_map(static fn (Message $message): ?string => $message->fromAddress, $messages));
+        }
 
         // FORK (FORK.md): Projektakte, every assignment of this answer in one query.
         $forkProjects = null !== $properties && null !== $this->forkProjects && true === in_array(self::FORK_PROJEKTAKTE, $properties, true)
@@ -158,6 +183,14 @@ final class EmailGetMethod implements JmapMethod
 
             if (true === $withReplyFrom) {
                 $email[self::REPLY_FROM] = $this->replyFromFor($message, $account);
+            }
+
+            if (true === $withPicture) {
+                $picture = $this->senderPictures->for($message->fromAddress, true === $message->senderVerified);
+
+                $email[self::SENDER_PICTURE] = null === $picture
+                    ? null
+                    : $this->urls->generate('app_jmap_sender_picture', ['reference' => $picture->reference]);
             }
 
             if (null !== $forkProjects) {

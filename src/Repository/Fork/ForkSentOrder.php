@@ -26,7 +26,8 @@ use Doctrine\ORM\QueryBuilder;
  *
  * A HIDDEN select for the reason ListSortOrder::applyTo() gives: the list
  * queries are DISTINCT, and PostgreSQL wants every ORDER BY expression of a
- * DISTINCT query in its select list. The id tiebreaker is kept.
+ * DISTINCT query in its select list. The id tiebreaker is kept, and so are
+ * the pins: a pinned conversation is at the top of every list it is in.
  */
 final class ForkSentOrder
 {
@@ -34,7 +35,7 @@ final class ForkSentOrder
     {
         $direction = ListSortOrder::Oldest === $sort ? 'ASC' : 'DESC';
 
-        return $qb
+        return ListSortOrder::pinnedFirst($qb, $alias)
             ->addSelect(sprintf(
                 '(SELECT MAX(COALESCE(forkSent.receivedAt, forkSent.sentAt, forkSent.createdAt))
                     FROM %s forkSent JOIN forkSent.labels forkSentLabel
@@ -43,7 +44,7 @@ final class ForkSentOrder
                 $alias,
             ))
             ->setParameter('forkSentRole', LabelRole::Sent)
-            ->orderBy('forkLastSentAt', $direction)
+            ->addOrderBy('forkLastSentAt', $direction)
             ->addOrderBy($alias . '.id', $direction);
     }
 }
