@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Service\Fork\Projektakte;
+namespace App\Repository\Fork;
 
 use App\Domain\Enum\Fork\ForkPushAction;
 use Doctrine\DBAL\Connection;

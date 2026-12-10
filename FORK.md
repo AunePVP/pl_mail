@@ -297,7 +297,9 @@ Für Mail, die schon da ist: `php bin/console app:fork:llm-events --since=2026-0
 zählt nur). Läuft inline über `ExtractEventsHandler`, wiederholbar.
 
 Neue Dateien: `src/Service/Fork/Calendar/ForkLlmTravelExtractor.php`,
-`src/Command/Fork/ForkLlmEventsCommand.php`, Test `tests/Service/Fork/ForkLlmTravelExtractorTest.php`.
+`src/Command/Fork/ForkLlmEventsCommand.php`, `src/Repository/Fork/ForkTravelRepository.php` (die beiden
+Abfragen: welche Mail der Befehl liest, ob der Termin schon im Kalender steht), Test
+`tests/Service/Fork/ForkLlmTravelExtractorTest.php`.
 Eine Zeile für den Befehl in der Befehlstabelle von `CONTRIBUTING.md` (verlangt
 `DocumentationCoverageTest`).
 
@@ -362,7 +364,8 @@ eigener Turbo-Frame mit `loading="lazy"`; die Liste wartet auf keins davon.
 Neue Dateien: `src/Controller/Fork/ForkSearchInsightController.php` (Routen
 `/mail/search/fork/trips`, `/mail/search/fork/answer` und `/mail/search/fork/answer/stream`),
 `src/Service/Fork/Search/ForkTripFinder.php`, `ForkTrip.php`, `ForkSearchAnswer.php`, `ForkAnswer.php`,
-`ForkAnswerRequest.php`, `ForkJsonFieldStream.php`, `assets/controllers/fork/search_answer_controller.js`,
+`ForkAnswerRequest.php`, `ForkJsonFieldStream.php`, `src/Repository/Fork/ForkTripRepository.php` (die
+Abfragen des `ForkTripFinder`: Termine und ihre Mails), `assets/controllers/fork/search_answer_controller.js`,
 `templates/fork/search/_insight.html.twig`, `_trips.html.twig`, `_answer.html.twig`, Schlüssel
 `search.fork_insight.*` in `translations/fork.*.yaml`, Tests
 `tests/Controller/Fork/ForkSearchInsightTest.php`, `tests/Service/Fork/ForkJsonFieldStreamTest.php`,
@@ -419,7 +422,8 @@ Antwortzeit und Scores unter dem Feld, ohne zu speichern.
 - **„Kurz gesagt“** bekommt die 20 besten statt der 20 neuesten Treffer.
 
 Neue Dateien: `src/Service/Fork/Search/ForkReranker.php`, `ForkSearchCandidates.php`,
-`ForkCandidate.php`, `templates/fork/search/_best.html.twig`, Schlüssel
+`ForkCandidate.php`, `src/Repository/Fork/ForkSearchSenderRepository.php` (Absender je Treffer),
+`templates/fork/search/_best.html.twig`, Schlüssel
 `search.fork_insight.best_heading`, Test `tests/Controller/Fork/ForkSearchRerankTest.php`. Geändert
 (nur Fork-Dateien): `ForkSearchAnswer`, `ForkSearchInsightController`, `_insight.html.twig`.
 Für das Feld: `src/Form/Fork/ForkRerankExtension.php` (wie `ForkReasoningExtension`, Abweichung 9),
@@ -544,7 +548,8 @@ Neue Dateien: `src/Service/Fork/Search/ForkSearchChat.php`, `ForkSearchPlanner.p
 `translations/fork.*.yaml`, Tests `tests/Controller/Fork/ForkSearchChatTest.php` und
 `tests/e2e/fork-search-chat.spec.ts`. Geändert (nur Fork-Dateien): `ForkSearchCandidates`
 (`forSearches()` ohne Reranker; `for()` für „Beste Treffer“ und „Kurz gesagt“ unverändert, mit
-Reranker), `ForkTripFinder` (`between()`, `bus`).
+Reranker), `ForkTripFinder` (`between()`, `bus`; die Abfrage dazu steht in
+`ForkTripRepository::overlapping()`).
 
 Änderungen an Dateien des Originals (mit `FORK (FORK.md)` markiert):
 
@@ -911,7 +916,8 @@ eine Zeile, die nach Stern oder Gelesen-Markieren in „Gesendet“ neu gezeichn
 `BinView`, das im Papierkorb ebenso nur die gelöschte Seite einer Unterhaltung zeigt.
 
 Neu: `src/Service/Fork/ForkSentView.php` (wann „Gesendet“ angesehen wird, welche Mails Gesendet
-tragen), `src/Repository/Fork/ForkSentOrder.php` (Sortierung), `src/Twig/Fork/ForkSentViewExtension.php`
+tragen), `src/Repository/Fork/ForkSentMessageRepository.php` (die Abfrage dazu),
+`src/Repository/Fork/ForkSentOrder.php` (Sortierung), `src/Twig/Fork/ForkSentViewExtension.php`
 (`fork_sent_view()`). Geändert (markiert): `src/Service/Mail/ThreadRows.php` (`side()` filtert in
 „Gesendet“ zusätzlich auf Gesendet), `src/Repository/Mail/MessageThread/MailListQuery.php`
 (`sortConversations()`: bei Rolle Sent `ForkSentOrder`; bis v0.4.3 stand das in
@@ -1000,7 +1006,9 @@ mit Fortschritt; der Frame lädt sich alle 5 s neu, solange etwas wartet. Im Pro
 Satz, dass zugeordnete Mails mit Anhängen an Projektakte gehen.
 
 Neue Dateien: `src/Entity/Fork/ForkProjektakteOutbox.php`, `src/Domain/Enum/Fork/ForkPushAction.php`,
-in `src/Service/Fork/Projektakte/`: `ForkProjektakteOutboxStore`, `ForkProjektakteCourier`,
+in `src/Repository/Fork/`: `ForkProjektakteOutboxStore` (die Warteschlange, in SQL) und
+`ForkMessageProjectErasureRepository` (welche der zu löschenden Mails zugeordnet sind, für den
+Listener), in `src/Service/Fork/Projektakte/`: `ForkProjektakteCourier`,
 `ForkProjektaktePush`, `ForkPushAnswer`, `ForkEmlHeaders`, `ForkProjektaktePushMessage`, `ForkProjektaktePushHandler`,
 `ForkProjektaktePushTick`, `ForkProjektakteErasureListener`;
 `src/Controller/Fork/ForkProjektakteAdminController.php` (`GET /admin/fork/projektakte`,
@@ -1028,28 +1036,16 @@ Tabellen des Originals.
 was ein Mensch einem Projekt zugeordnet hat.
 **Kandidat fürs Original:** nein (hängt an Projektakte).
 
-### 31. Ältere Fork-Dateien sind von der Repository-Regel des Originals ausgenommen
+### 31. Ausnahme von der Repository-Regel des Originals (entfallen)
 
-Seit v0.5.0 prüft das Original mit einem Test, was vorher nur in CODESTYLE.md §5.3 stand: **Jede
-Datenbankabfrage steht in `src/Repository/`**, nicht in Services, Controllern, Befehlen, Listenern oder
-JMAP-Methoden (`tests/Repository/QueriesLiveInRepositoriesTest.php`). Neun Fork-Dateien von vorher
-fragen die Datenbank noch selbst (zusammen 21 Stellen):
+Seit v0.5.0 prüft das Original mit `tests/Repository/QueriesLiveInRepositoriesTest.php`, dass jede
+Datenbankabfrage in `src/Repository/` steht (CODESTYLE.md §5.3). Beim Update waren neun ältere
+Fork-Dateien davon ausgenommen (Liste `FORK_GRANDFATHERED` im Test). Ihre 21 Abfragen stehen jetzt in
+`src/Repository/Fork/` (siehe die Dateilisten der Abweichungen 15, 16, 18, 29 und 30), die Liste ist
+entfernt, und der Test ist wieder die Datei des Originals.
 
-`ForkLlmEventsCommand`, `ForkSearchChatMethod`, `ForkLlmTravelExtractor`, `ForkSentView`,
-`ForkProjektakteCourier`, `ForkProjektakteErasureListener`, `ForkProjektakteOutboxStore`,
-`ForkSearchCandidates`, `ForkTripFinder`.
-
-Geändert (markiert): `tests/Repository/QueriesLiveInRepositoriesTest.php` – eine Liste
-`FORK_GRANDFATHERED` mit genau diesen neun Dateien, die der Test überspringt.
-
-**Die Liste wird nur kürzer.** Neuer Fork-Code hält die Regel ein (Abfragen nach
-`src/Repository/Fork/`, wie `ForkMessageProjectRepository` und `ForkSentOrder`). Wer eine der neun
-Dateien anfasst, zieht ihre Abfragen dabei um und streicht sie aus der Liste; ist die Liste leer,
-fällt diese Abweichung weg.
-
-**Grund:** Das Umziehen ist ein Umbau von Suche, Projektakte-Push und Reiseerkennung. Der gehört nicht
-in das Update auf v0.5.0, das sonst nur anpasst, was das Original verlangt.
-**Kandidat fürs Original:** nein.
+Für neuen Fork-Code gilt die Regel ohne Ausnahme: Abfragen als benannte Methoden nach
+`src/Repository/Fork/`; rohes SQL sagt in einem Satz, warum es roh sein muss.
 
 ## Update vom Original
 

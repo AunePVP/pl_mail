@@ -8,11 +8,10 @@ use App\Domain\DTO\ParsedSearchQuery;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
 use App\Domain\Enum\Mail\SearchSortOrder;
+use App\Repository\Fork\ForkSearchSenderRepository;
 use App\Repository\Mail\MessageThread\MessageThreadSearchRepository;
 use App\Service\Ai\SemanticQuery;
 use App\Service\Search\SearchResultHighlights;
-use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
 
@@ -64,7 +63,7 @@ final readonly class ForkSearchCandidates
         private SemanticQuery           $semantic,
         private MessageThreadSearchRepository $threads,
         private SearchResultHighlights  $highlights,
-        private Connection              $connection,
+        private ForkSearchSenderRepository $senders,
         private ForkReranker            $reranker,
         private CacheInterface          $cache,
     ) {
@@ -214,7 +213,7 @@ final readonly class ForkSearchCandidates
      */
     private function candidates(array $threads, array $highlights): array
     {
-        $senders    = $this->senders($threads);
+        $senders    = $this->senders->newestByThread(array_map(static fn (MessageThread $t): int => (int) $t->id, $threads));
         $candidates = [];
 
         foreach ($threads as $thread) {
@@ -311,30 +310,4 @@ final readonly class ForkSearchCandidates
         return (float) $candidate->score * (0.5 + 0.5 * exp(-$days / self::AGE_DAYS));
     }
 
-    /**
-     * The sender of each thread's newest message.
-     *
-     * @param list<MessageThread> $threads
-     *
-     * @return array<int, string>
-     */
-    private function senders(array $threads): array
-    {
-        $rows = $this->connection->fetchAllAssociative(
-            'SELECT DISTINCT ON (thread_id) thread_id, coalesce(nullif(from_name, \'\'), from_address) AS sender
-               FROM message
-              WHERE thread_id IN (:ids)
-              ORDER BY thread_id, received_at DESC NULLS LAST',
-            ['ids' => array_map(static fn (MessageThread $t): int => (int) $t->id, $threads)],
-            ['ids' => ArrayParameterType::INTEGER],
-        );
-
-        $senders = [];
-
-        foreach ($rows as $row) {
-            $senders[(int) $row['thread_id']] = trim((string) $row['sender']);
-        }
-
-        return $senders;
-    }
 }

@@ -7,8 +7,8 @@ namespace App\Service\Fork\Projektakte;
 use App\Domain\Enum\Fork\ForkPushAction;
 use App\Entity\Mail\Account;
 use App\Entity\Mail\Message;
+use App\Repository\Fork\ForkMessageProjectErasureRepository;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
-use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Event\PostFlushEventArgs;
 use Doctrine\ORM\Events;
@@ -42,8 +42,9 @@ final class ForkProjektakteErasureListener implements ResetInterface
     private array $erased = [];
 
     public function __construct(
-        private readonly ForkProjektakteClient $projektakte,
-        private readonly ForkProjektaktePush   $push,
+        private readonly ForkProjektakteClient               $projektakte,
+        private readonly ForkProjektaktePush                 $push,
+        private readonly ForkMessageProjectErasureRepository $filed,
     ) {
     }
 
@@ -72,22 +73,7 @@ final class ForkProjektakteErasureListener implements ResetInterface
             return;
         }
 
-        $filed = $em->getConnection()->fetchAllNumeric(
-            <<<'SQL'
-                SELECT m.account_id, m.id
-                  FROM fork_message_project p
-                  JOIN message m ON m.id = p.message_id
-                 WHERE p.status = 'assigned'
-                   AND (m.id IN (:messages) OR m.account_id IN (:accounts))
-                SQL,
-            // IN () is not SQL; 0 is no id.
-            ['messages' => [] === $messages ? [0] : $messages, 'accounts' => [] === $accounts ? [0] : $accounts],
-            ['messages' => ArrayParameterType::INTEGER, 'accounts' => ArrayParameterType::INTEGER],
-        );
-
-        foreach ($filed as [$accountId, $messageId]) {
-            $this->erased[] = [(int) $accountId, (int) $messageId];
-        }
+        $this->erased = $this->filed->filedAmong($messages, $accounts);
     }
 
     public function postFlush(PostFlushEventArgs $args): void

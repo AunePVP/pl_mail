@@ -11,13 +11,13 @@ use App\Domain\Enum\Mail\MessageCategory;
 use App\Domain\Helper\ReadableBody;
 use App\Domain\Interface\EventExtractorInterface;
 use App\Entity\Ai\AiFeature;
+use App\Repository\Fork\ForkTravelRepository;
 use App\Service\Ai\AiAssistant;
 use App\Service\Calendar\Extraction\ExtractedEvent;
 use App\Service\Calendar\Extraction\ExtractionContext;
 use App\Service\User\UserTimezoneResolver;
 use DateTimeImmutable;
 use DateTimeZone;
-use Doctrine\DBAL\Connection;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Contracts\Cache\CacheInterface;
@@ -108,7 +108,7 @@ final readonly class ForkLlmTravelExtractor implements EventExtractorInterface
         private UserTimezoneResolver $timezones,
         private CacheInterface       $cache,
         private LoggerInterface      $logger,
-        private Connection           $connection,
+        private ForkTravelRepository $travel,
         private ClockInterface       $clock,
     ) {
     }
@@ -484,17 +484,7 @@ final readonly class ForkLlmTravelExtractor implements EventExtractorInterface
             return false;
         }
 
-        return false !== $this->connection->fetchOne(
-            "SELECT 1 FROM calendar_event
-              WHERE usr_id = :user AND kind = :kind AND source <> 'llm'
-                AND starts_at = :start AND status <> 'cancelled'
-              LIMIT 1",
-            [
-                'user'  => $user->id,
-                'kind'  => $event->kind?->value,
-                'start' => $event->startsAt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
-            ],
-        );
+        return $this->travel->hasUnguessedEvent($user->id, $event->kind, $event->startsAt);
     }
 
     /**

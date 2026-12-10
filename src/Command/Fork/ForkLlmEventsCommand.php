@@ -6,8 +6,8 @@ namespace App\Command\Fork;
 
 use App\Infrastructure\Messaging\Handler\ExtractEventsHandler;
 use App\Infrastructure\Messaging\Message\ExtractEventsMessage;
+use App\Repository\Fork\ForkTravelRepository;
 use DateTimeImmutable;
-use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -45,7 +45,7 @@ final class ForkLlmEventsCommand extends Command
     private const string SUBJECT = '(flug|flight|boarding|bordkarte|abflug|buchung|booking|reservierung|reservation|hotel|bahn|zug|train|ticket|fahrkarte|mietwagen|itinerary|reise|trip|check-?in)';
 
     public function __construct(
-        private readonly Connection             $connection,
+        private readonly ForkTravelRepository   $travel,
         private readonly ExtractEventsHandler   $handler,
         private readonly EntityManagerInterface $em,
     ) {
@@ -71,15 +71,7 @@ final class ForkLlmEventsCommand extends Command
             return Command::INVALID;
         }
 
-        /** @var list<int> $ids */
-        $ids = array_map('intval', $this->connection->fetchFirstColumn(
-            "SELECT m.id FROM message m
-              WHERE m.received_at >= :since
-                AND (m.category IS NULL OR m.category NOT IN ('promotions', 'forums'))
-                AND m.subject ~* :subject
-              ORDER BY m.id",
-            ['since' => $since->format('Y-m-d H:i:s'), 'subject' => self::SUBJECT],
-        ));
+        $ids = $this->travel->mailWithSubject($since, self::SUBJECT);
 
         $io->text(sprintf('%d messages since %s.', count($ids), $since->format('Y-m-d')));
 

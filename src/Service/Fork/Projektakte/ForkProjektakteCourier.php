@@ -9,6 +9,8 @@ use App\Domain\Enum\Fork\ForkPushAction;
 use App\Entity\Fork\ForkMessageProject;
 use App\Entity\Mail\Message;
 use App\Repository\Fork\ForkMessageProjectRepository;
+use App\Repository\Fork\ForkProjektakteOutboxStore;
+use App\Repository\Mail\Message\MessageRepository;
 use App\Service\Mail\MessageSourceBuilder;
 use App\Service\Mail\RawMessageResolver;
 use Doctrine\ORM\EntityManagerInterface;
@@ -49,6 +51,7 @@ final readonly class ForkProjektakteCourier
         private ForkProjektakteOutboxStore   $outbox,
         private ForkProjektakteClient        $projektakte,
         private ForkMessageProjectRepository $assignments,
+        private MessageRepository            $messages,
         private EntityManagerInterface       $em,
         private RawMessageResolver           $raw,
         private MessageSourceBuilder         $source,
@@ -134,7 +137,7 @@ final readonly class ForkProjektakteCourier
 
     private function send(int $accountId, int $emailId, ForkPushAction $action): ForkPushAnswer
     {
-        $message    = $this->em->find(Message::class, $emailId);
+        $message    = $this->messages->find($emailId);
         $assignment = null !== $message ? $this->assignments->forMessage($message) : null;
 
         // Not filed (any more), or gone: Projektakte must not have it.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service\Fork\Projektakte;
 
+use App\Repository\Fork\ForkProjektakteOutboxStore;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Scheduler\Attribute\AsCronTask;
 

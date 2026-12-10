@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Controller\Fork;
 
 use App\Controller\ChecksCsrf;
+use App\Repository\Fork\ForkProjektakteOutboxStore;
 use App\Service\Fork\Projektakte\ForkProjektakteClient;
 use App\Service\Fork\Projektakte\ForkProjektakteCourier;
-use App\Service\Fork\Projektakte\ForkProjektakteOutboxStore;
 use App\Service\Fork\Projektakte\ForkProjektaktePush;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
