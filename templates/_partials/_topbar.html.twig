@@ -238,9 +238,11 @@
                    page, and a sunken fill on a pale page gradient was all but
                    flush with it (#303). The border is held to 3:1 on every
                    page stop for this.
-                   FORK (FORK.md): pr-10/sm:pr-28 rather than pr-4, room for
-                   the "KI-Suche" button that sits inside the box. #}
-                class="w-full pl-10 pr-10 sm:pr-28 py-2 text-sm
+                   FORK (FORK.md): room on the right for the "KI-Suche" button
+                   that sits inside the box, beside upstream's clear button.
+                   Marked important: `.search-shell input[type="search"]` in
+                   app.css sets a padding for the clear button alone. #}
+                class="w-full pl-10 !pr-[4.25rem] sm:!pr-32 py-2 text-sm
                        bg-sunken
                        border border-field-border rounded-xl focus:border-transparent
                        text-ink
