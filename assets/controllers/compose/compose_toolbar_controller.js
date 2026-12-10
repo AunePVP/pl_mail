@@ -1,5 +1,6 @@
 // assets/controllers/compose-toolbar_controller.js
 import { Controller } from '@hotwired/stimulus';
+import { liftAbove, visible } from '../../place_above.js';
 
 export default class extends Controller {
     static targets = [
@@ -337,7 +338,7 @@ export default class extends Controller {
      * the identity InlineImageRewriter turns back into `cid:` on save, which is
      * what the recipient's client resolves against the embedded part.
      */
-    insertInlineImage({ url, contentId }) {
+    async insertInlineImage({ url, contentId }, placeholder = null) {
         if ('string' !== typeof url || '' === url) { return; }
 
         const img = document.createElement('img');
@@ -349,7 +350,261 @@ export default class extends Controller {
             img.setAttribute('data-cid', contentId);
         }
 
-        this._insertAtCaret(img);
+        if (null === placeholder) {
+            this._insertAtCaret(img);
+
+            return;
+        }
+
+        // Loaded and decoded before it goes in. Put in straight away, the
+        // picture painted in pieces as its bytes came — a band at a time, or
+        // nothing and then everything — where the placeholder had stood
+        // whole. decode() fetches it too; a picture that cannot be decoded
+        // goes in anyway, as it always did.
+        try {
+            await img.decode();
+        } catch (_) {
+            // Shown as the browser can.
+        }
+
+        // Gone while the picture was on its way: the writer deleted it, and
+        // with it the place the picture was meant for.
+        if (false === placeholder.isConnected) {
+            this._releasePreview(placeholder);
+
+            return;
+        }
+
+        // Where the placeholder stands, not where the caret is now: the
+        // writer may have typed on while the picture was on its way, and the
+        // picture belongs where it was asked for.
+        //
+        // A caret left right after the placeholder — where inserting it put
+        // the caret, and where it stays unless the writer moved on — would
+        // fall back to before the picture as the placeholder goes, and the
+        // next picture would land above this one.
+        const after = document.createRange();
+        after.setStartAfter(placeholder);
+        after.collapse(true);
+
+        const sel = window.getSelection();
+        const atPlaceholder = (range) => null !== range && undefined !== range && true === range.collapsed
+            && 0 === range.compareBoundaryPoints(Range.START_TO_START, after);
+        const savedThere = atPlaceholder(this.#savedRange);
+        const liveThere = null !== sel && sel.rangeCount > 0 && atPlaceholder(sel.getRangeAt(0));
+        const previewed = 'previewed' in placeholder.dataset;
+
+        placeholder.replaceWith(img);
+        this._releasePreview(placeholder);
+
+        const caret = document.createRange();
+        caret.setStartAfter(img);
+        caret.collapse(true);
+
+        if (true === savedThere) {
+            this.#savedRange = caret.cloneRange();
+        }
+
+        if (true === liveThere) {
+            sel.removeAllRanges();
+            sel.addRange(caret);
+        }
+
+        // The placeholder showed the picture blurred; it comes into focus
+        // rather than being swapped. The Web Animations API leaves the style
+        // attribute alone, so nothing of this reaches the saved body.
+        if (true === previewed && false === window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            img.animate(
+                [{ filter: `blur(${this.constructor.PREVIEW_BLUR_PX}px)` }, { filter: 'blur(0)' }],
+                { duration: 450, easing: 'ease-out' },
+            );
+        }
+
+        this._bodyChanged();
+    }
+
+    /**
+     * How blurred the placeholder shows a picture that is still uploading,
+     * and so where the picture's own unblur starts.
+     */
+    static PREVIEW_BLUR_PX = 12;
+
+    /**
+     * Show the picture in its placeholder, blurred: the picker's thumbnail
+     * (an address) from the moment the picture is asked for, then the file
+     * itself (a File) once the browser holds it — at once for one from the
+     * disk, after the download for one from a service. The file fades in
+     * over the thumbnail, so the blur never pops in or jumps, and the upload
+     * is then the only wait; insertInlineImage() brings it into focus.
+     *
+     * Not clickable, and not a picture of the body: the picture tools and
+     * the Image size row look past it (compose--compose#_bodyImages).
+     */
+    previewInPlaceholder(placeholder, source) {
+        const isFile = source instanceof Blob;
+
+        if (null === placeholder || false === placeholder.isConnected
+            || 'file' === placeholder.dataset.previewed
+            || (false === isFile && undefined !== placeholder.dataset.previewed)) {
+            return;
+        }
+
+        const url = true === isFile ? URL.createObjectURL(source) : String(source);
+        const preview = document.createElement('img');
+        const before = placeholder.querySelector('img[data-preview]');
+
+        placeholder.dataset.previewed = true === isFile ? 'file' : 'thumbnail';
+
+        if (true === isFile) {
+            this._releasePreview(placeholder);
+            this.#previews.set(placeholder, url);
+        }
+
+        preview.alt = '';
+        preview.dataset.preview = '';
+        preview.setAttribute('aria-hidden', 'true');
+        preview.className = 'absolute inset-0 w-full h-full max-w-none object-cover scale-110 '
+            + 'pointer-events-none opacity-0 transition-opacity duration-300';
+        preview.style.filter = `blur(${this.constructor.PREVIEW_BLUR_PX}px)`;
+        preview.addEventListener('load', () => {
+            preview.classList.remove('opacity-0');
+
+            // The thumbnail under it goes once the file has faded in over it.
+            if (null !== before) {
+                window.setTimeout(() => before.remove(), 300);
+            }
+        }, { once: true });
+        preview.src = url;
+
+        // Over the thumbnail, under the ring.
+        if (null !== before) {
+            before.after(preview);
+        } else {
+            placeholder.prepend(preview);
+        }
+    }
+
+    /** Object URLs of the previews shown, by placeholder, to free them. */
+    #previews = new WeakMap();
+
+    _releasePreview(placeholder) {
+        const url = this.#previews.get(placeholder);
+
+        if (undefined !== url) {
+            URL.revokeObjectURL(url);
+            this.#previews.delete(placeholder);
+        }
+    }
+
+    /**
+     * A box at the caret that stands in for a picture still on its way.
+     *
+     * Shown the moment a picture is asked for, because one from a file
+     * service can take many seconds to arrive — the server fetches it from
+     * the service before the browser sees a byte — and a body with nothing in
+     * it for that long reads as "nothing happened", which invites a second
+     * try. compose--compose#_sizePlaceholder gives it the picture's size as
+     * soon as that is known and #_setPlaceholderProgress moves its ring and
+     * percentage; insertInlineImage() puts the picture in its place, and
+     * removeImagePlaceholder() takes it away when the picture never comes.
+     *
+     * Never part of the mail: `contenteditable=false` keeps the caret out of
+     * it, and _cleanHtml() leaves it out of what is saved and sent.
+     */
+    insertImagePlaceholder() {
+        if (false === this.hasEditorTarget) { return null; }
+
+        // A block, as the picture will be: Tailwind's preflight makes every
+        // <img> `display: block`, so a picture in the body always stands on a
+        // line of its own, at the left, however small. Until its size is known
+        // the placeholder is the full width and a fixed height; then
+        // compose--compose#_sizePlaceholder gives it the picture's.
+        const box = document.createElement('span');
+
+        box.dataset.imagePlaceholder = '';
+        box.setAttribute('contenteditable', 'false');
+        box.setAttribute('role', 'status');
+        box.className = 'relative block w-full h-24 max-w-full overflow-hidden rounded-lg '
+            + 'border border-line bg-sunken select-none';
+
+        // Above the blurred picture the placeholder shows once the file is
+        // here (previewInPlaceholder), on a backing of its own so it reads
+        // over any picture.
+        const inner = document.createElement('span');
+        inner.className = 'absolute inset-0 z-10 flex items-center justify-center text-xs text-ink-muted';
+
+        const badge = document.createElement('span');
+        badge.className = 'flex items-center gap-2 rounded-full bg-surface/80 p-1 whitespace-nowrap';
+
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('class', 'w-5 h-5 shrink-0 text-accent animate-spin');
+
+        // A track, and an arc over it drawn as a share of pathLength 100, so
+        // a percentage is the dash offset as it is.
+        [['0.25', null], ['1', 'ring']].forEach(([opacity, role]) => {
+            const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+
+            circle.setAttribute('cx', '10');
+            circle.setAttribute('cy', '10');
+            circle.setAttribute('r', '8');
+            circle.setAttribute('fill', 'none');
+            circle.setAttribute('stroke', 'currentColor');
+            circle.setAttribute('stroke-width', '2.5');
+            circle.setAttribute('stroke-opacity', opacity);
+
+            if (null !== role) {
+                circle.dataset.ring = '';
+                circle.setAttribute('pathLength', '100');
+                circle.setAttribute('stroke-linecap', 'round');
+                circle.setAttribute('stroke-dasharray', '100');
+                circle.setAttribute('stroke-dashoffset', '75');
+                circle.setAttribute('transform', 'rotate(-90 10 10)');
+            }
+
+            svg.appendChild(circle);
+        });
+
+        // The words go where there is no room for them: a placeholder the
+        // size of a small logo shows the ring alone (_sizePlaceholder).
+        const words = document.createElement('span');
+        words.dataset.words = '';
+        words.className = 'flex items-center gap-2 pr-1.5';
+
+        const label = document.createElement('span');
+        label.dataset.label = '';
+
+        const percent = document.createElement('span');
+        percent.dataset.percent = '';
+        percent.className = 'tabular-nums';
+
+        words.append(label, percent);
+        badge.append(svg, words);
+        inner.append(badge);
+        box.append(inner);
+
+        this._insertAtCaret(box);
+
+        return box;
+    }
+
+    removeImagePlaceholder(placeholder) {
+        if (null === placeholder) { return; }
+
+        this._releasePreview(placeholder);
+
+        if (false === placeholder.isConnected) { return; }
+
+        placeholder.remove();
+        this._bodyChanged();
+    }
+
+    /** What _insertAtCaret() does after a change, for one made in place. */
+    _bodyChanged() {
+        this._syncHiddenInput();
+        this.editorTarget.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
     _insertAtCaret(node) {
@@ -499,7 +754,7 @@ export default class extends Controller {
 
         const wasEditing = this.hasLinkEditTarget && false === this.linkEditTarget.hidden;
 
-        this.linkPopoverTarget.hidden = true;
+        this._hideLinkPopover();
         this.#linkAnchor = null;
         this._detachLinkListeners();
         this._clearLinkError();
@@ -555,7 +810,7 @@ export default class extends Controller {
         // covers, which is right: the text field was prefilled FROM that
         // selection, so the selection is what the new link stands in for.
         this.#rangeLocked = false;
-        this.linkPopoverTarget.hidden = true;
+        this._hideLinkPopover();
         this._detachLinkListeners();
         this._insertAtCaret(created);
         this._closeAndSync();
@@ -612,7 +867,7 @@ export default class extends Controller {
         this.#savedRange = range.cloneRange();
         marker.remove();
 
-        this.linkPopoverTarget.hidden = true;
+        this._hideLinkPopover();
         this._detachLinkListeners();
         this._closeAndSync();
     }
@@ -687,6 +942,11 @@ export default class extends Controller {
             this.linkHrefTarget.textContent = href;
         }
 
+        // A click on another link while this face is up: placed again, over
+        // the new one.
+        this._unliftLink?.();
+        this._unliftLink = undefined;
+
         this._showLinkPopover();
 
         // Deliberately NOT focused and NOT range-locked: this face appears
@@ -698,6 +958,7 @@ export default class extends Controller {
 
     _showLinkPopover() {
         this.linkPopoverTarget.hidden = false;
+        this._liftLinkPopover();
 
         if (this.hasLinkBtnTarget) {
             this.linkBtnTarget.setAttribute('aria-expanded', 'true');
@@ -707,6 +968,43 @@ export default class extends Controller {
         // whatever was clicked stops propagation on its way up.
         document.addEventListener('click', this._boundOutside, { capture: true });
         document.addEventListener('keydown', this._boundEscape);
+    }
+
+    /**
+     * Over the control it is about, where the host asks for that
+     * (`data-place="above"`, the compose window): the link in the body for the
+     * viewing face, otherwise the link button — or ⋮ when the button has been
+     * folded into that menu. See place_above.js. The signature editor pins it
+     * under its own small bar and passes nothing.
+     */
+    _liftLinkPopover() {
+        const popover = this.linkPopoverTarget;
+
+        if ('above' !== popover.dataset.place) {
+            return;
+        }
+
+        // Already up: Change turns the viewing face into the editing one, and
+        // the popover stays over the link it is about rather than jumping to
+        // the toolbar — placed again, because the editing face is taller.
+        if (undefined !== this._unliftLink) {
+            this._unliftLink.place?.();
+
+            return;
+        }
+
+        const viewing = this.hasLinkViewTarget && false === this.linkViewTarget.hidden;
+
+        this._unliftLink = liftAbove(popover, () => (viewing ? visible(this.#linkAnchor) : null)
+            ?? (this.hasLinkBtnTarget ? visible(this.linkBtnTarget) : null)
+            ?? visible(this.element.querySelector('[data-compose--action-overflow-target="more"] button'))
+            ?? popover.parentElement);
+    }
+
+    _hideLinkPopover() {
+        this.linkPopoverTarget.hidden = true;
+        this._unliftLink?.();
+        this._unliftLink = undefined;
     }
 
     _detachLinkListeners() {
@@ -720,7 +1018,7 @@ export default class extends Controller {
         this._detachLinkListeners();
 
         if (this.hasLinkPopoverTarget) {
-            this.linkPopoverTarget.hidden = true;
+            this._hideLinkPopover();
         }
 
         if (this.hasLinkBtnTarget) {
@@ -870,7 +1168,7 @@ export default class extends Controller {
             return;
         }
 
-        this.linkPopoverTarget.hidden = true;
+        this._hideLinkPopover();
         this.#linkAnchor = null;
         this._detachLinkListeners();
     }
@@ -1092,7 +1390,8 @@ export default class extends Controller {
     /**
      * Never let dev-tooling markup or editor chrome ride along into a saved
      * draft: the debug toolbar used to end up quoted inside the body, and the
-     * "show quoted text" toggle is a UI affordance, not part of the mail.
+     * "show quoted text" toggle is a UI affordance, not part of the mail;
+     * neither is the placeholder of a picture still on its way.
      * Scripts go too — nothing executable belongs in a mail we're sending.
      *
      * The fold around the quote goes with its toggle. Removing only the button
@@ -1106,14 +1405,15 @@ export default class extends Controller {
     _cleanHtml() {
         const html = this.editorTarget.innerHTML;
 
-        if (!/sf-toolbar|<script|sfwdt|data-quote-toggle|data-quote-wrapped/i.test(html)) {
+        if (!/sf-toolbar|<script|sfwdt|data-quote-toggle|data-quote-wrapped|data-image-placeholder/i.test(html)) {
             return html;
         }
 
         const clone = this.editorTarget.cloneNode(true);
 
         clone.querySelectorAll(
-            'script, .sf-toolbar, [id^="sfwdt"], [data-frankenphp-hot-reload-preserve], [data-quote-toggle]',
+            'script, .sf-toolbar, [id^="sfwdt"], [data-frankenphp-hot-reload-preserve], [data-quote-toggle], '
+            + '[data-image-placeholder]',
         ).forEach((node) => node.remove());
 
         clone.querySelectorAll('[data-quote-wrapped]').forEach((wrapper) => {

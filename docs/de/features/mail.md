@@ -1,4 +1,4 @@
-<!-- translated-from: features/mail.md sha1:bfa8370895bd295821b9a383b1b2e258cf4c1a07 -->
+<!-- translated-from: features/mail.md sha1:eaffa68fb9577faff3047213dfeaa922cf5c9dd3 -->
 
 # Mail
 
@@ -16,7 +16,7 @@ gleich, wo es angekommen ist.
 
 | Eintrag | Was er auflistet |
 |---|---|
-| **Posteingang** | Alles, was noch im Posteingang liegt, über alle Konten hinweg, neueste Konversation zuerst |
+| **Posteingang** | Alles, was noch im Posteingang liegt, über alle Konten hinweg, neueste Konversation zuerst — oder eine Zeile je Posteingang, sobald du deine Konten auf mehrere verteilst (siehe [Mehrere Posteingänge](#mehrere-posteingänge)) |
 | **Ungelesen** | Jede ungelesene Konversation in einer Liste, egal wo sie abgelegt ist — aus, bis du es einschaltest |
 | **Markiert** | Konversationen mit mindestens einer markierten Nachricht |
 | **Zurückgestellt** | Konversationen, die auf ihre Weckzeit warten |
@@ -108,6 +108,31 @@ Zähler gelten je Konto, und geladen ist immer nur das eine, das du aufgeklappt 
 
 Jede Liste umfasst fünfzig Konversationen pro Seite. **Neuer** und **Älter** in der
 Werkzeugleiste blättern.
+
+### Mehrere Posteingänge
+
+Ein **Posteingang** über alle Konten ist der Anfang für alle. Willst du Arbeit und Privates getrennt
+lesen, legt **Einstellungen → Sammel-Posteingänge** weitere an: einen hinzufügen, ihm Namen und
+Symbol geben und unter **Konten** wählen, in welchem Posteingang die Mail jedes Kontos erscheint.
+Jeder Posteingang ist eine eigene Zeile in der Seitenleiste, in der Reihenfolge, in die du sie
+ziehst, mit eigenem Ungelesen-Zähler, eigenem „Neu“-Punkt und eigenen Tabs — die Tabs eines
+Posteingangs zählen nur die Mail seiner Konten, und **Alle auswählen** reicht darin nicht weiter.
+Der erste Posteingang ist der, den die einfache **Posteingang**-Adresse öffnet, und ein neues Konto
+landet dort, bis du es verschiebst.
+
+Ein Konto ist immer in genau einem Posteingang. Nimmst du eines aus all deinen heraus, landet es in
+**Sonstige**, einem Posteingang, den plMail genau dafür bereithält, damit es weiter nur einen Klick
+entfernt ist. Sonstige erscheint in der Seitenleiste nur, solange es ein eingeschaltetes Konto
+enthält; du kannst es umbenennen, ihm ein anderes Symbol geben und es verschieben wie die anderen,
+aber nicht löschen. Löschst du einen eigenen Posteingang, wandern seine Konten ebenfalls dorthin —
+in keinem Fall wird Mail gelöscht, ein Posteingang ist nur eine Art, sie aufzulisten. Lässt du den
+Namen leer, heißt der Posteingang in deiner Sprache **Posteingang** (oder **Sonstige**).
+
+**Ungelesen**, **Markiert**, **Zurückgestellt** und die übrigen Systemzeilen reichen weiterhin über
+alle Konten, und der Browser-Tab zählt den Posteingang, den du offen hast. Jedes Konto behält unter
+**Konten** seinen eigenen Posteingang. Eine Konfigurationssicherung enthält die Posteingänge und
+welches Konto in welchem liegt. Apps auf dem Telefon können sie über JMAP lesen (`UnifiedInbox/get`);
+angeordnet werden sie nur hier.
 
 ## Tabs
 
@@ -598,6 +623,7 @@ oder eine Outlook-Kategorie ist eine Markierung und kein Ort, deshalb fragt das 
 und verschiebt nichts.
 
 Um ein Label auf einem Konto zum Ordner zu machen, öffne das Label und wähle unter **Wo dieses Label liegt** erst **Pro Konto ändern** und dann **Zum Ordner machen**. Das geht auf einfachen IMAP- und auf Outlook-Konten.
+Auf IMAP fragt der Dialog, wohin der Ordner kommt, **Oberste Ebene** oder in einen beliebigen Ordner des Kontos, und startet mit dem Ort, den du dort zuletzt gewählt hast; ein Label unter einem, das dort schon Ordner ist, kommt in diesen Ordner, und der Dialog sagt das.
 Nachrichten mit diesem Label auf diesem Konto werden in den neuen Ordner verschoben, außer denen in Papierkorb, Spam, Gesendet und Entwürfe; der Dialog nennt vorher die Anzahl. Auf Outlook wird die gleichnamige Kategorie entfernt.
 
 **Zum Label machen** tut das Gegenteil, bei einem Ordner ohne Unterordner. Wähle, wohin seine Nachrichten sollen; plMail verschiebt sie, löscht den Ordner auf dem Server und setzt das Label wieder als Markierung an diese Nachrichten.
@@ -646,6 +672,12 @@ die Labels wieder her, die jede Konversation vorher hatte — bei einer gemischt
 nicht dasselbe wie die Aktion umzukehren: Eine schon archivierte Konversation, die mit angehakt
 war, bleibt archiviert. Für eine Aktion, die im Hintergrund über eine ganze Ansicht lief, gibt es
 kein Rückgängig.
+
+Archivieren, Löschen, Verschieben, Wiederherstellen und Zurückstellen nehmen die Konversation aus der
+Liste, sobald du sie wählst, ohne auf den Server zu warten. Lehnt der Server ab oder ist er nicht
+erreichbar, kommt die Konversation an ihren Platz zurück, angehakt, wenn sie es war, und eine
+Meldung sagt, was schiefging. Ausgenommen ist eine Aktion über eine ganze Ansicht: Diese Zeilen
+bleiben, bis der Hintergrundjob sie verschoben hat.
 
 ## Suche
 
@@ -795,14 +827,17 @@ tut, stellst du unter **Einstellungen → E-Mail → Wischgesten** ein (siehe un
 sie aus. Über zwei Drittel, oder ein schneller Wisch über das erste Drittel, geschieht sie beim
 Loslassen. Ein Tippen irgendwo anders schließt eine offene Zeile, und dieses Tippen tut sonst nichts.
 Gelesen / ungelesen und Archivieren gibt es nur bei normalen Mails: nie bei einem Entwurf und nie im
-Archiv, im Papierkorb oder bei Spam. Stern gibt es bei jeder Zeile, auch bei Entwürfen. Ohne Berührung erledigen das
+Archiv, im Papierkorb oder bei Spam. Löschen gibt es dort, wo der Löschen-Knopf der Zeile ist: nie im
+Archiv, im Papierkorb oder bei Spam, aber auch bei einem Entwurf. Stern gibt es bei jeder Zeile, auch bei Entwürfen. Ohne Berührung erledigen das
 Kontrollkästchen der Zeile (ihr Avatar) und die Leiste dieselbe Arbeit, **Archivieren** und **Mehr**
 für eine Auswahl eingeschlossen.
 
 Jede Richtung hat ihre eigene Einstellung unter **Einstellungen → E-Mail → Wischgesten**, je eine
-Auswahl für rechts und für links. Zur Wahl stehen Gelesen / ungelesen, Archivieren, Stern und Nichts.
-Beide Richtungen dürfen auf dasselbe gesetzt sein. Löschen gehört nicht dazu (siehe *Fallstricke*). Ein Stern ist auf der Zeile ein Schalter: Ein zweiter Wisch nimmt ihn wieder weg, wie bei Gelesen /
-ungelesen; Archivieren bietet sein **Rückgängig** an.
+Auswahl für rechts und für links. Zur Wahl stehen Gelesen / ungelesen, Archivieren, Stern, Löschen und
+Nichts. Beide Richtungen dürfen auf dasselbe gesetzt sein. Löschen verschiebt die Unterhaltung in den
+Papierkorb, endgültig gelöscht wird dabei nichts, und seine Fläche ist auf beiden Seiten rot. Ein Stern
+ist auf der Zeile ein Schalter: Ein zweiter Wisch nimmt ihn wieder weg, wie bei Gelesen / ungelesen;
+Archivieren und Löschen bieten ihr **Rückgängig** an.
 
 Auf dem Telefon öffnet auch ein längeres Drücken einer Zeile ihre Aktionen. Halte eine Zeile etwa eine
 halbe Sekunde still, und von unten erscheint ein Aktionsblatt mit allem, was die Zeile anbietet:
@@ -828,6 +863,7 @@ kennen:
 | Taste | Wirkung |
 |---|---|
 | `j` / `k` | In einer Liste nach unten und nach oben. Ist eine Unterhaltung geöffnet: die nächste oder vorherige öffnen. |
+| `↓` / `↑` | Ebenfalls in einer Liste nach unten und nach oben, aber nur, solange die Liste die Tastatur hat: Eine Zeile ist per Klick oder `Tab` hervorgehoben, oder sonst ist nichts geöffnet. In einer geöffneten Unterhaltung scrollen sie diese, wie überall sonst auch. |
 | `o` oder `Enter` | Die hervorgehobene Unterhaltung öffnen. `u` führt zurück zur Liste. |
 | `x` | Die hervorgehobene Unterhaltung auswählen. `*` dann `a` wählt die Seite aus, `*` dann `n` hebt die Auswahl auf. |
 | `e` · `#` · `!` | Archivieren · löschen · als Spam markieren. |
@@ -1103,6 +1139,11 @@ Fenster formatierten Text, Kontakt-Vervollständigung in den Adressfeldern und e
 öffnet sich mit der Adresse, an die die Mail gerichtet war; siehe
 [Konten und Aliase](accounts.md).
 
+**Zieh an der linken oberen Ecke**, um das angedockte Fenster größer oder kleiner zu machen; ein
+Doppelklick auf die Ecke stellt die Standardgröße wieder her. Die Größe bleibt **auf diesem Gerät** gespeichert, im Browser, sodass der
+Laptop und der große Bildschirm daneben jeweils ihre eigene haben. Auf dem Handy füllt das Fenster
+immer den ganzen Bildschirm.
+
 Die Vervollständigung bietet ausschließlich **deine eigenen** gesammelten Kontakte an. Auf einer
 Installation mit mehreren Personen sind die Korrespondenten der einen für die andere unsichtbar, und
 eine Adresse, die zu einem anderen Konto gehört, lässt sich auf keinem Weg auf deinen Entwurf
@@ -1173,6 +1214,66 @@ Eingebettete Bilder reisen als `cid:`-Teile der Nachricht, was jedes Mailprogram
 die Empfängerin sieht also das Bild und keinen kaputten Verweis zurück auf plMail. Sie sind keine
 Anhänge und werden auch nicht als solche gezählt: Eine Nachricht, deren einziges Bild du in den
 Text gesetzt hast, trägt keine Büroklammer.
+
+### Bilder kleiner senden
+
+Fotos vom Handy sind jeweils mehrere Megabyte groß, und schon ein paar davon machen eine Nachricht
+größer, als die meisten sie verschicken wollten. Sobald der Entwurf ein Bild enthält, angehängt oder
+im Text, erscheint über den Anhängen die Zeile **Bildgröße**: **Original**, **Groß** (2048 Pixel an
+der längsten Seite), **Mittel** (1280) und **Klein** (800), daneben die Größe der ganzen Nachricht.
+
+Sie steht zu Beginn auf Original, es wird also nichts kleiner, solange du keine Größe wählst. Die
+gewählte Größe gilt für jedes Bild im Entwurf und auch für Bilder, die du danach hinzufügst. Dateien,
+die keine Bilder sind, bleiben, wie sie sind, ebenso ein Bild, das schon kleiner ist als die gewählte
+Größe, ein GIF, ein SVG oder ein HEIC-Foto. Du kannst die Größe ändern oder zu Original zurück, bis du
+sendest: plMail behält jedes Bild so, wie du es hochgeladen hast, und verkleinert jedes Mal von dort
+aus.
+
+Das Verkleinern erledigt dein Browser, auch in einem verschlüsselten Entwurf. Er dreht ein Handyfoto
+zuerst richtig herum, und die kleinere Kopie behält keine Metadaten des Fotos, sein GPS-Standort geht
+also nicht mit hinaus. Original sendet die Datei genau so, wie du sie hochgeladen hast.
+
+Sobald etwas kleiner ist, zeigt die Zeile, um wie viel: die Größe der Nachricht vorher und nachher,
+zum Beispiel „14,5 MB → 1,7 MB“.
+
+**Anpassen** (der Knopf mit den Reglern neben den Größen) stellt Größe und Qualität getrennt ein.
+**Längste Seite** reicht von 640 bis 4096 Pixel, oder **Jedes Foto in seiner Größe lassen**
+komprimiert die Fotos, ohne sie zu verkleinern. **Qualität** reicht von 40 bis 100 %, darunter
+steht, wie das aussieht. Die festen Größen verwenden 85 %. Während du die Regler bewegst, schätzt
+das Feld, was die Fotos ergeben; die genauen Größen siehst du nach **Auf alle Bilder anwenden**.
+Werte, die einer festen Größe entsprechen, wählen diese; alles andere erscheint als eigene Wahl
+**Eigene** in der Zeile, die Werte daneben („1600 px · 70 %“), und gilt genauso für Bilder, die du
+später hinzufügst. Die Qualität gilt für JPEG und WebP; PNG-Bilder sind verlustfrei und werden nur
+mit ihrer Pixelgröße kleiner.
+
+### Bilder verkleinern, zuschneiden und drehen
+
+Klicke ein Bild an, das du in den Text gesetzt hast, um es auszuwählen. Es bekommt einen Rahmen mit
+vier Griffen und darunter eine Leiste:
+
+- Ziehst du an einem Eckgriff, stellst du ein, wie breit das Bild angezeigt wird, und es behält
+  seine Form. Mehr tut das nicht: Das Bild behält seine Pixel.
+- **Klein**, **Mittel** und **Groß** legen fest, mit wie vielen Pixeln dieses eine Bild
+  hinausgeht – 800, 1280 oder 2048 an der längsten Seite, wie dieselben Stufen in der Zeile
+  **Bildgröße** –, und **Originalgröße** schickt es so, wie du es hochgeladen hast. Sie ändern die
+  Datei, nicht wie groß das Bild angezeigt wird. Ein Bild ohne eigene Größe geht mit der Größe aus
+  der Zeile hinaus; wählst du danach eine Größe in der Zeile, gilt sie wieder für alle Bilder.
+- Die beiden Pfeile drehen das Bild um eine Vierteldrehung nach links oder rechts.
+- **Zuschneiden** öffnet das ganze Bild in einem eigenen Fenster. Zieh den Rahmen oder seine Ecken
+  über den Teil, den du behalten willst, und drück **Zuschneiden**. **Ganzes Bild** nimmt den
+  Zuschnitt wieder zurück.
+
+Die Empfängerin sieht das Bild in der Breite, die du gewählt hast, und bekommt nur, was du behalten
+hast: Ein zugeschnittenes oder gedrehtes Bild ist ein neues Bild und nicht das alte mit einem
+versteckten Teil. Die Breite legt nur fest, wie groß das Bild angezeigt wird; wie viele Pixel
+hinausgehen, bestimmt die eigene Größe des Bildes, sonst die Zeile **Bildgröße**. plMail behält das
+Bild so, wie du es hochgeladen hast, bis du sendest, und macht jede Änderung von dort aus. Ein
+Zuschnitt lässt sich also wieder erweitern, und ein auf Klein gestelltes Bild wird ohne
+Schärfeverlust wieder zur Originalgröße. Strg+Z (⌘Z auf dem Mac) nimmt eine Änderung zurück wie
+jede andere.
+
+Mit Escape oder einem Klick irgendwo anders lässt du das Bild wieder los. Bilder in einer zitierten
+Nachricht und in deiner Signatur bearbeitest du hier nicht, ebenso wenig GIF-, SVG- und HEIC-Bilder.
 
 ### Links
 
@@ -1285,6 +1386,17 @@ die Nachricht *ist*, statt wie sie aussieht:
 **Verschlüsseln** sitzt im selben Menü, ausgegraut, und sagt warum: Es gibt noch keine
 Verschlüsselung. Der Knopf wird benannt statt versteckt, denn ein Schloss, das nichts tut, ist die
 eine Lüge, die ein Mailprogramm nicht erzählen darf.
+
+### Die Knöpfe anordnen
+
+Die Knöpfe hinter **Senden** können in jeder Reihenfolge stehen. **Weitere Optionen → Knöpfe
+anordnen** zeigt sie alle, auf so vielen Zeilen wie nötig, mit gestricheltem Rand: Zieh einen an die
+Stelle, an der du ihn haben willst, oder gib einem den Fokus und verschieb ihn mit den Pfeiltasten.
+**Fertig** behält die Reihenfolge, **Zurücksetzen** stellt die ursprüngliche wieder her, und Escape
+lässt alles, wie es war. Solange du anordnest, verschiebt ein Druck auf einen Knopf ihn, statt zu
+tun, was er sonst tut. Die Reihenfolge gilt für dich, in jedem Schreibfenster und auf jedem Gerät,
+auf dem du dich anmeldest, und Knöpfe, die nicht passen, wandern weiterhin vom rechten Ende deiner
+Reihenfolge in die **⋮**.
 
 ## Lesebestätigungen
 
@@ -1552,15 +1664,16 @@ Die Änderung an dieser Zeile kommt, wenn du sie schließt. Eine Zeile, die nur 
 ein langes Drücken in das Aktionsblatt geöffnet hat, wird wie gewohnt neu gezeichnet. Eine
 Aktualisierung, die die Zeile entfernt, nimmt sie von der Liste und schließt das Blatt mit ihr.
 
-**Löschen ist kein Wisch.** Ein voller Zug hat kein Tippen davor, und eine Zeile im Papierkorb hat
-kein eigenes Rückgängig. Das Löschen bleibt daher bei den Knöpfen der Zeile und im Papierkorb, wo
-zuerst getippt werden muss. Auch unter **Einstellungen → E-Mail → Wischgesten** ist Löschen keine
-Wahl: Ein dafür gespeicherter Wert gilt als Standard der Richtung, sodass auch ein wiederhergestelltes
-Backup es nicht zurückbringt.
+**Ein Wisch kann Mail in den Papierkorb legen, aber nie endgültig löschen.** Ein voller Zug hat kein
+Tippen davor, also geht ein Wisch, der auf Löschen gestellt ist, nur bis in den Papierkorb, und die
+Meldung danach bietet **Rückgängig** an, wie der Löschen-Knopf der Zeile und das Aktionsblatt auch.
+Endgültig löschen bleibt bei den Knöpfen im Papierkorb, wo zuerst getippt werden muss. Löschen ist
+nie der Standard einer Richtung: Unter **Einstellungen → E-Mail → Wischgesten** ist es eine Wahl, und
+niemand bekommt es, ohne es auszuwählen.
 
 **Ein längeres Drücken öffnet das Blatt, und Zeilen werden auf dem Telefon nicht gezogen.** Unterhalb des
 Tablet-Breakpunkts ist eine Unterhaltung kein natives Ziehen: Ziehen per HTML5 hat mit dem Finger nie
 funktioniert, und das Abschalten verhindert, dass iOS eine Zeile während der halben Sekunde anhebt. Mit der
 Maus lässt sich eine Zeile wie bisher ziehen. Das Blatt bietet Löschen an einer Zeile im Posteingang an, wie
-es der eigene Knopf der Zeile tut, und hat kein Rückgängig, so wie dieser Knopf.
+es der eigene Knopf der Zeile tut, und bietet Rückgängig an, so wie dieser Knopf.
 

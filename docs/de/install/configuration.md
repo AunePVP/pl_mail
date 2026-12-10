@@ -1,4 +1,4 @@
-<!-- translated-from: install/configuration.md sha1:7c66d8ab5f1fb780ead91621599ae68d16be1c72 -->
+<!-- translated-from: install/configuration.md sha1:91cdc6afc6b949be67aa0e94aa9747ad147004ba -->
 # Konfigurationsreferenz
 
 Jede Umgebungsvariable, die plMail liest, was sie bewirkt, welchen Vorgabewert sie hat und was
@@ -110,7 +110,7 @@ sie direkt, wenn er `DATABASE_URL` zusammensetzt.
 
 | Variable | Was sie bewirkt | Vorgabe | Wenn sie falsch ist |
 |---|---|---|---|
-| `SERVER_NAME` | Der Hostname, den Caddy im `php`-Container bedient. | `localhost, :443, php:80` | Caddy entscheidet daran, ob es TLS terminiert. Der Vorgabewert bedient jeden Namen und jede Adresse, unter der die Maschine erreicht wird, mit einem selbstsignierten Zertifikat. `:80` liefert schlichtes HTTP aus, was du hinter einem Reverse-Proxy willst. Ein Hostname bringt Caddy dazu, ein Zertifikat dafür zu beschaffen, und ist dann der einzige Name, der bedient wird. |
+| `SERVER_NAME` | Der Hostname, den Caddy im `php`-Container bedient. | `localhost, :443, php:80` | Caddy entscheidet daran, ob es TLS terminiert. Der Vorgabewert bedient jeden Namen und jede Adresse, unter der die Maschine erreicht wird, mit einem selbstsignierten Zertifikat. `:80` liefert schlichtes HTTP aus, was du hinter einem Reverse-Proxy willst. Ein Hostname bringt Caddy dazu, ein Zertifikat dafür zu beschaffen, und ist dann der einzige Name, der bedient wird. Eine IP-Adresse funktioniert genauso, mit einem selbstsignierten Zertifikat für diese Adresse (behoben in v0.4.3; vorher meldete der Browser einen SSL-Protokollfehler). Soll weiterhin jeder Name beantwortet werden, lass `:443` in der Liste, und `localhost` daneben: `:443` allein hat kein Zertifikat anzubieten. Ein geänderter Wert wirkt erst mit `docker compose up -d`, nicht mit `docker compose restart`, das die alte Umgebung behält. |
 | `HTTP_PORT` | Host-Port, der auf Container-Port 80/tcp abgebildet wird. | `80` | Ein bereits belegter Port hindert den `php`-Container am Start. |
 | `HTTPS_PORT` | Host-Port, der auf Container-Port 443/tcp abgebildet wird. | `443` | Wie oben. |
 | `HTTP3_PORT` | Host-Port, der auf Container-Port 443/udp abgebildet wird. | `443` | Nur relevant, wenn du HTTP/3 direkt ausliefern willst. |
@@ -180,7 +180,7 @@ eine Hälfte nicht lesen, was die andere schreibt.
 
 Drei Variablen lockern eine Prüfung, und es lohnt sich, genau zu sagen, wofür diese Prüfung da ist.
 
-Selbst gehostete Integrationen — Nextcloud, Immich, Paperless-ngx — lassen eine angemeldete Person ihre eigene
+Selbst gehostete Integrationen — Nextcloud, OpenCloud, Immich, Paperless-ngx — lassen eine angemeldete Person ihre eigene
 Serveradresse eintippen. Das richtet plMails ausgehenden HTTP-Client dorthin, wohin diese Person
 will, und zwar aus einem Containernetz heraus, in dem auch Postgres und der Mercure-Hub liegen.
 `App\Service\Integration\IntegrationUrlValidator` löst den Host auf und weist jede Adresse in einem

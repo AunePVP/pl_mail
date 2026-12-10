@@ -6,6 +6,7 @@ namespace App\Controller\Mail;
 
 use App\Controller\ChecksCsrf;
 use App\Controller\RendersTurboStreams;
+use App\Domain\Enum\Mail\LabelRole;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
@@ -91,10 +92,18 @@ class ThreadStatusController extends AbstractController
     {
         $messages = $this->resolveMessages($request, $type, $id);
 
+        // Trash answers with an Undo, as archive does, and for the same reason:
+        // the row is gone either way, and since #527 a swipe can do this with no
+        // tap in front of it. Remembered before the move, so the snapshot is what
+        // the messages wore, snooze included (StatusUndoService::remember()).
+        $undoToken = $this->undo->remember($messages);
+
         $this->status->trash($messages);
 
         return $this->renderTurboStream('thread/status/_delete.stream.html.twig', [
-            $type => 'message' === $type ? $messages[0] : $messages[0]->thread,
+            $type       => 'message' === $type ? $messages[0] : $messages[0]->thread,
+            'undoToken' => $undoToken,
+            'undoToast' => 'toast.trashed',
         ]);
     }
 
@@ -252,8 +261,16 @@ class ThreadStatusController extends AbstractController
         // changes and flushes, because the label moves have to be visible to
         // the propagator jobs it queues.
 
+        // Woken in Snoozed, the conversation has left that list: the row goes,
+        // as it does for the same action over a selection (BulkStatusController).
+        // It used to be redrawn in place, awake, in a list of snoozed mail — and
+        // the browser now hides it the moment the action is chosen (#335), so a
+        // redraw would bring it back for no reason the reader could see.
+        $view = (string) ($request->getPayload()->all()['scope'] ?? '');
+
         return $this->renderTurboStream('thread/status/_snooze.stream.html.twig', [
             'thread' => $thread,
+            'woken'  => null === $until && LabelRole::Snoozed->value === $view,
             ...$this->allMailRow($request, $thread),
         ]);
     }

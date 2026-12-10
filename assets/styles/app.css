@@ -214,6 +214,12 @@
     --unread-emphasis:  1;
     --unread-bar-w:     0px;
 
+    /* Icons, words or both on the action buttons (#459); see ActionButtonStyle. */
+    --action-icon-display:  inline-block;
+    --action-label-display: none;
+    --action-btn-px:        0px;
+    --action-btn-gap:       0px;
+
     /* Per-surface density. AppearanceRenderer resolves each surface to a
        concrete pair — a surface with no override of its own is emitted
        carrying the global density's values, so these defaults only ever serve
@@ -3499,6 +3505,27 @@ html {
    for the contact layer. Changing the gutter without revisiting these numbers
    brings the arc back.
 */
+/* An action button: a 32px circle holding an icon until the user asks for words
+   (#459). min-width rather than the w-8 these used to carry, because a label has
+   to be able to widen it. `:not(label)` and not `i`, because Move draws an <svg>. */
+@utility action-btn {
+    min-width: 2rem;
+    padding-inline: var(--action-btn-px);
+    gap: var(--action-btn-gap);
+    white-space: nowrap;
+
+    /* Important because Font Awesome's own `display` sits outside every layer,
+       and an unlayered rule beats any layered one whatever its specificity. */
+    & > :not(.action-btn-label) {
+        display: var(--action-icon-display) !important;
+    }
+}
+
+@utility action-btn-label {
+    display: var(--action-label-display);
+    font-size: 0.8125rem;
+}
+
 /* The STRUCTURAL surfaces read --pane-alpha: the sidebar, the top bar and the
    insight strip here, the mail/calendar/settings ground in main-pane below.
    They are the layout, so there is nothing stacked behind them and glass costs
@@ -4364,6 +4391,50 @@ html {
     }
 }
 
+/* ═══ Compose window size (#507) ═════════════════════════════════════════
+   The resize corner only where a size can be set: not while the window is
+   minimized to its title bar or expanded over the page, which both size
+   themselves. compose--compose writes those two states as its value
+   attributes. And while a drag is on, the cursor stays the resize cursor and
+   nothing is selected, wherever the pointer wanders.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.compose-window[data-compose--compose-minimized-value="true"] [data-compose-resize],
+.compose-window[data-compose--compose-expanded-value="true"] [data-compose-resize] {
+    display: none;
+}
+
+/* Minimized is the title bar alone. The window's height is fixed since #507
+   (`h-[var(--compose-h,600px)]`), so hiding the body left a full-height window
+   with nothing in it; the minimized window sizes to its header again. Above
+   md only: below it the window is the whole screen and cannot be minimized. */
+@media (min-width: 768px) {
+    .compose-window[data-compose--compose-minimized-value="true"] {
+        height: auto;
+    }
+}
+
+/* An action bar icon folded into ⋮ (compose--action-overflow). A button goes;
+   a dropdown keeps its wrapper in the page, because its menu is inside it and
+   opens over ⋮ instead, and only its own button goes. The wrapper makes no box
+   of its own, so the bar's gap leaves no hole where it was — and, unlike a
+   zero-sized positioned box, it does not become the containing block of what
+   it holds: the writing assistant's live panel is anchored to the toolbar
+   block, and squeezed into a 0×0 wrapper it was not on screen at all. */
+[data-overflowed]:not([data-controller~="ui--dropdown"]),
+[data-overflowed][data-controller~="ui--dropdown"] > button {
+    display: none !important;
+}
+
+[data-overflowed][data-controller~="ui--dropdown"] {
+    display: contents;
+}
+
+.compose-resizing,
+.compose-resizing * {
+    cursor: nwse-resize !important;
+    user-select: none;
+}
+
 /* ═══ Shell chrome ═════════════════════════════════════════════════════════
    Unlayered on purpose (same reason as the channel block at the top): these
    rules have to beat the `pane` utility, and unlayered declarations outrank
@@ -5076,8 +5147,23 @@ emoji-picker {
     overflow-y: auto;
 }
 
+/* The picture crop dialog (compose/image_editor.js, #515): the same repair
+   and the same dim, but as wide as the picture in it rather than a column of
+   text's width. */
+dialog[data-image-crop-dialog] {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: fit-content;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
+    padding: 0;
+    overflow: auto;
+}
+
 #confirm-dialog::backdrop,
-#keyring-unlock-dialog::backdrop {
+#keyring-unlock-dialog::backdrop,
+dialog[data-image-crop-dialog]::backdrop {
     background-color: rgb(0 0 0 / 0.5);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
@@ -5224,9 +5310,19 @@ html {
    that panel would survive without this rule. That is a side effect of a
    layout decision, though, and it would leave every other `sr-only` tile in
    the app still holding the bug. This rule is the one that says so on
-   purpose. */
-label:has(> input.sr-only) {
-    position: relative;
+   purpose.
+
+   In `@layer base`, so that a position utility on the label itself wins. Left
+   unlayered it beat every utility layer, and the one label that is
+   `absolute` on purpose — the row-wide hit area of a file in the "Attach
+   from" picker (integration/_row.html.twig) — became `relative` with no
+   content, a 0×0 box. Clicking a file selected nothing; only its Link chip
+   could be picked. A label without a position utility still gets
+   `relative`, which is all the reasoning above needs. */
+@layer base {
+    label:has(> input.sr-only) {
+        position: relative;
+    }
 }
 
 /* ── Per-surface density ───────────────────────────────────────────────────
@@ -5868,14 +5964,17 @@ html[data-dnd-active] [data-dnd-ghost] {
    and a cursor has to be legible on a row that is all four at once. An outline
    takes no box and paints over none of them.
 
-   Not :focus. Focus would have been the honest mechanism and was the wrong one:
-   moving it onto a row scrolls and announces on every keypress, and the rows
-   are replaced under it by every refresh, each time dropping focus to <body>.
-   The attribute is repainted from a remembered id instead.
+   Not :focus alone. `j` and `k` leave the focus where it is, and the rows are
+   replaced under it by every refresh, so the attribute is repainted from a
+   remembered id. ↓ and ↑ do move the focus (#469), and the cursor follows it,
+   so a focused row is the cursor's row: its focus ring is this same outline
+   rather than the browser's drawn over it. Losing the focus to a refresh is
+   handled in ui--shortcuts, which puts it back on the row's successor.
 
    Unlayered, like the rules above and for the same reason.
 */
-[data-kbd-cursor] {
+[data-kbd-cursor],
+#message-list li[data-mail--message-row-id-value]:focus-visible {
     outline: 2px solid rgb(var(--rgb-accent) / 0.7);
     outline-offset: -2px;
 }
@@ -6003,6 +6102,13 @@ li[data-swipe-side="left"] > [data-swipe-panel="left"] {
 
 [data-swipe-panel="left"] [data-swipe-commit] {
     background: rgb(var(--rgb-info));
+}
+
+/* Trash is red whichever side it is on, so a row about to go to the bin does not
+   look like one about to be archived. The sheet's danger, not the page's: it is
+   the deep red every theme keeps at 4.5:1 against white, and the label is white. */
+[data-swipe-panel] [data-swipe-commit][data-swipe-action="trash"] {
+    background: rgb(var(--rgb-sheet-danger));
 }
 
 /* Eased back into place by a release, and held still under a finger. */

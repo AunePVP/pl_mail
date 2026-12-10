@@ -1,8 +1,10 @@
 // assets/controllers/compose_controller.js
 import { Controller } from '@hotwired/stimulus'
+import { liftAbove, visible } from '../../place_above.js';
 import { forgetPendingCancel, markPendingCancel } from "../../compose/pending_cancel.js";
 import { requestFailed } from "../../request_errors.js";
 import { csrfToken } from "../../csrf.js";
+import { askConfirm } from "../../confirm.js";
 import {
     fillMarkers,
     fillTokens,
@@ -10,6 +12,9 @@ import {
     markersAsTokens,
     recipientValues,
 } from "../../compose/template_variables.js";
+import { InlineImageEditor } from "../../compose/image_editor.js";
+import { IMAGE_HEAD_BYTES, imageDimensions } from "../../compose/image_dimensions.js";
+import { ORIGINAL_CHOICE, editSignature, hasEdits, noEdits, readEdits, renderImage } from "../../compose/image_edit.js";
 
 /**
  * The compose window is the only place a send is announced, and the only place
@@ -35,7 +40,7 @@ import {
 const DROPPED_ON_PASTE = 'style, script, link, meta, iframe, object, embed, form, input, button, textarea, select';
 
 export default class extends Controller {
-    static targets = ['toField', 'ccField', 'bccField', 'subject', 'body', 'saveStatus', 'toCollection', 'collapsible', 'minimizeIcon', 'expandIcon', 'ccBtn', 'bccBtn', 'title', 'accountSelect', 'fromBtn', 'fromLabel', 'fromChevron', 'fromDropdown', 'fromRow', 'fields', 'fieldsChevron', 'fileInput', 'imageInput', 'attachments', 'scroller', 'formatBar', 'formatToggle', 'sendBtn', 'sendLabel', 'sendProgress', 'sendDots', 'sendCancelHint', 'errors', 'plainBody', 'plainToggle', 'plainCheck', 'plainWarning', 'plainWarningConfirm', 'sendWarning', 'sendWarningBody', 'sendWarningConfirm', 'richOnly'];
+    static targets = ['toField', 'ccField', 'bccField', 'subject', 'body', 'saveStatus', 'toCollection', 'collapsible', 'minimizeIcon', 'expandIcon', 'ccBtn', 'bccBtn', 'title', 'accountSelect', 'fromBtn', 'fromLabel', 'fromChevron', 'fromDropdown', 'fromRow', 'fields', 'fieldsChevron', 'fileInput', 'imageInput', 'attachments', 'scroller', 'formatBar', 'formatToggle', 'sendBtn', 'sendLabel', 'sendProgress', 'sendDots', 'sendCancelHint', 'errors', 'plainBody', 'plainToggle', 'plainCheck', 'plainWarning', 'plainWarningConfirm', 'sendWarning', 'sendWarningBody', 'sendWarningConfirm', 'richOnly', 'imageSize'];
 
     /** Below this the dock window is the whole screen — matches Tailwind's md. */
     static MOBILE_QUERY = '(max-width: 767px)';
@@ -135,6 +140,8 @@ export default class extends Controller {
         // through the DOM tree.
         this._boundIntegrationAttached = this._handleIntegrationAttached.bind(this);
         window.addEventListener('plmail:integration-attached', this._boundIntegrationAttached);
+        this._boundIntegrationInline = this._handleIntegrationInline.bind(this);
+        window.addEventListener('plmail:integration-inline', this._boundIntegrationInline);
 
         // Guarded like every other lookup of it in this file. The form is
         // unconditional in _window.html.twig, so this is belt and braces —
@@ -197,6 +204,8 @@ export default class extends Controller {
             this.bodyTarget.addEventListener('paste',    this._boundBodyPaste);
             this.bodyTarget.addEventListener('drop',     this._boundBodyDrop);
             this.bodyTarget.addEventListener('dragover', this._boundBodyDragOver);
+
+            this._connectImageEditor();
         }
 
         // Tom Select is built by the autocomplete bundle, which may connect
@@ -962,10 +971,15 @@ export default class extends Controller {
             this.bodyTarget.removeEventListener('paste',    this._boundBodyPaste);
             this.bodyTarget.removeEventListener('drop',     this._boundBodyDrop);
             this.bodyTarget.removeEventListener('dragover', this._boundBodyDragOver);
+            this.bodyTarget.removeEventListener('input', this._boundBodyHistory);
         }
+
+        this._imageEditor?.destroy();
+        this._imageEditor = undefined;
 
         window.removeEventListener('beforeunload', this._boundBeforeUnload);
         window.removeEventListener('plmail:integration-attached', this._boundIntegrationAttached);
+        window.removeEventListener('plmail:integration-inline', this._boundIntegrationInline);
         const form = this.element.querySelector('form');
 
         // Guarded, and the indentation above is what gave it away: an `if` had
@@ -1716,7 +1730,17 @@ export default class extends Controller {
 
         // preventScroll: inside the thread pane, a plain focus() yanks the
         // conversation to the top the moment the card mounts.
-        editor.focus({ preventScroll: true });
+        //
+        // _quietFocus: this is the window putting the caret in the text as it
+        // opens, not somebody clicking into it, so the attachment strip stays
+        // open (see collapseAttachments). A reply that arrives with a file on
+        // it, the signed copy of a PDF for one, has to show that file.
+        this._quietFocus = true;
+        try {
+            editor.focus({ preventScroll: true });
+        } finally {
+            this._quietFocus = false;
+        }
 
         // Fullscreen is fixed to the viewport — there is nothing to scroll to.
         if (true === this.inlineValue && false === this._isMobile()) {
@@ -2432,6 +2456,13 @@ export default class extends Controller {
 
         this.plainWarningTarget.hidden = false;
 
+        // Over ⋮, whose menu holds the Plain text switch that asked — not at
+        // the far right of the toolbar. See place_above.js.
+        this._unliftPlainWarning?.();
+        this._unliftPlainWarning = liftAbove(this.plainWarningTarget, () =>
+            visible(this.element.querySelector('[data-compose--action-overflow-target="more"] button'))
+            ?? this.plainWarningTarget.parentElement);
+
         this._boundPlainWarningOutside ??= (event) => {
             if (false === this.plainWarningTarget.contains(event.target)) {
                 this.cancelPlainText();
@@ -2461,6 +2492,8 @@ export default class extends Controller {
         }
 
         this.plainWarningTarget.hidden = true;
+        this._unliftPlainWarning?.();
+        this._unliftPlainWarning = undefined;
 
         document.removeEventListener('click', this._boundPlainWarningOutside, { capture: true });
         document.removeEventListener('keydown', this._boundPlainWarningEscape);
@@ -2603,6 +2636,26 @@ export default class extends Controller {
 
     // ── Close ─────────────────────────────────────────────────────────
 
+    /**
+     * Nothing written yet: no body text, no picture, no subject. The
+     * signature the window opens with is not something written in it.
+     */
+    _isBlank() {
+        let body = false;
+
+        if (true === this.hasBodyTarget) {
+            const written = this.bodyTarget.cloneNode(true);
+
+            written.querySelectorAll('[data-pl-signature]').forEach((node) => node.remove());
+            body = '' !== written.textContent.trim() || null !== written.querySelector('img');
+        }
+
+        const plain = true === this.hasPlainBodyTarget && '' !== this.plainBodyTarget.value.trim();
+        const subject = true === this.hasSubjectTarget && '' !== this.subjectTarget.value.trim();
+
+        return false === body && false === plain && false === subject;
+    }
+
     async close() {
         document.body.style.overflow = '';
 
@@ -2632,6 +2685,17 @@ export default class extends Controller {
      * window and leave it behind.
      */
     async discard() {
+        // A deleted draft is gone from the server and from every device, and
+        // the trash can sits one icon from the paperclip — so it asks. Also
+        // before the first autosave: a line typed a second ago is not saved
+        // yet, and would be lost just the same. Only a window with nothing in
+        // it closes without a question.
+        if (false === this._isBlank() || null !== this._messageId()) {
+            if (false === await askConfirm(this._t('confirmDiscard', 'Delete this draft? This cannot be undone.'))) {
+                return;
+            }
+        }
+
         const id = this._messageId();
 
         if (null === id) {
@@ -2788,6 +2852,7 @@ export default class extends Controller {
 
     _scheduleAutosave() {
         clearTimeout(this.#autosaveTimer);
+        this._refreshImageSize();
 
         // Set BEFORE the threshold check, on purpose. Writing that is too short
         // to autosave is exactly the writing that would otherwise vanish
@@ -3356,6 +3421,13 @@ export default class extends Controller {
             `${reasons.join(' ')} ${this._t('confirmSendAnyway', 'Send it anyway?')}`;
         this.sendWarningTarget.hidden = false;
 
+        // Over the Send button that was pressed — the one laid out; the window
+        // renders a second pill for the other layout. See place_above.js.
+        this._unliftSendWarning?.();
+        this._unliftSendWarning = liftAbove(this.sendWarningTarget, () =>
+            this.sendBtnTargets.map((button) => visible(button)).find((button) => null !== button)
+            ?? this.sendWarningTarget.parentElement);
+
         this._boundSendWarningEscape ??= (event) => {
             if ('Escape' === event.key) {
                 event.stopPropagation();
@@ -3374,6 +3446,9 @@ export default class extends Controller {
         if (true === this.hasSendWarningTarget) {
             this.sendWarningTarget.hidden = true;
         }
+
+        this._unliftSendWarning?.();
+        this._unliftSendWarning = undefined;
 
         document.removeEventListener('keydown', this._boundSendWarningEscape);
     }
@@ -4028,6 +4103,230 @@ export default class extends Controller {
         this.saveDraft(null, { force: true, allowEmpty: true });
     }
 
+    /**
+     * "Attach inline" in the integration picker: each chosen picture fetched
+     * from the service and placed at the caret like one from the disk.
+     *
+     * Same window filter as _handleIntegrationAttached. A plain-text body has
+     * nowhere to put a picture, so there the files are refused with the same
+     * sentence a failed insert gets rather than attached some other way.
+     *
+     * Every picture gets its placeholder at once, in the order chosen, and the
+     * pictures then arrive one after the other into them. The server pulls a
+     * file from the service before it answers, which can take a while and
+     * says nothing about how far it got, so the ring spins until the first
+     * byte; from there the download to the browser fills the first half and
+     * the upload to the draft the second (_placeImage).
+     */
+    async _handleIntegrationInline(event) {
+        const { draftId, integrationId, fileIds, thumbnails } = event.detail ?? {};
+
+        if (undefined !== draftId && String(draftId) !== String(this._messageId())) {
+            return;
+        }
+
+        const failure = this._t('imageFailed', 'Could not insert the image');
+
+        if (true === this._isPlainText()) {
+            this._setStatus(failure, 'text-danger');
+
+            return;
+        }
+
+        const fetching = this._t('fetching', 'Fetching…');
+        const pending = (fileIds ?? []).map((fileId) => {
+            const placeholder = this._toolbar()?.insertImagePlaceholder() ?? null;
+
+            this._setPlaceholderProgress(placeholder, null, fetching);
+
+            // The picker's own preview, blurred, from the first moment: the
+            // file itself replaces it once it is down (_placeImage).
+            if ('string' === typeof thumbnails?.[fileId]) {
+                this._toolbar()?.previewInPlaceholder(placeholder, thumbnails[fileId]);
+            }
+
+            return { fileId, placeholder };
+        });
+
+        for (const { fileId, placeholder } of pending) {
+            this._setStatus(fetching, 'text-ink-faint');
+
+            let file = null;
+
+            try {
+                const response = await fetch(
+                    `/integrations/${encodeURIComponent(integrationId)}/inline-image?file=${encodeURIComponent(fileId)}`,
+                    { headers: { 'X-Requested-With': 'XMLHttpRequest' } },
+                );
+
+                if (415 === response.status) {
+                    this._toolbar()?.removeImagePlaceholder(placeholder);
+                    this._setStatus(this._t('notAnImage', 'Not a picture'), 'text-danger');
+
+                    continue;
+                }
+
+                if (true === response.ok) {
+                    const name = decodeURIComponent(response.headers.get('X-File-Name') ?? 'image');
+                    const type = response.headers.get('X-File-Type') ?? 'application/octet-stream';
+                    const blob = await this._readWithProgress(
+                        response,
+                        (share) => this._setPlaceholderProgress(placeholder, null === share ? null : share / 2, fetching),
+                        (size) => this._sizePlaceholder(placeholder, size),
+                    );
+
+                    file = new File([blob], name, { type });
+                }
+            } catch (_) {
+                file = null;
+            }
+
+            if (null === file) {
+                this._toolbar()?.removeImagePlaceholder(placeholder);
+                this._setStatus(failure, 'text-danger');
+
+                continue;
+            }
+
+            await this._placeImage(file, placeholder, 0.5);
+        }
+    }
+
+    /**
+     * A response body as a Blob, reporting the share of it read so far and,
+     * as soon as its first bytes say, the size the picture will be shown at.
+     *
+     * The share is null where the length is unknown — no Content-Length, or a
+     * body the browser decompresses, whose length is not the one announced —
+     * and the ring then keeps spinning instead of showing a number it made up.
+     * The size is looked for in the first IMAGE_HEAD_BYTES only; a picture
+     * that does not say by then is measured whole by _placeImage.
+     */
+    async _readWithProgress(response, onProgress, onSize) {
+        const total = Number(response.headers.get('Content-Length') ?? 0);
+        const measurable = total > 0 && null === response.headers.get('Content-Encoding');
+
+        if (null === response.body) {
+            onProgress(null);
+
+            return response.blob();
+        }
+
+        if (false === measurable) {
+            onProgress(null);
+        }
+
+        const reader = response.body.getReader();
+        const chunks = [];
+        let received = 0;
+        let head = new Uint8Array(0);
+
+        for (;;) {
+            const { done, value } = await reader.read();
+
+            if (true === done) {
+                break;
+            }
+
+            chunks.push(value);
+            received += value.length;
+
+            if (true === measurable) {
+                onProgress(Math.min(1, received / total));
+            }
+
+            if (null !== head) {
+                const grown = new Uint8Array(Math.min(IMAGE_HEAD_BYTES, head.length + value.length));
+
+                grown.set(head);
+                grown.set(value.subarray(0, grown.length - head.length), head.length);
+                head = grown;
+
+                const size = imageDimensions(head);
+
+                if (null !== size) {
+                    onSize(size);
+                    head = null;
+                } else if (head.length >= IMAGE_HEAD_BYTES) {
+                    head = null;
+                }
+            }
+        }
+
+        return new Blob(chunks);
+    }
+
+    /**
+     * The size a picture file will be shown at: from its first bytes where
+     * they say (image_dimensions.js), else from the picture decoded, which
+     * costs a decode but knows every format the browser does.
+     */
+    async _measureImage(file) {
+        try {
+            const size = imageDimensions(new Uint8Array(await file.slice(0, IMAGE_HEAD_BYTES).arrayBuffer()));
+
+            if (null !== size) {
+                return size;
+            }
+
+            const bitmap = await createImageBitmap(file);
+            const decoded = { width: bitmap.width, height: bitmap.height };
+
+            bitmap.close();
+
+            return decoded;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    /**
+     * Give a picture placeholder the picture's own size, so the picture
+     * takes its place without the text around it moving.
+     *
+     * Its width in CSS pixels, as an <img> without a width shows it, held to
+     * the editor's width by the max-width both have, and its height from the
+     * proportions; a block, like the picture, so it stands where the picture
+     * will. Too small a box for the words keeps only the ring.
+     */
+    _sizePlaceholder(placeholder, size) {
+        if (null === placeholder || false === placeholder.isConnected || null === size) {
+            return;
+        }
+
+        placeholder.dataset.sized = '';
+        placeholder.classList.remove('w-full', 'h-24');
+        placeholder.style.width = `${size.width}px`;
+        placeholder.style.aspectRatio = `${size.width} / ${size.height}`;
+
+        const shown = placeholder.getBoundingClientRect();
+
+        placeholder.querySelector('[data-words]')?.classList.toggle('hidden', shown.width < 160 || shown.height < 32);
+    }
+
+    /**
+     * Move a picture placeholder's ring and words.
+     *
+     * `share` is 0…1 of the whole way, or null while there is nothing to
+     * measure, which spins a quarter ring and shows no number.
+     */
+    _setPlaceholderProgress(placeholder, share, label) {
+        if (null === placeholder || false === placeholder.isConnected) {
+            return;
+        }
+
+        const ring = placeholder.querySelector('[data-ring]');
+        const svg = ring?.ownerSVGElement;
+        const known = null !== share && Number.isFinite(share);
+        const percent = known ? Math.round(Math.min(1, Math.max(0, share)) * 100) : null;
+
+        svg?.classList.toggle('animate-spin', false === known);
+        ring?.setAttribute('stroke-dashoffset', String(known ? 100 - percent : 75));
+
+        placeholder.querySelector('[data-label]').textContent = label;
+        placeholder.querySelector('[data-percent]').textContent = known ? `${percent} %` : '';
+    }
+
     /** Append share links as anchors at the top of the user's own writing. */
     _insertLinks(links) {
         if (false === this.hasBodyTarget) {
@@ -4106,6 +4405,9 @@ export default class extends Controller {
 
         this._setStatus(this._t('uploading', 'Uploading…'), 'text-ink-faint');
 
+        // Files just added are what the person wants to see next.
+        this.expandAttachments();
+
         await this._renderAttachments(
             fetch(`/compose/attachments/${id}`, {
                 method: 'POST',
@@ -4114,6 +4416,10 @@ export default class extends Controller {
             }),
             this._t('attachFailed', 'Could not attach'),
         );
+
+        // The strip that just came back lists the new files; a size already
+        // picked applies to them too (#502).
+        await this._scaleNewImages();
     }
 
     async removeAttachment(event) {
@@ -4122,6 +4428,8 @@ export default class extends Controller {
         if (undefined === partId) {
             return;
         }
+
+        this.expandAttachments();
 
         await this._renderAttachments(
             fetch(`/compose/attachment/${partId}/remove`, {
@@ -4151,7 +4459,18 @@ export default class extends Controller {
         }
 
         if (true === this.hasAttachmentsTarget) {
+            // The strip is replaced whole, and the summary line with it: if
+            // that line had the focus (Hide was just pressed while an upload
+            // was still being brought to the image size), the new one takes
+            // it, rather than the focus falling to the page.
+            const summaryFocused = null !== document.activeElement?.closest?.('[data-attachments-summary]')
+                && this.attachmentsTarget.contains(document.activeElement);
+
             this.attachmentsTarget.innerHTML = await response.text();
+
+            if (true === summaryFocused) {
+                this.attachmentsTarget.querySelector('[data-attachments-summary]')?.focus();
+            }
         }
 
         this._setStatus(this._t('saved', 'Draft saved'), 'text-success');
@@ -4170,6 +4489,1081 @@ export default class extends Controller {
         const detail = (await response.text()).trim();
 
         return '' === detail ? fallback : detail;
+    }
+
+    // ── Attachment strip, folded while writing ────────────────────────
+
+    /**
+     * Into the text: the strip folds to its one-line summary, so the message
+     * gets the room the chips and the Image size row were taking. Nothing to
+     * fold while the draft has no files and no pictures (the partial renders
+     * no summary then).
+     *
+     * Not on the focus the window gives the text itself when it opens
+     * (_focusCursorAtTop): that fired on every reply and every reopened
+     * draft, so a window that came with files showed them folded away before
+     * anybody had written a word. The focus event is dispatched inside the
+     * focus() call, which is what lets a flag around it tell the two apart.
+     */
+    collapseAttachments(event) {
+        if (true === this._quietFocus) {
+            return;
+        }
+
+        const summary = true === this.hasAttachmentsTarget
+            ? this.attachmentsTarget.querySelector('[data-attachments-summary]')
+            : null;
+
+        if (null === summary) {
+            return;
+        }
+
+        this._closeImageSizePanel();
+        this.attachmentsTarget.dataset.collapsed = '';
+        this._refreshAttachmentSummary();
+
+        // Folded with the Hide button, which has just disappeared: the focus
+        // goes to the line that takes its place, not to the top of the page.
+        // Folded by the editor's focus, it stays in the editor.
+        // On the next frame: the line is display:none until the attribute
+        // above has been styled, and a hidden element takes no focus.
+        if ('click' === event?.type) {
+            requestAnimationFrame(() => summary.focus());
+        }
+    }
+
+    /** The summary was clicked, or files were added or taken away: the whole strip again. */
+    expandAttachments() {
+        if (true === this.hasAttachmentsTarget) {
+            delete this.attachmentsTarget.dataset.collapsed;
+        }
+    }
+
+    /**
+     * The summary's size: the same numbers as the Image size row's total.
+     *
+     * And whether there is anything to sum up. The server draws the line for
+     * a draft with a file or a stored picture, and a stored picture need not
+     * be in the text: one deleted from it stays a part until the draft is
+     * saved, and one still on its way is a placeholder, not a picture yet. So
+     * the line shows only for files, or for pictures the text holds now —
+     * the test the Image size row makes (_refreshImageSize), on every edit.
+     */
+    _refreshAttachmentSummary() {
+        const summary = true === this.hasAttachmentsTarget
+            ? this.attachmentsTarget.querySelector('[data-attachments-summary]')
+            : null;
+        const label = summary?.querySelector('[data-attachments-summary-size]') ?? null;
+
+        if (null === summary || null === label) {
+            return;
+        }
+
+        const files = this.element.querySelectorAll('[data-compose-part]').length;
+        const pictures = this._bodyImages().some((image) => null !== this._inlinePartId(image))
+            || this._bodyDataImages().length > 0;
+
+        summary.hidden = 0 === files && false === pictures;
+
+        const { now, before } = this._attachmentTotals();
+
+        label.textContent = before > now
+            ? this._t('imageSizeSaving', '%before% → %after%')
+                .replace('%before%', formatBytes(before))
+                .replace('%after%', formatBytes(now))
+            : formatBytes(now);
+    }
+
+    // ── Image size (#502) ─────────────────────────────────────────────
+
+    /**
+     * Image size row: every image of the draft goes out at the size picked,
+     * attached or in the body, until another is picked.
+     *
+     * The browser does the scaling (see ImageSize for why not the server).
+     * Each picture is scaled from its original, which the server keeps beside
+     * the smaller copy, so going from Small to Large is as sharp as going
+     * from Original to Large, and Original puts the original back.
+     *
+     * A choice is { size, edge, quality }: a preset's numbers come from its
+     * button, Custom's from the Adjust panel, and Original is 0 and 100.
+     */
+    pickImageSize(event) {
+        const { size, edge, quality } = event.params;
+
+        this._closeImageSizePanel();
+
+        return this._queueImageSize(this._imageChoice(String(size), Number(edge) || 0, Number(quality) || 100), true);
+    }
+
+    /**
+     * The row arrived with the strip: show it or not, and its total.
+     *
+     * Caught, because this runs inside the window's own connect(): a
+     * failure here once left the To field without its address picker. The
+     * row is a convenience; the window must open whatever it does.
+     */
+    imageSizeTargetConnected() {
+        try {
+            this._refreshImageSize();
+        } catch (error) {
+            console.error('compose: the Image size row could not be drawn', error);
+        }
+    }
+
+    /**
+     * Adjust: longest side and quality, set apart. The row's ui--dropdown
+     * opens and closes the popover; this fills it, each time it opens, with
+     * the numbers of the choice in force. For Original that is each photo's
+     * own size at full quality, which is what Original sends.
+     */
+    openImageSizePanel() {
+        const panel = this._imageSizePanel();
+
+        if (null === panel) {
+            return;
+        }
+
+        const row = this.imageSizeTarget;
+        const size = row.dataset.size ?? 'original';
+        const edge = Number(row.dataset.edge) || 0;
+        const quality = Number(row.dataset.quality) || 100;
+
+        panel.querySelector('[data-image-size-keep]').checked = 0 === edge;
+        panel.querySelector('[data-image-size-edge]').value = String(0 === edge ? 2048 : edge);
+        panel.querySelector('[data-image-size-quality]').value = String('original' === size ? 100 : quality);
+
+        row.querySelector('[data-image-size-adjust]')?.setAttribute('aria-expanded', 'true');
+        this.previewImageSize();
+        this._liftImageSizePanel(panel);
+    }
+
+    /**
+     * Into the browser's top layer while open, so the popover is clipped by
+     * nothing: it may be taller and wider than the compose window, which is
+     * overflow-hidden and, in the boxed layout, carries a backdrop blur that
+     * makes `position: fixed` relative to it rather than to the viewport.
+     * The same escape as mail--label-menu, for the same reasons: the panel
+     * stays where it is in the DOM, so its actions keep reaching this
+     * controller, and `manual` rather than `auto`, because closing is
+     * ui--dropdown's (an outside click, Escape) and auto's light dismiss
+     * would eat the first click inside it.
+     *
+     * In the top layer the template's `absolute bottom-full right-0` mean
+     * nothing, so the place is written by hand: above the row, its right
+     * edge on the Adjust button's, inside the viewport; below the row
+     * instead when there is more room there. A browser without the API keeps
+     * the template's placement.
+     */
+    _liftImageSizePanel(panel) {
+        if ('function' !== typeof panel.showPopover) {
+            return;
+        }
+
+        if (false === panel.hasAttribute('popover')) {
+            panel.setAttribute('popover', 'manual');
+        }
+
+        if (false === panel.matches(':popover-open')) {
+            panel.showPopover();
+        }
+
+        this._placeImageSizePanel(panel);
+
+        this._boundPlaceImageSizePanel ??= () => this._placeImageSizePanel(panel);
+        window.addEventListener('resize', this._boundPlaceImageSizePanel);
+    }
+
+    _placeImageSizePanel(panel) {
+        if (false === panel.matches(':popover-open')) {
+            return;
+        }
+
+        const margin = 8;
+        const row = this.imageSizeTarget.getBoundingClientRect();
+        const button = (this.imageSizeTarget.querySelector('[data-image-size-adjust]') ?? this.imageSizeTarget).getBoundingClientRect();
+        const width = panel.getBoundingClientRect().width;
+        const above = row.top - margin * 2;
+        const below = window.innerHeight - row.bottom - margin * 2;
+        const flip = above < 320 && below > above;
+        const left = Math.min(Math.max(margin, button.right - width), Math.max(margin, window.innerWidth - width - margin));
+
+        panel.style.position = 'fixed';
+        panel.style.margin = '0';
+        panel.style.left = `${Math.round(left)}px`;
+        panel.style.right = 'auto';
+        panel.style.maxHeight = `${Math.max(160, Math.floor(true === flip ? below : above))}px`;
+
+        if (true === flip) {
+            panel.style.top = `${Math.round(row.bottom + margin)}px`;
+            panel.style.bottom = 'auto';
+        } else {
+            panel.style.top = 'auto';
+            panel.style.bottom = `${Math.round(window.innerHeight - row.top + margin)}px`;
+        }
+    }
+
+    /** Closed by an outside click, Escape, Apply or a size picked: the button says so. */
+    imageSizePanelClosed() {
+        if (false === this.hasImageSizeTarget) {
+            return;
+        }
+
+        this.imageSizeTarget.querySelector('[data-image-size-adjust]')?.setAttribute('aria-expanded', 'false');
+
+        const panel = this._imageSizePanel();
+
+        if (null !== panel && 'function' === typeof panel.hidePopover && panel.matches(':popover-open')) {
+            panel.hidePopover();
+        }
+
+        // Back to the template's own placement for the next open.
+        for (const property of ['position', 'margin', 'left', 'right', 'top', 'bottom', 'maxHeight']) {
+            panel?.style.removeProperty(property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+        }
+
+        if (undefined !== this._boundPlaceImageSizePanel) {
+            window.removeEventListener('resize', this._boundPlaceImageSizePanel);
+            this._boundPlaceImageSizePanel = undefined;
+        }
+    }
+
+    /** A slider or the checkbox moved: the panel's labels and estimate follow. */
+    previewImageSize() {
+        const panel = this._imageSizePanel();
+
+        if (null === panel) {
+            return;
+        }
+
+        const { edge, quality, keep } = this._panelValues(panel);
+
+        panel.querySelector('[data-image-size-edge]').disabled = keep;
+        panel.querySelector('[data-image-size-edge-label]').textContent = true === keep
+            ? this._t('imageSizeOwnSize', 'Own size')
+            : this._t('imageSizeEdgePx', '%s px').replace('%s', String(edge));
+        panel.querySelector('[data-image-size-quality-label]').textContent = `${quality} %`;
+        panel.querySelector('[data-image-size-hint]').textContent = quality >= 90
+            ? this._t('imageSizeHintHigh', 'Hard to tell from the original.')
+            : quality >= 75
+                ? this._t('imageSizeHintFine', 'Fine on any screen; differences show only zoomed right in.')
+                : quality >= 60
+                    ? this._t('imageSizeHintSoft', 'Slightly soft when zoomed in; fine for a quick look.')
+                    : this._t('imageSizeHintBlocky', 'Blocky around edges and text. Use it only when size matters most.');
+
+        const { before, after } = this._estimate(true === keep ? 0 : edge, quality);
+
+        panel.querySelector('[data-image-size-estimate]').textContent = this._t('imageSizeEstimate', '%before% → ≈ %after%')
+            .replace('%before%', formatBytes(before))
+            .replace('%after%', formatBytes(after));
+        panel.querySelector('[data-image-size-bar]').style.width = `${before > 0 ? Math.max(2, Math.round(after / before * 100)) : 100}%`;
+    }
+
+    /** Back to Medium's numbers, without applying them. */
+    resetImageSizePanel() {
+        const panel = this._imageSizePanel();
+
+        if (null === panel) {
+            return;
+        }
+
+        const medium = this.imageSizeTarget.querySelector('[data-compose--compose-size-param="medium"]');
+
+        panel.querySelector('[data-image-size-keep]').checked = false;
+        panel.querySelector('[data-image-size-edge]').value = medium?.getAttribute('data-compose--compose-edge-param') ?? '1280';
+        panel.querySelector('[data-image-size-quality]').value = medium?.getAttribute('data-compose--compose-quality-param') ?? '85';
+        this.previewImageSize();
+    }
+
+    /**
+     * Apply the panel to every image. Numbers that are a preset's select that
+     * preset, own size at 100 % is Original, and anything else is Custom.
+     */
+    applyImageSizePanel() {
+        const panel = this._imageSizePanel();
+
+        if (null === panel) {
+            return;
+        }
+
+        const { edge, quality, keep } = this._panelValues(panel);
+        let choice = null;
+
+        if (true === keep && quality >= 100) {
+            choice = this._imageChoice('original', 0, 100);
+        } else {
+            this.imageSizeTarget.querySelectorAll('[data-action~="click->compose--compose#pickImageSize"]').forEach((button) => {
+                const presetEdge = Number(button.getAttribute('data-compose--compose-edge-param'));
+                const presetQuality = Number(button.getAttribute('data-compose--compose-quality-param'));
+
+                if (false === keep && presetEdge > 0 && presetEdge === edge && presetQuality === quality) {
+                    choice = this._imageChoice(button.getAttribute('data-compose--compose-size-param'), presetEdge, presetQuality);
+                }
+            });
+        }
+
+        this._closeImageSizePanel();
+
+        return this._queueImageSize(choice ?? this._imageChoice('custom', true === keep ? 0 : edge, quality), true);
+    }
+
+    _imageChoice(size, edge, quality) {
+        return { size, edge, quality, restore: 'original' === size, custom: 'custom' === size };
+    }
+
+    _imageSizePanel() {
+        return true === this.hasImageSizeTarget ? this.imageSizeTarget.querySelector('[data-image-size-panel]') : null;
+    }
+
+    _closeImageSizePanel() {
+        if (false === this.hasImageSizeTarget) {
+            return;
+        }
+
+        this.application.getControllerForElementAndIdentifier(this.imageSizeTarget, 'ui--dropdown')?.close();
+    }
+
+    _panelValues(panel) {
+        return {
+            edge: Number(panel.querySelector('[data-image-size-edge]').value) || 2048,
+            quality: Number(panel.querySelector('[data-image-size-quality]').value) || 85,
+            keep: true === panel.querySelector('[data-image-size-keep]').checked,
+        };
+    }
+
+    /**
+     * What a longest side (0: each photo's own) and a quality would make of
+     * the draft's pictures, before and after — for the panel, while a slider
+     * moves, so without encoding anything.
+     *
+     * From each original's width and height (read by the server from the
+     * file's header) and the photo's own bytes: fewer pixels at the photo's
+     * own bits per pixel, capped at a typical rate for the quality picked.
+     * Rough by nature, which is why the row shows the exact sizes once Apply
+     * has run. A picture whose size is not known here (sealed, or in a sealed
+     * body) counts as it is.
+     */
+    _estimate(edge, quality) {
+        const inBody = new Set(this._bodyImages().map((image) => this._inlinePartId(image)).filter((id) => null !== id));
+        let before = 0;
+        let after = 0;
+
+        this._imageParts()
+            .filter((part) => false === part.inline || inBody.has(String(part.id)))
+            .forEach((part) => {
+                const original = Number(part.original) || 0;
+                before += original;
+
+                if (false === Array.isArray(part.dims)) {
+                    after += original;
+
+                    return;
+                }
+
+                const [width, height] = part.dims;
+                const scale = 0 === edge ? 1 : Math.min(1, edge / Math.max(width, height));
+
+                if ('image/png' === part.type || (1 === scale && quality >= 100)) {
+                    after += Math.round(original * scale * scale);
+                } else {
+                    // Fewer pixels, and each of them at most as dear as at
+                    // the quality picked. Measured on the photo itself: a
+                    // picture already compressed harder than that (anything
+                    // that went through WhatsApp) keeps its own rate rather
+                    // than being "estimated" back up to a camera's.
+                    const own = original * 8 / (width * height);
+
+                    after += Math.round(original * scale * scale * Math.min(1, bitsPerPixel(quality) / own));
+                }
+            });
+
+        this._bodyDataImages().forEach((image) => {
+            const bytes = dataUriBytes(image.dataset.plmailOriginal ?? image.getAttribute('src') ?? '');
+            before += bytes;
+            after += bytes;
+        });
+
+        return { before, after };
+    }
+
+    /**
+     * One at a time: a second pick while the first is still scaling waits
+     * for it, so two passes never upload copies of the same picture at once.
+     */
+    _queueImageSize(choice, all) {
+        this._imageSizeQueue = (this._imageSizeQueue ?? Promise.resolve())
+            .then(() => this._applyImageSize(choice, all))
+            .catch(() => {});
+
+        return this._imageSizeQueue;
+    }
+
+    /**
+     * After an upload or a picture placed in the body: bring what is new to
+     * the choice already made. Nothing to do while that is Original.
+     */
+    _scaleNewImages() {
+        if (false === this.hasImageSizeTarget) {
+            return Promise.resolve();
+        }
+
+        const row = this.imageSizeTarget;
+        const size = row.dataset.size ?? 'original';
+
+        if ('original' === size) {
+            return Promise.resolve();
+        }
+
+        // From a strip rendered now, not the one on screen. A pass still
+        // running when the picture was uploaded ends by rendering the strip
+        // its request saw, which can be from before this picture's part
+        // existed — and a pass reading that list would never see the new
+        // picture, leaving it at full size under a row that says Small.
+        this._imageSizeQueue = (this._imageSizeQueue ?? Promise.resolve())
+            .then(() => this._refreshImageStrip())
+            .then(() => {
+                const choice = this._currentImageChoice();
+
+                return true === choice.restore ? undefined : this._applyImageSize(choice, false);
+            })
+            .catch(() => {});
+
+        return this._imageSizeQueue;
+    }
+
+    /**
+     * Bring every picture to the choice, or put the originals back for
+     * Original, then tell the server what was chosen.
+     *
+     * `all` false is for pictures added since: those already scaled are left
+     * alone. A picture that fails stays as it was and the rest go on; the
+     * status line says some could not be made smaller.
+     */
+    async _applyImageSize(choice, all) {
+        const id = this._messageId();
+
+        if (null === id || false === this.hasImageSizeTarget) {
+            return;
+        }
+
+        const row = this.imageSizeTarget;
+        const parts = this._imageParts();
+        const buttons = Array.from(row.querySelectorAll('[role="radio"], [data-image-size-adjust]'));
+        let failed = false;
+        let bodyChanged = false;
+
+        buttons.forEach((button) => {
+            button.disabled = true;
+
+            if ('radio' === button.getAttribute('role')) {
+                button.setAttribute('aria-checked', choice.size === button.getAttribute('data-compose--compose-size-param') ? 'true' : 'false');
+            }
+        });
+        // All three, not just the name: a picture added while this pass runs
+        // reads its size from here (_scaleNewImages), and the name of a
+        // preset with the numbers of the size before it was a picture sent
+        // at full size and full quality under a row that said Small.
+        row.dataset.size = choice.size;
+        row.dataset.edge = String(choice.edge);
+        row.dataset.quality = String(choice.quality);
+        this._setStatus(this._t('imageSizeResizing', 'Resizing images…'), 'text-ink-faint');
+
+        // A size picked in the row is for every picture: one given a size of
+        // its own under it (the picture bar's Small … Full size) takes the
+        // row's again. Pictures added later have none to begin with.
+        if (true === all) {
+            for (const image of this._bodyImages()) {
+                if (image.hasAttribute('data-pl-size')) {
+                    image.removeAttribute('data-pl-size');
+                    bodyChanged = true;
+                }
+            }
+
+            if (true === bodyChanged) {
+                this._toolbar()?._bodyChanged();
+            }
+        }
+
+        for (const part of parts) {
+            if (false === all && true === part.scaled) {
+                continue;
+            }
+
+            try {
+                const edits = this._editsForPart(part);
+
+                await this._scalePart(part, choice, edits);
+
+                if (true === part.inline) {
+                    this._appliedEdits?.set(String(part.id), editSignature(edits));
+                    bodyChanged = this._reloadInlineImage(part.id) || bodyChanged;
+                }
+            } catch (_) {
+                failed = true;
+            }
+        }
+
+        // A sealed draft keeps its pictures in the body as data: URIs: those
+        // are scaled where they are, the original riding along in an attribute
+        // that compose--encryption leaves out of the mail it builds.
+        for (const image of this._bodyDataImages()) {
+            if (false === all && undefined !== image.dataset.plmailOriginal) {
+                continue;
+            }
+
+            try {
+                bodyChanged = await this._scaleDataImage(image, choice) || bodyChanged;
+            } catch (_) {
+                failed = true;
+            }
+        }
+
+        const body = new FormData();
+        body.append('size', choice.size);
+
+        if (true === choice.custom) {
+            body.append('edge', String(choice.edge));
+            body.append('quality', String(choice.quality));
+        }
+
+        await this._renderAttachments(
+            fetch(`/compose/image-size/${id}`, {
+                method: 'POST',
+                body,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': csrfToken() },
+            }),
+            this._t('imageSizeFailed', 'Some images could not be made smaller'),
+        );
+
+        if (true === bodyChanged) {
+            await this.saveDraft(null, { force: true, allowEmpty: true });
+        }
+
+        // The strip came back, and the row with it; a row the swap did not
+        // replace (the request failed) is unlocked by hand.
+        buttons.forEach((button) => { button.disabled = false; });
+
+        if (true === failed) {
+            this._setStatus(this._t('imageSizeFailed', 'Some images could not be made smaller'), 'text-danger');
+        }
+    }
+
+    /**
+     * One stored picture: brought to the choice from its original, or the
+     * original put back. `edits` is what the person did to it in the body
+     * (#515) — a crop or a turn is made again from the original each time,
+     * on top of whatever size the draft is sent at.
+     */
+    async _scalePart(part, choice, edits = noEdits()) {
+        const headers = { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': csrfToken() };
+
+        const restore = async () => {
+            if (true !== part.scaled) {
+                return;
+            }
+
+            const response = await fetch(`/compose/attachment/${part.id}/restore`, { method: 'POST', headers });
+
+            if (false === response.ok) {
+                throw new Error('restore');
+            }
+        };
+
+        if (true === choice.restore && false === hasEdits(edits)) {
+            return restore();
+        }
+
+        const encryption = true === part.sealed ? this._encryption() : null;
+        const smaller = await renderImage(await this._partOriginal(part), edits, choice);
+
+        // Nothing to gain: the original is what goes out.
+        if (null === smaller) {
+            return restore();
+        }
+
+        let file = new File([smaller], part.name, { type: part.type });
+
+        if (true === part.sealed) {
+            const sealed = await encryption.sealUploads([file]);
+
+            if (null === sealed) {
+                throw new Error('locked');
+            }
+
+            file = sealed[0];
+        }
+
+        const body = new FormData();
+        body.append('file', file);
+
+        if (true === part.sealed) {
+            body.append('sealed', '1');
+        }
+
+        const upload = await fetch(`/compose/attachment/${part.id}/scaled`, { method: 'POST', body, headers });
+
+        if (false === upload.ok) {
+            throw new Error('scaled');
+        }
+    }
+
+    /**
+     * A stored picture as it was uploaded, opened again when the draft is
+     * sealed. The part's own address serves the smaller copy once there is
+     * one; this is what every size and every edit is made from.
+     *
+     * @returns {Promise<Blob>}
+     */
+    async _partOriginal(part) {
+        const response = await fetch(`/compose/attachment/${part.id}/original`, { cache: 'no-store' });
+
+        if (false === response.ok) {
+            throw new Error('original');
+        }
+
+        let bytes = new Uint8Array(await response.arrayBuffer());
+
+        if (true === part.sealed) {
+            const encryption = this._encryption();
+
+            if (null === encryption) {
+                throw new Error('locked');
+            }
+
+            bytes = await encryption.openUpload(bytes);
+        }
+
+        return new Blob([bytes], { type: part.type });
+    }
+
+    /**
+     * A data: picture in the body, brought to the choice where it is, with
+     * whatever the person did to it (#515).
+     *
+     * @returns {Promise<boolean>} whether the body changed
+     */
+    async _scaleDataImage(image, choice) {
+        const original = image.dataset.plmailOriginal ?? image.getAttribute('src');
+
+        const putBack = () => {
+            if (undefined === image.dataset.plmailOriginal) {
+                return false;
+            }
+
+            image.setAttribute('src', original);
+            delete image.dataset.plmailOriginal;
+
+            return true;
+        };
+
+        const edits = readEdits(image);
+
+        if (true === choice.restore && false === hasEdits(edits)) {
+            return putBack();
+        }
+
+        const blob = await (await fetch(original)).blob();
+        const smaller = await renderImage(blob, edits, choice);
+
+        if (null === smaller) {
+            return putBack();
+        }
+
+        const url = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(smaller);
+        });
+
+        image.dataset.plmailOriginal = original;
+        image.setAttribute('src', url);
+
+        return true;
+    }
+
+    /**
+     * The editor shows an uploaded picture from its part's address, which now
+     * serves other bytes: load it again rather than leave the old size on
+     * screen. The query string never reaches the mail — InlineImageRewriter
+     * finds the picture by its data-cid.
+     *
+     * @returns {boolean} whether the body changed
+     */
+    _reloadInlineImage(partId) {
+        let changed = false;
+        const next = `/mail/attachment/${partId}?v=${Date.now()}`;
+        let ready = null;
+
+        this._bodyImages().forEach((image) => {
+            if (String(partId) !== this._inlinePartId(image)) {
+                return;
+            }
+
+            // The smaller picture loaded and decoded off screen first, then
+            // swapped in whole. Pointed at the new address straight away, the
+            // picture on screen emptied and painted again in bands — the
+            // second flicker after an upload whenever Image size is not
+            // Original.
+            ready ??= (() => {
+                const loader = new Image();
+
+                loader.src = next;
+
+                return loader.decode().catch(() => {});
+            })();
+
+            ready.then(() => image.setAttribute('src', next));
+            changed = true;
+        });
+
+        return changed;
+    }
+
+    /**
+     * Show the row while the draft holds a picture it can make smaller, and
+     * the message's size beside it: before → after once something is
+     * smaller, the plain total while nothing is. Runs on every edit
+     * (_scheduleAutosave), because deleting a picture from the body does not
+     * render the strip.
+     */
+    _refreshImageSize() {
+        this._refreshAttachmentSummary();
+
+        if (false === this.hasImageSizeTarget) {
+            return;
+        }
+
+        const row = this.imageSizeTarget;
+        const inBody = new Set(this._bodyImages().map((image) => this._inlinePartId(image)).filter((id) => null !== id));
+        const parts = this._imageParts();
+
+        row.hidden = false === (parts.some((part) => false === part.inline || inBody.has(String(part.id))) || this._bodyDataImages().length > 0);
+
+        if (true === row.hidden) {
+            return;
+        }
+
+        const { now, before } = this._attachmentTotals();
+        const label = row.querySelector('[data-image-size-total]');
+
+        if (null !== label) {
+            label.textContent = before > now
+                ? this._t('imageSizeSaving', '%before% → %after%')
+                    .replace('%before%', formatBytes(before))
+                    .replace('%after%', formatBytes(now))
+                : this._t('imageSizeTotal', '%s in all').replace('%s', formatBytes(now));
+        }
+    }
+
+    /**
+     * The message's attachments and pictures in bytes, now and before any of
+     * them was made smaller: the chips, the uploaded pictures still in the
+     * body, and a sealed body's data: pictures.
+     */
+    _attachmentTotals() {
+        const inBody = new Set(this._bodyImages().map((image) => this._inlinePartId(image)).filter((id) => null !== id));
+        const parts = true === this.hasImageSizeTarget ? this._imageParts() : [];
+        const byId = new Map(parts.map((part) => [String(part.id), part]));
+        let now = 0;
+        let before = 0;
+
+        this.element.querySelectorAll('[data-compose-part]').forEach((chip) => {
+            const size = Number(chip.dataset.partSize) || 0;
+
+            now += size;
+            before += Number(byId.get(chip.dataset.composePart)?.original) || size;
+        });
+        parts.filter((part) => true === part.inline && inBody.has(String(part.id))).forEach((part) => {
+            now += part.size;
+            before += Number(part.original) || part.size;
+        });
+        this._bodyDataImages().forEach((image) => {
+            const size = dataUriBytes(image.getAttribute('src') ?? '');
+
+            now += size;
+            before += dataUriBytes(image.dataset.plmailOriginal ?? '') || size;
+        });
+
+        return { now, before };
+    }
+
+    /**
+     * The draft's stored pictures, as the strip lists them.
+     *
+     * Always a list. The template filters the draft's parts down to its
+     * pictures, and Twig's filter keeps each part's key, so a draft whose
+     * first attachment is not a picture (a PDF, then photos) encoded as an
+     * object — {"1": …, "2": …} — and the first `.map()` on it threw inside
+     * the row's targetConnected, which stopped the window's connect() before
+     * the address fields were set up: To came up as a bare <select>.
+     */
+    _imageParts() {
+        try {
+            const parts = JSON.parse(this.imageSizeTarget.dataset.imageParts ?? '[]');
+
+            return Array.isArray(parts) ? parts : Object.values(parts ?? {});
+        } catch (_) {
+            return [];
+        }
+    }
+
+    _bodyImages() {
+        // Not the blurred preview inside a picture's placeholder, which is
+        // the placeholder's, not a picture of the message.
+        return true === this.hasBodyTarget
+            ? Array.from(this.bodyTarget.querySelectorAll('img')).filter((image) => null === image.closest('[data-image-placeholder]'))
+            : [];
+    }
+
+    /** Pictures held in the body itself, which only a sealed draft has. */
+    _bodyDataImages() {
+        return this._bodyImages().filter((image) => SCALABLE_DATA_URI.test(image.getAttribute('src') ?? ''));
+    }
+
+    /** The part an uploaded picture in the body is served from, or null. */
+    _inlinePartId(image) {
+        if (null === image.getAttribute('data-cid')) {
+            return null;
+        }
+
+        return (image.getAttribute('src') ?? '').match(/\/mail\/attachment\/(\d+)/)?.[1] ?? null;
+    }
+
+    // ── Picture edits (#515) ──────────────────────────────────────────
+
+    /**
+     * Resize, crop and rotate for the pictures in the body. The handles and
+     * the bar are compose/image_editor.js; the edit itself is a recipe on the
+     * <img> (compose/image_edit.js), and turning it into the bytes the mail
+     * carries is this controller's, through the same path the Image size row
+     * uses (#502): from the original, uploaded in place of the part's copy.
+     *
+     * The frame and the bar hang off the editor's parent, which is made the
+     * positioned box for them in the template: inside the editor they would
+     * be part of the message.
+     */
+    _connectImageEditor() {
+        const host = this.bodyTarget.parentElement;
+
+        if (null === host) {
+            return;
+        }
+
+        this._appliedEdits = new Map();
+        this._imageEditor = new InlineImageEditor({
+            editor: this.bodyTarget,
+            host,
+            t: (key, fallback) => this._t(key, fallback),
+            editable: (image) => this._editableImage(image),
+            original: (image) => this._originalImage(image),
+            changed: (image) => this._queueImageEdit(image),
+            failed: (message) => this._setStatus(message, 'text-danger'),
+            draftSize: () => (true === this.hasImageSizeTarget ? this.imageSizeTarget.dataset.size : null) ?? 'original',
+        });
+
+        // Undo and redo put an earlier or later <img> back, attributes and
+        // all; the stored picture has to follow it.
+        this._boundBodyHistory = (event) => this._bodyHistory(event);
+        this.bodyTarget.addEventListener('input', this._boundBodyHistory);
+    }
+
+    /**
+     * The person's own pictures: uploaded into this draft in a format a
+     * browser can write back, or held in a sealed body as data:. Not a
+     * picture in the quoted mail or the signature — those belong to someone
+     * else's message or to the settings, and are not this draft's to cut.
+     */
+    _editableImage(image) {
+        if (null !== image.closest('[data-quoted], [data-quote-wrapped], blockquote, [data-pl-signature]')) {
+            return false;
+        }
+
+        if (true === SCALABLE_DATA_URI.test(image.dataset.plmailOriginal ?? image.getAttribute('src') ?? '')) {
+            return true;
+        }
+
+        const part = this._partForImage(image);
+
+        return null !== part && SCALABLE_TYPES.includes(part.type);
+    }
+
+    /** The picture as it came, for the crop dialog to show whole. */
+    async _originalImage(image) {
+        const source = image.dataset.plmailOriginal ?? image.getAttribute('src') ?? '';
+
+        if (true === SCALABLE_DATA_URI.test(source)) {
+            return (await fetch(source)).blob();
+        }
+
+        const part = this._partForImage(image);
+
+        return null === part ? null : this._partOriginal(part);
+    }
+
+    _partForImage(image) {
+        const id = this._inlinePartId(image);
+
+        if (null === id || false === this.hasImageSizeTarget) {
+            return null;
+        }
+
+        return this._imageParts().find((part) => String(part.id) === id) ?? null;
+    }
+
+    /** What the body says was done to a stored picture; nothing for one not in it. */
+    _editsForPart(part) {
+        const image = this._bodyImages().find((candidate) => String(part.id) === this._inlinePartId(candidate));
+
+        return undefined === image ? noEdits() : readEdits(image);
+    }
+
+    /** The draft's Image size as a choice, for an edit made between two picks. */
+    _currentImageChoice() {
+        if (false === this.hasImageSizeTarget) {
+            return ORIGINAL_CHOICE;
+        }
+
+        const row = this.imageSizeTarget;
+        const size = row.dataset.size ?? 'original';
+
+        if ('original' === size) {
+            return ORIGINAL_CHOICE;
+        }
+
+        return this._imageChoice(size, Number(row.dataset.edge) || 0, Number(row.dataset.quality) || 85);
+    }
+
+    /** In the same line as the Image size row's passes: one picture written at a time. */
+    _queueImageEdit(image) {
+        this._imageSizeQueue = (this._imageSizeQueue ?? Promise.resolve())
+            .then(() => this._applyImageEdit(image))
+            .catch(() => {});
+
+        return this._imageSizeQueue;
+    }
+
+    /**
+     * Make one picture's bytes match its recipe, save the body that carries
+     * the recipe, and bring the strip's sizes up to date.
+     *
+     * A picture that cannot be done is left as it was on the server, and the
+     * status line says so; the recipe stays in the body, so the next size
+     * picked or the next edit tries again.
+     */
+    async _applyImageEdit(image) {
+        if (false === this.bodyTarget.contains(image)) {
+            return;
+        }
+
+        const choice = this._currentImageChoice();
+
+        // Only the width it is shown at changed: that is the body's alone, and
+        // the bytes stay as they are (image_edit.js, "What changes the
+        // bytes"). Saving the body is all there is to do. A picture never
+        // written in this window counts as written with no edits, which is
+        // what a fresh upload or an untouched picture in a reopened draft is.
+        const original = image.dataset.plmailOriginal ?? image.getAttribute('src') ?? '';
+        const key = true === SCALABLE_DATA_URI.test(original) ? original : this._inlinePartId(image);
+        const signature = editSignature(readEdits(image));
+
+        if (null !== key && (this._appliedEdits?.get(String(key)) ?? editSignature(noEdits())) === signature) {
+            await this.saveDraft(null, { force: true, allowEmpty: true });
+            this._imageEditor?.place();
+
+            return;
+        }
+
+        this._setStatus(this._t('imageEditing', 'Editing picture…'), 'text-ink-faint');
+
+        // The parts as the server has them now — whether this one is already
+        // a smaller copy decides whether Full size has an original to put
+        // back — rather than a list a slower request may have overwritten.
+        await this._refreshImageStrip();
+
+        try {
+            if (true === SCALABLE_DATA_URI.test(original)) {
+                await this._scaleDataImage(image, choice);
+                this._appliedEdits?.set(original, signature);
+            } else {
+                const part = this._partForImage(image);
+
+                if (null === part) {
+                    return;
+                }
+
+                const edits = readEdits(image);
+
+                await this._scalePart(part, choice, edits);
+                this._appliedEdits?.set(String(part.id), editSignature(edits));
+                this._reloadInlineImage(part.id);
+            }
+        } catch (_) {
+            this._setStatus(this._t('imageEditFailed', 'The picture could not be edited'), 'text-danger');
+
+            return;
+        }
+
+        await this.saveDraft(null, { force: true, allowEmpty: true });
+        await this._refreshImageStrip();
+        this._imageEditor?.place();
+    }
+
+    /**
+     * The strip again, for the sizes an edit changed. The Image size route
+     * answers with it; posting the choice already in force changes nothing
+     * else.
+     */
+    async _refreshImageStrip() {
+        const id = this._messageId();
+
+        if (null === id || false === this.hasImageSizeTarget) {
+            return;
+        }
+
+        const row = this.imageSizeTarget;
+        const body = new FormData();
+
+        body.append('size', row.dataset.size ?? 'original');
+
+        if ('custom' === row.dataset.size) {
+            body.append('edge', row.dataset.edge ?? '0');
+            body.append('quality', row.dataset.quality ?? '85');
+        }
+
+        await this._renderAttachments(
+            fetch(`/compose/image-size/${id}`, {
+                method: 'POST',
+                body,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': csrfToken() },
+            }),
+            this._t('imageEditFailed', 'The picture could not be edited'),
+        );
+    }
+
+    /**
+     * Ctrl+Z or Ctrl+Shift+Z brought back an <img> whose recipe is not the
+     * one its part was last written with: write it again. A sealed body's
+     * picture needs nothing — its bytes came back with the element — and is
+     * saved by the ordinary autosave the same input event starts.
+     */
+    _bodyHistory(event) {
+        if ('historyUndo' !== event.inputType && 'historyRedo' !== event.inputType) {
+            return;
+        }
+
+        for (const image of this._bodyImages()) {
+            const id = this._inlinePartId(image);
+
+            if (null === id || false === this._appliedEdits.has(id)) {
+                continue;
+            }
+
+            if (this._appliedEdits.get(id) !== editSignature(readEdits(image))) {
+                this._queueImageEdit(image);
+            }
+        }
     }
 
     // ── Inline images ─────────────────────────────────────────────────
@@ -4315,9 +5709,17 @@ export default class extends Controller {
      * The forced save is the same rule attachments follow: a part is a row
      * hanging off a Message, so the draft has to exist before there is
      * anything to hang it off.
+     *
+     * A placeholder stands at the caret from the start, with the upload's
+     * progress on it, and the picture takes its place; before, nothing showed
+     * until the upload was done. One from a service brings its own, already
+     * half full from the download, and `from` is where the upload's share of
+     * the ring starts.
      */
-    async _placeImage(file) {
+    async _placeImage(file, placeholder = null, from = 0) {
         if (file.size > this.maxAttachmentBytesValue) {
+            this._toolbar()?.removeImagePlaceholder(placeholder);
+
             const limit = Math.round(this.maxAttachmentBytesValue / (1024 * 1024));
 
             this._setStatus(
@@ -4342,20 +5744,39 @@ export default class extends Controller {
                 reader.readAsDataURL(file);
             });
 
-            if (null !== url) {
-                this._toolbar()?.insertInlineImage({ url });
+            if (null === url) {
+                this._toolbar()?.removeImagePlaceholder(placeholder);
+            } else {
+                await this._toolbar()?.insertInlineImage({ url }, placeholder);
+                this._refreshImageSize();
                 await this.saveDraft(null, { force: true, allowEmpty: true });
+                await this._scaleNewImages();
             }
 
             return;
         }
 
+        const uploading = this._t('uploading', 'Uploading…');
+
+        placeholder ??= this._toolbar()?.insertImagePlaceholder() ?? null;
+        this._setPlaceholderProgress(placeholder, from, uploading);
+
+        // A picture from the disk is measured here; one from a service was
+        // sized by its first bytes on the way down, unless they did not say.
+        if (null !== placeholder && false === ('sized' in placeholder.dataset)) {
+            this._sizePlaceholder(placeholder, await this._measureImage(file));
+        }
+
+        this._toolbar()?.previewInPlaceholder(placeholder, file);
+
         await this.saveDraft(null, { force: true, allowEmpty: true });
 
         const id = this._messageId();
+        const failure = this._t('imageFailed', 'Could not insert the image');
 
         if (null === id) {
-            this._setStatus(this._t('imageFailed', 'Could not insert the image'), 'text-danger');
+            this._toolbar()?.removeImagePlaceholder(placeholder);
+            this._setStatus(failure, 'text-danger');
 
             return;
         }
@@ -4363,46 +5784,98 @@ export default class extends Controller {
         const body = new FormData();
         body.append('file', file);
 
-        this._setStatus(this._t('uploading', 'Uploading…'), 'text-ink-faint');
+        this._setStatus(uploading, 'text-ink-faint');
 
-        const failure = this._t('imageFailed', 'Could not insert the image');
-        let payload = null;
+        // XMLHttpRequest rather than fetch(): fetch cannot report how much of
+        // a request body has gone out, and that is the number the placeholder
+        // is there to show.
+        const { status, payload } = await this._postWithProgress(
+            `/compose/inline-image/${id}`,
+            body,
+            {
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-Token': csrfToken(),
+                'Accept': 'application/json',
+            },
+            (share) => this._setPlaceholderProgress(placeholder, from + share * (1 - from), uploading),
+        );
 
-        try {
-            const response = await fetch(`/compose/inline-image/${id}`, {
-                method: 'POST',
-                body,
-                headers: {
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-Token': csrfToken(),
-                    'Accept': 'application/json',
-                },
-            });
-
-            // Anything that is not our JSON — a proxy's error page, a request
-            // PHP discarded whole for exceeding post_max_size — is a failure
-            // we cannot explain, and a parser's complaint is not an
-            // explanation to show anybody.
-            payload = await response.json().catch(() => null);
-
-            if (false === response.ok || 'string' !== typeof payload?.url) {
-                this._setStatus(payload?.error ?? failure, 'text-danger');
-
-                return;
-            }
-        } catch (_) {
-            this._setStatus(failure, 'text-danger');
+        // Anything that is not our JSON — a proxy's error page, a request PHP
+        // discarded whole for exceeding post_max_size — is a failure we cannot
+        // explain, and a parser's complaint is not an explanation to show
+        // anybody.
+        if (false === (status >= 200 && status < 300) || 'string' !== typeof payload?.url) {
+            this._toolbar()?.removeImagePlaceholder(placeholder);
+            this._setStatus(payload?.error ?? failure, 'text-danger');
 
             return;
         }
 
-        this._toolbar()?.insertInlineImage(payload);
+        await this._toolbar()?.insertInlineImage(payload, placeholder);
+
+        // The strip is not rendered again for a picture in the body, so the
+        // Image size row learns of the new part here (#502). Before the save
+        // below, not after it: the picture is on screen from this line on,
+        // and a click on it straight away is a click the picture tools
+        // (#515) must know the part for.
+        const scalable = true === this.hasImageSizeTarget && SCALABLE_TYPES.includes(file.type);
+
+        if (true === scalable) {
+            const parts = this._imageParts();
+
+            parts.push({ id: payload.id, inline: true, sealed: false, scaled: false, size: file.size, type: file.type, name: file.name });
+            this.imageSizeTarget.dataset.imageParts = JSON.stringify(parts);
+            this._refreshImageSize();
+        }
 
         // Saved straight away rather than left to the debounced autosave. The
         // part row already exists; if the body that references it does not, a
         // window closed in the next two seconds leaves a draft with an orphan
         // image in it and no picture.
         await this.saveDraft(null, { force: true, allowEmpty: true });
+
+        // And scaled to the size already picked.
+        if (true === scalable) {
+            await this._scaleNewImages();
+        }
+    }
+
+    /**
+     * POST a form, reporting the share of the body sent so far.
+     *
+     * Resolves with the status and the JSON answer (null when it was not
+     * JSON), and with status 0 when the request never got an answer, so the
+     * caller has one failure path rather than a rejection besides.
+     */
+    _postWithProgress(url, body, headers, onProgress) {
+        return new Promise((resolve) => {
+            const xhr = new XMLHttpRequest();
+
+            xhr.open('POST', url);
+            Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+
+            xhr.upload.addEventListener('progress', (event) => {
+                if (true === event.lengthComputable && event.total > 0) {
+                    onProgress(event.loaded / event.total);
+                }
+            });
+
+            xhr.addEventListener('load', () => {
+                let payload = null;
+
+                try {
+                    payload = JSON.parse(xhr.responseText);
+                } catch (_) {
+                    payload = null;
+                }
+
+                resolve({ status: xhr.status, payload });
+            });
+            xhr.addEventListener('error', () => resolve({ status: 0, payload: null }));
+            xhr.addEventListener('abort', () => resolve({ status: 0, payload: null }));
+
+            xhr.send(body);
+        });
     }
 
     /**
@@ -4453,4 +5926,48 @@ export default class extends Controller {
         collection.insertAdjacentHTML('beforeend', prototype);
         collection.querySelector('input')?.focus();
     }
+}
+
+/**
+ * The formats a draft's pictures can be sent smaller in (#502): what every
+ * browser decodes and encodes again as itself. The same list as
+ * DraftAttachmentService::SCALABLE, which is the server's half of the rule.
+ */
+const SCALABLE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+const SCALABLE_DATA_URI = /^data:image\/(jpeg|png|webp)[;,]/i;
+
+/**
+ * Bits per pixel of a typical photo saved as JPEG at a quality, for the
+ * Adjust panel's estimate: rule-of-thumb values for camera photos,
+ * interpolated between, not a measurement of any one encoder. Used only as a
+ * ceiling on the photo's own rate (see _estimate()).
+ */
+const BITS_PER_PIXEL = [[40, 0.85], [50, 1.0], [60, 1.2], [70, 1.5], [80, 1.9], [85, 2.2], [90, 2.6], [95, 3.2], [100, 4.5]];
+
+function bitsPerPixel(quality) {
+    for (let i = 1; i < BITS_PER_PIXEL.length; i++) {
+        const [q1, b1] = BITS_PER_PIXEL[i - 1];
+        const [q2, b2] = BITS_PER_PIXEL[i];
+
+        if (quality <= q2) {
+            return b1 + (b2 - b1) * (Math.max(q1, quality) - q1) / (q2 - q1);
+        }
+    }
+
+    return BITS_PER_PIXEL[BITS_PER_PIXEL.length - 1][1];
+}
+
+/** The bytes a data: URI's base64 stands for. */
+function dataUriBytes(src) {
+    const comma = src.indexOf(',');
+
+    return comma < 0 ? 0 : Math.floor((src.length - comma - 1) * 3 / 4);
+}
+
+/** A size the way the attachment chips print one: KB below a megabyte, MB with one decimal above. */
+function formatBytes(bytes) {
+    const kb = bytes / 1024;
+
+    return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.round(kb)} KB`;
 }

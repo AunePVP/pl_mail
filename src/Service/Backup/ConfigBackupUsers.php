@@ -20,6 +20,8 @@ use App\Repository\Calendar\CalendarShareLinkRepository;
 use App\Repository\Integration\IntegrationRepository;
 use App\Repository\Label\LabelRepository;
 use App\Repository\Mail\InboxCategoryRepository;
+use App\Repository\Mail\UnifiedInboxAccountRepository;
+use App\Repository\Mail\UnifiedInboxRepository;
 use App\Repository\Mail\AccountRepository;
 use App\Repository\Rule\MailRuleRepository;
 use App\Repository\User\ApiTokenRepository;
@@ -212,6 +214,9 @@ final readonly class ConfigBackupUsers
         User::SETTING_INSIGHT_PANE_DISABLED,
         User::SETTING_COMPOSE_FORWARD_QUOTE_COLLAPSED,
         User::SETTING_COMPOSE_SEND_FEEDBACK,
+        // The order of the compose window's buttons. A choice about one's own
+        // screen, action names and no ids, the same on any install.
+        User::SETTING_COMPOSE_ACTION_ORDER,
         // Whether the buttons that delete mail for good are offered. In the
         // backup because a restore that quietly took the flame away, or worse
         // put it back for somebody who had switched it off, is a change to a
@@ -222,6 +227,14 @@ final readonly class ConfigBackupUsers
         // what senders may learn of one's reading, so a restore must not
         // quietly undo it in either direction. A boolean, no id.
         User::SETTING_IMAGES_ALWAYS_SHOW,
+        // Which tabs and labels notify, and whether a browser skips mail
+        // already read (#369). Choices about how one wants to be interrupted,
+        // which a restore must not quietly undo: back to Primary alone is
+        // exactly what somebody who chose more did not want. The scopes name
+        // tab and label ids, which mean nothing on another install; a key
+        // that names nothing there is harmless and simply never matches.
+        User::SETTING_NOTIFY_SCOPES,
+        User::SETTING_NOTIFY_SKIP_READ,
         // Whether an account's own inbox has the category tabs. How the
         // mailbox is drawn, like the reading pane above; a boolean, no id.
         User::SETTING_ACCOUNT_INBOX_TABS,
@@ -281,6 +294,10 @@ final readonly class ConfigBackupUsers
         // step 2): a standing choice its owner made, and the same server keeps
         // the keywords wherever plMail reads it from.
         Account::SETTING_LABELS_AS_KEYWORDS,
+        // Where a new folder goes (#221): the path of a folder on the same
+        // server, which a restore reads back from the same place; a path the
+        // server no longer has reads as the top level (NewFolderPlace).
+        Account::SETTING_NEW_FOLDER_PARENT,
         // Whether category changes made in Outlook are followed (#221 step 4):
         // a choice, carried like the one above.
         Account::SETTING_FOLLOW_OUTLOOK_CATEGORIES,
@@ -340,6 +357,7 @@ final readonly class ConfigBackupUsers
         Account::SETTING_IMPORT_BEAT_AT => 'when the other host\'s import last moved; here it would hold a new import back as though one were running',
         Account::SETTING_GRAPH_IMPORT => 'the folders the OTHER host had still to read, by ids and page links that mean nothing to a mailbox connected afresh; the target plans its own on its first sync',
         Account::SETTING_GRAPH_REMOVALS => 'message ids the other host was waiting to judge, for rows this host does not have',
+        Account::SETTING_GRAPH_WELL_KNOWN => 'a cache of which folder is the Inbox, Sent and so on, as the other host last asked; the target asks again on its first sync',
         Account::SETTING_IMPORT_TOTAL => 'the size of the mailbox as the other host found it, for a progress line about an import that is not this one',
         Account::SETTING_POP3_ADOPTING => 'a pass over the OTHER host\'s POP3 mailbox that had still to finish; the target keeps no UIDLs from the file and fetches the mailbox afresh',
         Account::SETTING_JMAP_STATES => 'the server states the OTHER host had synced up to; carried, the target would ask only for changes since then and never import the mail it does not have',
@@ -365,6 +383,8 @@ final readonly class ConfigBackupUsers
         private SmimeCertificateRepository   $smimeCertificates,
         private ContactCertificateRepository $contactCertificates,
         private KeyPublicationRepository     $publications,
+        private UnifiedInboxRepository        $unifiedInboxes,
+        private UnifiedInboxAccountRepository $unifiedInboxAccounts,
     ) {
     }
 
@@ -525,6 +545,8 @@ final readonly class ConfigBackupUsers
             'integrations' => $this->exportIntegrations($user),
             'labels'       => $this->exportLabels($user),
             'inboxCategories' => $this->exportInboxCategories($user),
+            // After the accounts, whose ids in this file each inbox names.
+            'unifiedInboxes' => $this->exportUnifiedInboxes($user),
             'rules'        => $this->exportRules($user),
             'calendars'    => $this->exportCalendars($user),
             'shareLinks'   => $this->exportShareLinks($user),
@@ -923,6 +945,37 @@ final readonly class ConfigBackupUsers
             $exported[] = [
                 'id'   => $category->id,
                 'name' => $category->name,
+            ];
+        }
+
+        return $exported;
+    }
+
+    /**
+     * The person's unified inboxes (#265) in sidebar order — name, icon,
+     * whether it is the catch-all Other — with the accounts each one was
+     * assigned, by their ids in this file's `accounts`. The restorer rewrites
+     * those to the accounts it creates.
+     *
+     * Only the assignments that were made: an account that was never moved is
+     * in the first inbox by rule, carries no row, and comes back the same way.
+     * A person who never opened the settings has no rows at all, exports an
+     * empty list, and is given the starting rows on their first page, as
+     * before the backup.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function exportUnifiedInboxes(User $user): array
+    {
+        $assigned = $this->unifiedInboxAccounts->assignedAccountIdsByInbox($user);
+        $exported = [];
+
+        foreach ($this->unifiedInboxes->findForUserOrdered($user) as $inbox) {
+            $exported[] = [
+                'name'       => $inbox->name,
+                'icon'       => $inbox->icon,
+                'isOther'    => $inbox->isOther,
+                'accountIds' => $assigned[(int) $inbox->id] ?? [],
             ];
         }
 
