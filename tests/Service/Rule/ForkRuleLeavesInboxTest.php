@@ -25,6 +25,7 @@ use App\Service\Graph\GraphLabelPolicy;
 use App\Service\Label\LabelChangePropagator;
 use App\Service\Label\LabelResolver;
 use App\Service\Label\ThreadLabelSynchronizer;
+use App\Service\Mail\MessageCategorizer;
 use App\Service\Rule\RuleActionExecutor;
 use App\Service\Rule\RuleCategoryFiler;
 use App\Tests\Support\Mail\BuildsThreaderWithoutDatabase;
@@ -172,7 +173,7 @@ final class ForkRuleLeavesInboxTest extends TestCase
             $this->createStub(IntegrationRepository::class),
             $bus,
             new NullLogger(),
-            new RuleCategoryFiler($this->createStub(InboxCategoryRepository::class), $this->threaderWithoutDatabase(), new NullLogger()),
+            new RuleCategoryFiler($this->createStub(InboxCategoryRepository::class), $this->threaderWithoutDatabase(), new MessageCategorizer(), new NullLogger()),
             new GraphLabelPolicy(),
         );
 

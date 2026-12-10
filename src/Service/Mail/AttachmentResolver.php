@@ -97,9 +97,9 @@ final readonly class AttachmentResolver
         $message      = $part->message;
         $account      = $message->account;
 
-        if ('' === $attachmentId || null === $account) {
+        if ('' === $attachmentId) {
             throw new \RuntimeException(sprintf(
-                'Cannot materialise attachment for part %d: missing account or attachmentId.',
+                'Cannot materialise attachment for part %d: missing attachmentId.',
                 (int) $part->id,
             ));
         }
@@ -116,8 +116,11 @@ final readonly class AttachmentResolver
         }
 
         $content = self::GMAIL_SCHEME === $scheme
-            ? $this->gmailApiClient->getAttachment($account, $remoteMessageId, $attachmentId)
+            ? $this->gmailApiClient->getAttachment($this->gmailAccountOf($part), $remoteMessageId, $attachmentId)
             : $this->graphApiClient->getAttachmentContent($account, $remoteMessageId, $attachmentId);
+
+        // Stored under the account the message is in, whichever one it was
+        // fetched as: that account is who may read it, and goes with it.
 
         $relativePath = $this->attachmentStorage->store(
             $account->id,
@@ -136,6 +139,20 @@ final readonly class AttachmentResolver
         ]);
 
         return $this->attachmentStorage->getAbsolutePath($relativePath);
+    }
+
+    private function gmailAccountOf(MessagePart $part): Account
+    {
+        $account = $part->message->gmailApiAccount;
+
+        if (null === $account) {
+            throw new \RuntimeException(sprintf(
+                'Cannot materialise attachment for part %d: the Gmail account that has the message is not connected.',
+                (int) $part->id,
+            ));
+        }
+
+        return $account;
     }
 
     /**

@@ -17,8 +17,23 @@ in the meantime. An issue costs a paragraph; a rejected pull request costs the w
    is waiting for you, `wontfix` means no, with the reason. Accepted work gets a milestone, or stays
    in the backlog, which is having none.
 3. **Say you are taking it**, in a comment, so two people do not build the same thing.
-4. **Open a pull request** against `main` that says `Closes #N`. The template lists what review
-   checks; CONTRIBUTING's sections below say how to run each.
+4. **Open a pull request against the current milestone branch**, not `main`, that says `Closes #N`.
+   The template lists what review checks; CONTRIBUTING's sections below say how to run each.
+
+**The current milestone branch** is `milestone/` and the name of the open
+[milestone](https://github.com/karatektus/pl_mail/milestones): `milestone/v0.5.0` for `v0.5.0`.
+Start your branch from it:
+
+```bash
+git fetch https://github.com/karatektus/pl_mail.git milestone/v0.5.0 && git switch -c my-change FETCH_HEAD
+```
+
+GitHub suggests `main` as the base when you open the pull request, so change it there. If several
+milestones are open, use the one your issue is in. A required check, `base-branch`, refuses a pull
+request into `main` or into the branch of a closed milestone and names the branch to use. To move
+one that is already open, rebase it onto the milestone branch and change the base with **Edit**
+beside its title. `main` takes releases, Dependabot, and what a maintainer labels `deployment`,
+such as a fix that cannot wait for the milestone.
 
 **A feature needs an `accepted` issue before it is built.** That is where it is agreed whether
 plMail wants it, where it lives, and whether it is a setting. A setting that changes how plMail
@@ -40,9 +55,9 @@ into `main` or into a milestone branch (`milestone/v0.4.0`); GitHub only does th
 one or more `area: …` (mail, calendar, gmail, outlook, imap, mobile, settings, install).
 Pull requests get their area labels from the files they touch
 (`.github/labeler.yml`), and a required check refuses a pull request that closes no issue —
-unless it is labelled `bug`, `chore`, `dependencies` or `deployment`. `deployment` is for a milestone
-or release branch going to `main` (`milestone/v0.4.0`), whose pieces each closed their own issue on
-the way in. Contributors cannot label their own pull requests, so a bug fix without an issue waits
+unless it is labelled `bug`, `chore`, `dependencies` or `deployment`. `deployment` is for what
+goes to `main` on purpose: a milestone or release branch (`milestone/v0.4.0`), whose pieces each
+closed their own issue on the way in, or an urgent fix. It also passes `base-branch`. Contributors cannot label their own pull requests, so a bug fix without an issue waits
 for a maintainer to label it `bug`.
 
 **`main` is protected.** Everything reaches it through a pull request with green checks, the
@@ -190,6 +205,10 @@ E2E_BASE_URL=http://127.0.0.1:8006 \
 `E2E_COMPOSE` is the one the specs need: seeding goes through `docker compose exec`, and
 `mercure.spec.ts` stops the hub container to prove the stream recovers. Without it those commands
 address the default project, and `stop` against a project that does not exist reports success.
+
+`bin/agent-test [path ...]` does the PHPUnit and PHPStan half of that for the checkout it is run
+from: a stack named after the directory, a free port from 8100, then both tools on the paths given
+(the whole suite and project without any). `bin/agent-test --down` removes that stack again.
 
 The test app is served at `http://127.0.0.1:8001` (override with `TEST_HTTP_PORT`). Individual specs
 reseed their own fixtures, so tests are independent and re-runnable.
@@ -985,6 +1004,8 @@ php bin/mirror-wiki.php --check
 | `app:contacts:sync [address-book-id] [--stale]` | Dispatch a two-way sync for mirrored CardDAV address books; `--stale` is the sweep the scheduler runs |
 | `app:calendar:push [calendar-id] [--force] [--stop]` | Register and renew Google/Microsoft calendar push channels, so changes arrive instead of being polled for |
 | `app:calendar:alerts [--dry-run]` | Deliver the event reminders that have come due, and prune the records of ones long past. Runs every minute; `--dry-run` lists what is due without sending or recording anything |
+| `app:tasks:sync [list-id] [--stale]` | Dispatch a two-way sync for connected task lists; `--stale` is the sweep the scheduler runs |
+| `app:tasks:alerts [--dry-run]` | Deliver the task reminders that have come due, and prune the records of ones long past. Runs every minute; `--dry-run` lists what is due without sending or recording anything |
 | `app:mail:wake-snoozed` | Return snoozed conversations whose time has come. Runs every minute |
 | `app:mail:unpin-ended` | Take the pin off conversations whose pin has run out. Runs every 15 minutes |
 | `app:search:index-pending [--seconds=N]` | Index the messages still waiting for search, newest first, for at most N seconds (20 by default). Runs every minute; after an update that rebuilds the index it works through the backlog, and otherwise finds nothing waiting. `app:backfill html-body-text` does the whole backlog at once |
@@ -992,7 +1013,7 @@ php bin/mirror-wiki.php --check
 | `app:calendar:materialise [--dry-run]` | Redraw the occurrences of recurring events whose horizon no longer reaches far enough. Runs nightly; without it a long-untouched series eventually runs out of dates |
 | `app:fork:llm-events [--since=-60days] [--dry-run]` | Fork only (FORK.md, deviation 15): read travel bookings without markup out of mail that is already here, with the chat model |
 | `app:fork:projektakte` | Fork only (FORK.md, deviation 27): check that this installation reaches Projektakte with `PROJEKTAKTE_URL` and `PROJEKTAKTE_TOKEN` |
-| `app:backfill [task]` | Run a one-off backfill over stored data; with no argument it lists the tasks, newest first, and asks. Admin → Backfills runs the same tasks on the maintenance worker. The tasks that re-read mail (`events`, `insights`) cover the last 24 hours unless `--since` says otherwise (`7d`, `2026-09-01`, `all`). `events` re-runs calendar extraction, `proposals` re-reads mail for dates written in prose, `safe-html-table-links` restores links that were wrapped around a table and came out empty, `safe-html-conditional-comments` removes Outlook's `<![endif]-->` from messages that show it as text, `safe-html-absolute-position` takes `position: absolute` out of messages stored before plMail dropped it, so a banner no longer covers the text below it, `safe-html-unknown-elements` gives back the content of messages whose letter sat inside an element the allow-list does not name, such as a `<message>` wrapper, and which were stored blank or with text missing, `repeated-headers` takes out the header block some IMAP servers repeated at the top of a message body, `gmailify-placement` puts IMAP mail a Gmail account also collects back where its IMAP folder has it, `spam-in-archive` moves mail a "Mark as spam" filter archived on the server into Spam and Junk |
+| `app:backfill [task]` | Run a one-off backfill over stored data; with no argument it lists the tasks, newest first, and asks. Admin → Backfills runs the same tasks on the maintenance worker. The tasks that re-read mail (`events`, `insights`) cover the last 24 hours unless `--since` says otherwise (`7d`, `2026-09-01`, `all`). `events` re-runs calendar extraction, `proposals` re-reads mail for dates written in prose, `safe-html-table-links` restores links that were wrapped around a table and came out empty, `safe-html-conditional-comments` removes Outlook's `<![endif]-->` from messages that show it as text, `safe-html-absolute-position` takes `position: absolute` out of messages stored before plMail dropped it, so a banner no longer covers the text below it, `safe-html-unknown-elements` gives back the content of messages whose letter sat inside an element the allow-list does not name, such as a `<message>` wrapper, and which were stored blank or with text missing, `safe-html-media-query` takes a mail's narrow-screen rules off its desktop layout where its stylesheet wrote `@media(` without a space, `repeated-headers` takes out the header block some IMAP servers repeated at the top of a message body, `gmailify-placement` puts IMAP mail a Gmail account also collects back where its IMAP folder has it, `spam-in-archive` moves mail a "Mark as spam" filter archived on the server into Spam and Junk |
 | `app:imap:listen` | Hold IMAP IDLE on every IDLE-enabled folder, in one process, and queue the syncs each change asks for. Started and restarted by `app:work` as `imap-listener` |
 | `app:imap:test [--account=ID] [--append]` | Test an IMAP connection and folder listing; `--append` also puts a test message in the Sent folder |
 | `app:jmap:listen` | Hold a JMAP push stream open for every JMAP account and queue the syncs each change asks for. Started and restarted by `app:work` as `jmap-listener` |

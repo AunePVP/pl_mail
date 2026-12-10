@@ -18,10 +18,28 @@ use App\Entity\Mail\Account;
  * After normalisation karatektus@gmail.com, kara.te.ktus@gmail.com and
  * karatektus+newsletter@gmail.com all reduce to the same canonical form.
  *
+ * ── Which addresses are an account's own (#823) ─────────────────────────────
+ * Not only Account::$email. That is the address the account was connected
+ * as, and a Google account's primary address can change underneath it — a
+ * Workspace domain renamed, a Gmail address added to a Google account that
+ * had none. Mail then arrives Delivered-To the new address, and compared
+ * with $email alone it named nobody: received mail from another of the
+ * user's own accounts was taken for that account's copy and left there.
+ *
+ * So an account's own addresses are, strongest first:
+ *   - $email and its primary alias — always its own;
+ *   - its other aliases that count for ownership (Account::$ownedAddresses)
+ *     — its own unless another connected account claims the address. A
+ *     Gmail account that sends as the user's work address must not take the
+ *     work account's mail, which is what Gmailify attribution is for.
+ * siblingMap() and ownAddresses() build the two sides of that by the same
+ * rule; every comparison below goes through them.
+ *
  * Entry points:
  *
- *   resolveReceivedAccount() — attribution for received mail, Gmailify on or
- *                              off (carrier vs sibling accounts).
+ *   resolveReceivedAccount() — attribution for received mail (carrier vs the
+ *                              accounts it collects for).
+ *   sharesAddress()          — whether two accounts have an address in common.
  *   isAddressedToAccount()   — whether the headers name this account at all.
  *   isSentByAccount()        — sent mail (SENT label): checks From.
  */
@@ -57,7 +75,7 @@ final class GmailAddressFilter
         Account $carrier,
         array   $siblingsByNormalisedEmail,
     ): ?Account {
-        $carrierNorm = $this->normalise((string) $carrier->email);
+        $carrierOwn = $this->ownAddresses($carrier, $siblingsByNormalisedEmail);
 
         $deliveredTo = $this->normalisedList($headers['delivered-to'] ?? '');
         $toCc        = array_merge(
@@ -71,7 +89,7 @@ final class GmailAddressFilter
             }
         }
 
-        if (true === in_array($carrierNorm, $toCc, true)) {
+        if ([] !== array_intersect($carrierOwn, $toCc)) {
             return $carrier;
         }
 
@@ -81,7 +99,7 @@ final class GmailAddressFilter
             }
         }
 
-        if (true === in_array($carrierNorm, $deliveredTo, true)) {
+        if ([] !== array_intersect($carrierOwn, $deliveredTo)) {
             return $carrier;
         }
 
@@ -91,46 +109,33 @@ final class GmailAddressFilter
     /**
      * Returns true when at least one Delivered-To (or, as a fallback, To)
      * address in the headers normalises to the same canonical form as
-     * $account. Not attribution: with Gmailify off, received mail is still
-     * attributed by resolveReceivedAccount(), because Gmail's own
-     * Delivered-To stamp on collected mail would pass this test.
+     * $account. Not attribution: Gmail's own Delivered-To stamp on collected
+     * mail passes this test.
      *
-     * @param array<string,string> $headers  lower-cased header name → value
+     * @param array<string,string>  $headers                    lower-cased header name → value
+     * @param array<string,Account> $siblingsByNormalisedEmail  see siblingMap()
      */
-    public function isAddressedToAccount(array $headers, Account $account): bool
+    public function isAddressedToAccount(array $headers, Account $account, array $siblingsByNormalisedEmail = []): bool
     {
-        $accountNorm = $this->normalise((string) $account->email);
+        $own = $this->ownAddresses($account, $siblingsByNormalisedEmail);
 
         $deliveredTo = $headers['delivered-to'] ?? '';
 
         if ('' !== $deliveredTo) {
-            foreach ($this->splitAddressList($deliveredTo) as $addr) {
-                if ($this->normalise($addr) === $accountNorm) {
-                    return true;
-                }
-            }
-
-            return false;
+            return [] !== array_intersect($own, $this->normalisedList($deliveredTo));
         }
 
-        $to = $headers['to'] ?? '';
-
-        foreach ($this->splitAddressList($to) as $addr) {
-            if ($this->normalise($addr) === $accountNorm) {
-                return true;
-            }
-        }
-
-        return false;
+        return [] !== array_intersect($own, $this->normalisedList($headers['to'] ?? ''));
     }
 
     /**
      * Returns true when the From address in the headers normalises to the
      * same canonical form as $account.
      *
-     * @param array<string,string> $headers  lower-cased header name → value
+     * @param array<string,string>  $headers                    lower-cased header name → value
+     * @param array<string,Account> $siblingsByNormalisedEmail  see siblingMap()
      */
-    public function isSentByAccount(array $headers, Account $account): bool
+    public function isSentByAccount(array $headers, Account $account, array $siblingsByNormalisedEmail = []): bool
     {
         $from = $headers['from'] ?? '';
 
@@ -138,15 +143,73 @@ final class GmailAddressFilter
             return false;
         }
 
-        $accountNorm = $this->normalise((string) $account->email);
+        return [] !== array_intersect(
+            $this->ownAddresses($account, $siblingsByNormalisedEmail),
+            $this->normalisedList($from),
+        );
+    }
 
-        foreach ($this->splitAddressList($from) as $addr) {
-            if ($this->normalise($addr) === $accountNorm) {
-                return true;
+    /**
+     * Normalised address → account, for the accounts the carrier collects for
+     * (Account::$gmailCollectedBy).
+     *
+     * Every address of theirs that counts for ownership, with one exception:
+     * an alias the carrier also owns is left out — the carrier has that
+     * address in its own mailbox, and a sibling's send-as for it is no
+     * better a claim. A sibling's $email is never left out: one that is the
+     * carrier's own is a Gmail mailbox connected twice, since the owner said
+     * the carrier collects its mail. Until they had to say so, it could as
+     * well be an account that only signs in with that address (#842).
+     *
+     * @param iterable<Account> $siblings the accounts $carrier collects for, $carrier not among them
+     *
+     * @return array<string,Account>
+     */
+    public function siblingMap(Account $carrier, iterable $siblings): array
+    {
+        $siblings   = true === is_array($siblings) ? $siblings : iterator_to_array($siblings, false);
+        $carrierAll = array_merge($this->strongAddresses($carrier), $this->aliasAddresses($carrier));
+        $map        = [];
+
+        foreach ($siblings as $sibling) {
+            foreach ($this->aliasAddresses($sibling) as $norm) {
+                if (false === in_array($norm, $carrierAll, true)) {
+                    $map[$norm] = $sibling;
+                }
             }
         }
 
-        return false;
+        // Second, so a sibling's $email beats any alias for it — the one
+        // entry the map always had, kept exactly as it was.
+        foreach ($siblings as $sibling) {
+            if (null !== $sibling->email && '' !== trim($sibling->email)) {
+                $map[$this->normalise($sibling->email)] = $sibling;
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * The normalised addresses that are this account's own: $email and the
+     * primary alias always, its other aliases unless $siblingsByNormalisedEmail
+     * gives one to another account.
+     *
+     * @param array<string,Account> $siblingsByNormalisedEmail see siblingMap()
+     *
+     * @return list<string>
+     */
+    public function ownAddresses(Account $account, array $siblingsByNormalisedEmail = []): array
+    {
+        $own = $this->strongAddresses($account);
+
+        foreach ($this->aliasAddresses($account) as $norm) {
+            if (false === isset($siblingsByNormalisedEmail[$norm])) {
+                $own[] = $norm;
+            }
+        }
+
+        return array_values(array_unique($own));
     }
 
     /**
@@ -193,7 +256,52 @@ final class GmailAddressFilter
         return $local . '@' . $domain;
     }
 
+    /** Whether the two accounts have $email or a primary alias in common. */
+    public function sharesAddress(Account $account, Account $other): bool
+    {
+        return [] !== array_intersect($this->strongAddresses($account), $this->strongAddresses($other));
+    }
+
     // ── Private ───────────────────────────────────────────────────────────────
+
+    /**
+     * $email and the primary alias, normalised.
+     *
+     * @return list<string>
+     */
+    private function strongAddresses(Account $account): array
+    {
+        $strong = [];
+
+        foreach ([$account->email, $account->primaryAlias?->address] as $address) {
+            if (null !== $address && '' !== trim($address)) {
+                $strong[] = $this->normalise($address);
+            }
+        }
+
+        return array_values(array_unique($strong));
+    }
+
+    /**
+     * Every address that counts for ownership (Account::$ownedAddresses),
+     * normalised, and only the ones that are addresses: before its aliases
+     * are seeded, an account falls back to its username, and a password
+     * login's username need not be an address at all.
+     *
+     * @return list<string>
+     */
+    private function aliasAddresses(Account $account): array
+    {
+        $aliases = [];
+
+        foreach ($account->ownedAddresses as $address) {
+            if (true === str_contains($address, '@')) {
+                $aliases[] = $this->normalise($address);
+            }
+        }
+
+        return array_values(array_unique($aliases));
+    }
 
     /**
      * Split a raw address-list header and normalise every entry.
