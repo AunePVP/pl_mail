@@ -112,29 +112,17 @@ Zwei Funde aus einer Sicherheitsprüfung (2026-11-01), beide nicht im Original b
 
 **Kandidat fürs Original:** ja, beide (dort erst Issue, nur nach Freigabe).
 
-### 8. Absenderprüfung bei iCloud-Konten
+### 8. Absenderprüfung bei iCloud-Konten (entfallen mit v0.4.2)
 
-`src/Service/Mail/SenderAuthentication.php`: `KNOWN_RECEIVERS` bekommt `'me.com' => 'icloud.com'`;
-`verdict()` liest die Authentication-Results-Zeilen neu (neue Methoden `isOneReport()`,
-`reportPasses()`, `results()`). Test: neue Fälle `icloud: …` in
-`tests/Service/Mail/SenderAuthenticationTest.php`.
+Das Original liest Apples Prüfzeilen seit v0.4.2 selbst
+([karatektus/pl_mail#462](https://github.com/karatektus/pl_mail/issues/462), von uns gemeldet):
+`me.com` gehört zu `icloud.com`, BIMI- und ARC-Zeilen zählen nicht als Fehlschlag, mehrere
+`dkim-verifier`-Zeilen sind erlaubt. Beim Update auf v0.5.0 sind `SenderAuthentication.php` und sein
+Test deshalb wieder die Dateien des Originals, ohne Fork-Stelle.
 
-- Zeilen ohne dmarc/dkim/spf-Ergebnis (iCloud schreibt BIMI und ARC je in eine eigene Zeile) sind
-  neutral statt ein Fehlschlag; bleibt nichts übrig → `Unknown`.
-- Berichten die geglaubten Zeilen DMARC höchstens einmal, werden sie als *ein* Bericht gelesen wie
-  Gmails eine Zeile. Ein DMARC-Ergebnis außer `pass`/`none` ist dann `Fail`, auch wenn eine andere
-  Zeile ein ausgerichtetes DKIM/SPF-pass hat. Berichten zwei Zeilen DMARC, gilt weiter die Regel
-  des Originals (jede Zeile muss bestehen).
-
-**Grund:** Auf `imap.mail.me.com` war jede Mail `Unknown` (Hostdomain `me.com`, Authserv-IDs
-`*.icloud.com`), mit bloßer Zuordnung `Fail` (BIMI/ARC-Zeilen bestehen nie). Buchungen echter
-Absender wurden so nie direkt in den Kalender geschrieben. Die Regel „jede Zeile muss bestehen“
-pro Methodenzeile hätte nicht gereicht: iCloud schreibt eine `dkim-verifier`-Zeile pro Signatur, im
-iCloud-Konto der Produktion bei 4149 von 13068 Mails mehrere (Absender + Versanddienst), die nicht
-ausgerichtete wäre jedes Mal `Fail` gewesen. `dmarc.icloud.com` und `spf.icloud.com` kamen dort in
-keiner Mail doppelt vor – passt zu RFC 8601 §5 (iCloud entfernt eingehende Zeilen mit seinen IDs),
-ist aber kein Beweis; belegt hat Apple das nirgends.
-**Kandidat fürs Original:** ja (dort erst Issue, nur nach Freigabe).
+Unterschied zu unserer alten Fassung: Ein DMARC-Ergebnis außer `pass` ist dort kein Veto mehr, wenn
+DKIM oder SPF für die Absenderdomain besteht; zwei verschiedene DMARC- oder SPF-Ergebnisse sind ein
+Fehlschlag.
 
 ### 9. Reasoning des Schreib-Modells abschaltbar
 
@@ -204,19 +192,21 @@ Median bei 0,4 s. Ein „Neu fragen“ ohne Warteschlange und echte Hintergrunda
 zur Seite.
 **Kandidat fürs Original:** ja (dort erst Issue, nur nach Freigabe).
 
-### 12. Filterregeln „Archivieren“ und „Als Spam markieren“ legen Mail richtig ab
+### 12. Filterregel „Archivieren“ gibt der Mail ihr Archiv-Label
 
 `src/Service/Rule/RuleActionExecutor.php`: `moveOutOfInbox()` gibt bei „Archivieren“ das
-Archiv-Label (wie `ThreadStatusUpdater::archive()`); „Als Spam markieren“ geht über die neue Methode
-`moveToSpam()` denselben Weg wie das Verschieben-Menü (`attachLabel` + `moveCopies` +
-`detachLabel(Inbox, moveOnImap: false)`), statt auf dem Server zu archivieren. Test:
+Archiv-Label (wie `ThreadStatusUpdater::archive()`). Test:
 `tests/Service/Rule/ForkRuleLeavesInboxTest.php`.
 
-**Grund:** In der Produktion laufen 7 Regeln „Als Spam markieren“. Am 2026-11-02 lagen 66 so
-erfasste Mails eines Kontos auf dem Server in Archivordnern statt im Spam-Ordner – plMail zeigte
-sie als Spam, alle anderen Programme im Archiv, der Spamfilter des Servers lernte nichts. Per Regel archivierte Mail hatte gar kein Label mehr und stand in keiner
-Liste (nicht Posteingang, nicht Archiv). Schon so abgelegte Mail wird nicht nachträglich verschoben.
-**Kandidat fürs Original:** ja (dort erst Issue, nur nach Freigabe).
+**Grund:** Per Regel archivierte Mail hatte gar kein Label mehr und stand in keiner Liste (nicht
+Posteingang, nicht Archiv).
+
+Bis zum Update auf v0.5.0 gehörte hierher auch „Als Spam markieren“ (eigene Methode `moveToSpam()`):
+Die Regel zeigte die Mail in plMail als Spam, archivierte sie aber auf dem Server. Das behebt das
+Original seit v0.4.2 selbst (`markSpam()`), die Fork-Methode ist entfernt. Mail, die vorher so im
+Archiv gelandet ist, verschiebt `php bin/console app:backfill spam-in-archive` nachträglich in den
+Spam-Ordner (bewegt Mail auf dem Server, deshalb nur nach Absprache).
+**Kandidat fürs Original:** ja, der Archiv-Teil (dort erst Issue, nur nach Freigabe).
 
 ### 13. Abmelden-Knopf aus `List-Unsubscribe`
 
