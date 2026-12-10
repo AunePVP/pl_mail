@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace App\Service\Fork\Search;
 
-use App\Domain\Enum\Calendar\EventStatus;
 use App\Domain\Enum\Calendar\ExtractionKind;
 use App\Domain\Enum\Calendar\ParticipationStatus;
 use App\Entity\Calendar\CalendarEvent;
 use App\Entity\User\User;
+use App\Repository\Fork\ForkTripRepository;
 use DateTimeImmutable;
-use Doctrine\DBAL\Connection;
-use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * FORK (FORK.md): the coming events a search is probably about, each with the
@@ -108,8 +106,7 @@ final readonly class ForkTripFinder
     private const string SERVICE_NUMBER = '/\b((?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z]))\s?(\d{1,4})\b/u';
 
     public function __construct(
-        private EntityManagerInterface $em,
-        private Connection             $connection,
+        private ForkTripRepository $repository,
     ) {
     }
 
@@ -127,21 +124,7 @@ final readonly class ForkTripFinder
         $now   = $now ?? new DateTimeImmutable();
         $kinds = $this->kindsNamedBy($words);
 
-        /** @var list<CalendarEvent> $candidates */
-        $candidates = $this->em->createQueryBuilder()
-            ->select('e')
-            ->from(CalendarEvent::class, 'e')
-            ->where('e.usr = :user')
-            ->andWhere('e.startsAt >= :from AND e.startsAt < :to')
-            ->andWhere('e.status != :cancelled')
-            ->setParameter('user', $user)
-            ->setParameter('from', $now->modify(self::LOOKBACK))
-            ->setParameter('to', $now->modify(self::HORIZON))
-            ->setParameter('cancelled', EventStatus::Cancelled)
-            ->orderBy('e.startsAt', 'ASC')
-            ->setMaxResults(500)
-            ->getQuery()
-            ->getResult();
+        $candidates = $this->repository->startingBetween($user, $now->modify(self::LOOKBACK), $now->modify(self::HORIZON));
 
         return $this->trips(
             $user,
@@ -159,22 +142,7 @@ final readonly class ForkTripFinder
      */
     public function between(User $user, DateTimeImmutable $from, DateTimeImmutable $to): array
     {
-        /** @var list<CalendarEvent> $candidates */
-        $candidates = $this->em->createQueryBuilder()
-            ->select('e')
-            ->from(CalendarEvent::class, 'e')
-            ->where('e.usr = :user')
-            // Overlapping the days, so a trip that began yesterday is this week's too.
-            ->andWhere('e.startsAt < :to AND (e.endsAt >= :from OR (e.endsAt IS NULL AND e.startsAt >= :from))')
-            ->andWhere('e.status != :cancelled')
-            ->setParameter('user', $user)
-            ->setParameter('from', $from->setTime(0, 0))
-            ->setParameter('to', $to->setTime(0, 0)->modify('+1 day'))
-            ->setParameter('cancelled', EventStatus::Cancelled)
-            ->orderBy('e.startsAt', 'ASC')
-            ->setMaxResults(200)
-            ->getQuery()
-            ->getResult();
+        $candidates = $this->repository->overlapping($user, $from->setTime(0, 0), $to->setTime(0, 0)->modify('+1 day'));
 
         return $this->trips($user, $candidates, self::MAX_PERIOD_EVENTS);
     }
@@ -250,16 +218,7 @@ final readonly class ForkTripFinder
      */
     private function mailFor(User $user, CalendarEvent $event): array
     {
-        $rows = $this->connection->fetchAllAssociative(
-            'SELECT m.id, m.thread_id, m.subject, coalesce(nullif(m.from_name, \'\'), m.from_address) AS sender, m.received_at
-               FROM event_source_link l
-               JOIN message m ON m.id = l.message_id
-               JOIN account a ON a.id = m.account_id
-              WHERE l.event_id = :event AND a.usr_id = :user
-              ORDER BY m.received_at DESC
-              LIMIT 50',
-            ['event' => $event->id, 'user' => $user->id],
-        );
+        $rows = $this->repository->mailReadInto($event, $user);
 
         $numbers = $this->serviceNumbers((string) $event->title);
 
@@ -271,39 +230,17 @@ final readonly class ForkTripFinder
                 $patterns[] = sprintf('\m%s\s?%s\M', preg_quote($carrier, '/'), $digits);
             }
 
-            // A flight number comes back every week. The parking booking for
-            // April's XY 1234 names the same number as December's, so a mail is
-            // only this trip's when it is not already another event's, came no
-            // earlier than this trip's own booking, and no other XY 1234 on the
-            // calendar lies between it and this one.
-            $rows = array_merge($rows, $this->connection->fetchAllAssociative(
-                'SELECT m.id, m.thread_id, m.subject, coalesce(nullif(m.from_name, \'\'), m.from_address) AS sender, m.received_at
-                   FROM message m
-                   JOIN account a ON a.id = m.account_id
-                  WHERE a.usr_id = :user
-                    AND m.received_at >= :since
-                    AND m.received_at < :until
-                    AND m.subject ~* :pattern
-                    AND NOT EXISTS (
-                        SELECT 1 FROM event_source_link o WHERE o.message_id = m.id AND o.event_id <> :event
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM calendar_event e
-                         WHERE e.usr_id = :user AND e.id <> :event AND e.status <> :cancelled
-                           AND e.starts_at > m.received_at AND e.starts_at < :start
-                           AND e.title ~* :pattern
-                    )
-                  ORDER BY m.received_at DESC
-                  LIMIT 50',
-                [
-                    'user'      => $user->id,
-                    'event'     => $event->id,
-                    'cancelled' => EventStatus::Cancelled->value,
-                    'since'     => $this->numberedMailSince($event, $rows)->format('Y-m-d H:i:s'),
-                    'until'     => ($event->endsAt ?? $event->startsAt)->modify(self::AFTERMATH)->format('Y-m-d H:i:s'),
-                    'start'     => $event->startsAt->format('Y-m-d H:i:s'),
-                    'pattern'   => implode('|', $patterns),
-                ],
+            // A flight number comes back every week, so a mail naming it is
+            // only this trip's when it came no earlier than this trip's own
+            // booking and no later than its aftermath; what else rules a mail
+            // out is ForkTripRepository::mailNaming()'s.
+            $rows = array_merge($rows, $this->repository->mailNaming(
+                $event,
+                $user,
+                implode('|', $patterns),
+                $this->numberedMailSince($event, $rows),
+                ($event->endsAt ?? $event->startsAt)->modify(self::AFTERMATH),
+                $event->startsAt,
             ));
         }
 

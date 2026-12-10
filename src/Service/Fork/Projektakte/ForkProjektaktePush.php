@@ -6,6 +6,7 @@ namespace App\Service\Fork\Projektakte;
 
 use App\Domain\Enum\Fork\ForkPushAction;
 use App\Entity\Mail\Message;
+use App\Repository\Fork\ForkProjektakteOutboxStore;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 

@@ -7,9 +7,8 @@ namespace App\Service\Fork;
 use App\Domain\DTO\Mail\ThreadRowMessage;
 use App\Domain\Enum\Mail\LabelRole;
 use App\Entity\Mail\Message;
+use App\Repository\Fork\ForkSentMessageRepository;
 use App\Repository\Label\Label\LabelRepository;
-use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
 use Symfony\Component\HttpFoundation\Exception\JsonException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -51,7 +50,7 @@ final readonly class ForkSentView
     public function __construct(
         private RequestStack $requests,
         private LabelRepository $labels,
-        private Connection $connection,
+        private ForkSentMessageRepository $sentMessages,
     ) {
     }
 
@@ -80,11 +79,9 @@ final readonly class ForkSentView
     }
 
     /**
-     * Which of these messages carry Sent — one statement for a page of rows,
-     * and none at all outside the Sent list.
-     *
-     * By role rather than by `Message::isFiledAsSent()`, which counts Drafts
-     * too: an unsent reply is not what this conversation was sent as.
+     * Which of these messages carry Sent — one statement for a page of rows
+     * (ForkSentMessageRepository::sentAmong()), and none at all outside the
+     * Sent list.
      *
      * @param list<int> $ids
      *
@@ -96,16 +93,7 @@ final readonly class ForkSentView
             return [];
         }
 
-        /** @var list<int|string> $found */
-        $found = $this->connection->fetchFirstColumn(
-            'SELECT DISTINCT ml.message_id FROM message_label ml
-                JOIN label l ON l.id = ml.label_id
-                WHERE ml.message_id IN (:ids) AND l.role = :sent',
-            ['ids' => $ids, 'sent' => LabelRole::Sent->value],
-            ['ids' => ArrayParameterType::INTEGER],
-        );
-
-        return array_fill_keys(array_map(intval(...), $found), true);
+        return array_fill_keys($this->sentMessages->sentAmong($ids), true);
     }
 
     /**

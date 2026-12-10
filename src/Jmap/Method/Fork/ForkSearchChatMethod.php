@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace App\Jmap\Method\Fork;
 
-use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
 use App\Jmap\Method\JmapMethod;
 use App\Jmap\Protocol\Exception\MethodException;
 use App\Jmap\Protocol\JmapContext;
+use App\Repository\Mail\MessageThread\MessageThreadRepository;
 use App\Service\Fork\Search\ForkSearchChat;
-use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * FORK (FORK.md 22): `ForkSearch/chat` — one turn of the web's AI search chat
@@ -32,7 +31,7 @@ final class ForkSearchChatMethod implements JmapMethod
 {
     public function __construct(
         private readonly ForkSearchChat $chat,
-        private readonly EntityManagerInterface $em,
+        private readonly MessageThreadRepository $threads,
     ) {
     }
 
@@ -91,7 +90,7 @@ final class ForkSearchChatMethod implements JmapMethod
         $refs = [];
 
         foreach ($items as $item) {
-            $thread = $this->em->find(MessageThread::class, (int) $item['id']);
+            $thread = $this->threads->find((int) $item['id']);
 
             // The ids come from this user's own search, but a thread is only
             // ever described to the user it belongs to.

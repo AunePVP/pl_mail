@@ -13,6 +13,7 @@ use App\Entity\Ai\AiSettings;
 use App\Entity\Mail\Account;
 use App\Entity\Mail\Message;
 use App\Entity\User\User;
+use App\Repository\Fork\ForkTravelRepository;
 use App\Service\Calendar\CalendarProvisioner;
 use App\Service\Calendar\EventReconciler;
 use App\Service\Calendar\InviteReader;
@@ -263,6 +264,29 @@ final class ForkLlmTravelExtractorTest extends KernelTestCase
         $this->answer = '{"items":[' . self::FLIGHT . ']}';
 
         self::assertSame([], $this->extract($this->message(self::TRIP)));
+    }
+
+    /** What `app:fork:llm-events` reads again: mail that names travel, an offer for a flight left out. */
+    public function testMailToReadAgainIsFoundBySubjectWithoutOffers(): void
+    {
+        $trip  = $this->message(self::TRIP);
+        $offer = $this->message(self::TRIP, category: MessageCategory::Promotions);
+        $other = $this->message(self::TRIP, subject: 'Rechnung 2026-117');
+
+        foreach ([$trip, $offer, $other] as $message) {
+            $this->em->persist($message);
+        }
+
+        $this->em->flush();
+
+        $travel = self::getContainer()->get(ForkTravelRepository::class);
+        $found  = $travel->mailWithSubject(new DateTimeImmutable('2026-09-01'), '(flug|flight)');
+
+        self::assertContains($trip->id, $found);
+        self::assertNotContains($offer->id, $found);
+        self::assertNotContains($other->id, $found);
+        // The mail is of 1 October.
+        self::assertNotContains($trip->id, $travel->mailWithSubject(new DateTimeImmutable('2026-10-02'), '(flug|flight)'));
     }
 
     // ── Fixtures ──────────────────────────────────────────────────────────
