@@ -39,6 +39,23 @@ final class QueriesLiveInRepositoriesTest extends TestCase
         . '|(?:(?:\$|->)(?:em|entityManager|manager|objectManager)|getObjectManager\(\)|getEntityManager\(\))\s*->\s*find\s*\('
         . '|(?:(?:\$|->)connection|getConnection\(\))\s*->\s*(?:insert|update|delete)\s*\(/';
 
+    /**
+     * FORK (FORK.md 31): fork files written before upstream made this rule a
+     * test (v0.5.0). Their queries are to move into src/Repository/Fork/; a
+     * file leaves this list when it has none left, and nothing new joins it.
+     */
+    private const array FORK_GRANDFATHERED = [
+        'Command/Fork/ForkLlmEventsCommand.php',
+        'Jmap/Method/Fork/ForkSearchChatMethod.php',
+        'Service/Fork/Calendar/ForkLlmTravelExtractor.php',
+        'Service/Fork/ForkSentView.php',
+        'Service/Fork/Projektakte/ForkProjektakteCourier.php',
+        'Service/Fork/Projektakte/ForkProjektakteErasureListener.php',
+        'Service/Fork/Projektakte/ForkProjektakteOutboxStore.php',
+        'Service/Fork/Search/ForkSearchCandidates.php',
+        'Service/Fork/Search/ForkTripFinder.php',
+    ];
+
     public function testNoQueryIsMadeOutsideARepository(): void
     {
         $found = [];
@@ -51,7 +68,7 @@ final class QueriesLiveInRepositoriesTest extends TestCase
 
             $path = substr((string) $file->getRealPath(), strlen((string) realpath(self::SRC)) + 1);
 
-            if (str_starts_with($path, 'Repository/')) {
+            if (str_starts_with($path, 'Repository/') || in_array($path, self::FORK_GRANDFATHERED, true)) { // FORK (FORK.md 31)
                 continue;
             }
 

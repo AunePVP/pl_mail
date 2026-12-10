@@ -3066,6 +3066,8 @@ list:
     sort:
         newest: '新しい順'
         oldest: '古い順'
+        # FORK (FORK.md 23)
+        unread: '未読を優先'
 
 login:
     form:
