@@ -37,7 +37,11 @@ use App\Entity\Mail\Message;
  *
  *   IMAP       A name on the same registrable domain as the account's IMAP
  *              host: `mx.example.org` for an account on `imap.example.org` is
- *              plainly the same operator. Anything else is not believed. The
+ *              plainly the same operator. Anything else is not believed, apart
+ *              from the few providers in KNOWN_RECEIVERS whose receiving
+ *              servers live on another domain than their IMAP host — iCloud
+ *              reads mail on `imap.mail.me.com` and signs it `*.icloud.com`.
+ *              The
  *              issue that prompted this (#34) weighed learning the name from
  *              the mailbox, or asking for it in a setting, and both were
  *              turned down: a learned name is a guess a patient sender can
@@ -51,8 +55,22 @@ use App\Entity\Mail\Message;
  * pass for a domain that matches the From domain. An unaligned pass proves
  * only that SOME domain sent the mail, which every spammer's own domain does.
  *
- * Every believed line has to pass. Two lines under the believed name that
- * disagree mean one of them is not the server's, and there is no telling which.
+ * The believed lines are judged together, as one set of results. Gmail and
+ * Microsoft write everything into one line; iCloud writes a line per method
+ * — BIMI, ARC, DMARC, DKIM and SPF each under their own name (#462). Asking
+ * each of those lines to pass on its own failed every iCloud message, the BIMI
+ * line first, and even after that would have demanded an aligned SPF pass on
+ * top of DMARC, which mail sent through a mailing service rarely has. Pooled,
+ * the same message gets the same verdict whichever way its server laid it out.
+ *
+ * What pooling must not lose is the forgery signal of two lines that
+ * disagree: one of them is not the server's, and there is no telling which. A
+ * message has one DMARC result and one SPF result, so two different ones
+ * among the believed lines are a Fail. DKIM is left out of that rule: a
+ * message can carry several signatures and one may be broken.
+ *
+ * Believed lines with no DMARC, DKIM or SPF result at all — only BIMI or ARC,
+ * or "none" — say nothing about the sender, and that is Unknown.
  *
  * WHAT THIS IS FOR
  * ────────────────
@@ -81,10 +99,16 @@ final readonly class SenderAuthentication
     private const array KNOWN_RECEIVERS = [
         'gmail.com'      => 'google.com',
         'googlemail.com' => 'google.com',
-        // FORK (FORK.md): iCloud Mail is read on imap.mail.me.com and received
-        // under dmarc.icloud.com, spf.icloud.com, dkim-verifier.icloud.com, …
+        // iCloud (#462): `imap.mail.me.com` for every iCloud, me.com and mac.com
+        // address, received and checked under `*.icloud.com` names.
         'me.com'         => 'icloud.com',
     ];
+
+    /** The methods that report on the sender; BIMI and ARC do not. */
+    private const array SENDER_METHODS = ['dmarc', 'dkim', 'spf'];
+
+    /** Methods with one result per message: two different ones is a forgery. */
+    private const array SINGLE_RESULT_METHODS = ['dmarc', 'spf'];
 
     public function verdict(Message $message): SenderVerdict
     {
@@ -94,91 +118,63 @@ final readonly class SenderAuthentication
             return SenderVerdict::Unknown;
         }
 
-        // FORK (FORK.md): lines that report none of dmarc/dkim/spf (iCloud's
-        // separate BIMI and ARC lines) are dropped instead of failing.
-        $believed = array_values(array_filter(
-            $this->believedLines($message),
-            fn (string $line): bool => [] !== $this->results($line),
-        ));
+        $believed = $this->believedLines($message);
 
         if ([] === $believed) {
             return SenderVerdict::Unknown;
         }
 
-        if (true === $this->isOneReport($believed)) {
-            return true === $this->reportPasses($believed, $fromDomain) ? SenderVerdict::Pass : SenderVerdict::Fail;
+        $results = $this->senderResults($believed);
+
+        if ([] === $results) {
+            return SenderVerdict::Unknown;
         }
 
-        foreach ($believed as $line) {
-            if (false === $this->passes($line, $fromDomain)) {
-                return SenderVerdict::Fail;
-            }
+        if (true === $this->disagree($results)) {
+            return SenderVerdict::Fail;
         }
 
-        return SenderVerdict::Pass;
-    }
-
-    // ── Private ───────────────────────────────────────────────────────────────
-
-    /**
-     * FORK (FORK.md): one server's report split over several lines?
-     *
-     * iCloud writes a line per method, and a dkim-verifier line per signature:
-     * mail signed by the sender and by its mailing platform carries an aligned
-     * and an unaligned DKIM line beside `dmarc=pass`. Held to "every line has
-     * to pass", the platform's line failed all of it. Read together they are
-     * the single line Gmail writes. Two lines that both report DMARC are not
-     * one report but a disagreement, and keep the rule from the class docblock.
-     *
-     * @param list<string> $lines
-     */
-    private function isOneReport(array $lines): bool
-    {
-        $dmarc = array_filter($lines, fn (string $line): bool => isset($this->results($line)['dmarc']));
-
-        return 1 >= count($dmarc);
+        return true === $this->passes($results, $fromDomain) ? SenderVerdict::Pass : SenderVerdict::Fail;
     }
 
     /**
-     * FORK (FORK.md): the report read as one line. The receiver checked
-     * alignment itself when it wrote `dmarc=fail`, so an aligned DKIM or SPF
-     * pass on another line does not overrule it.
+     * Every DMARC, DKIM and SPF result in the lines the account's receiving
+     * server wrote, lower-cased — and nothing from a line it did not.
      *
-     * @param list<string> $lines
+     * For callers that ask a narrower question than verdict(), such as
+     * SenderIdentityChecker's "did the From domain sign this?". They used to
+     * read every Authentication-Results field on the message, which a sender
+     * can write into their own mail; whose word counts is decided here, once.
+     *
+     * @return list<string>
      */
-    private function reportPasses(array $lines, string $fromDomain): bool
+    public function believedResults(Message $message): array
     {
-        $dmarc = null;
+        return $this->senderResults($this->believedLines($message));
+    }
 
-        foreach ($lines as $line) {
-            $dmarc ??= $this->results($line)['dmarc'] ?? null;
-        }
+    /** Whether a DKIM pass among the believed results was signed for $domain. */
+    public function dkimPassFor(Message $message, string $domain): bool
+    {
+        $results = $this->believedResults($message);
 
-        if (null !== $dmarc && 'pass' !== $dmarc && 'none' !== $dmarc) {
+        // Believed lines that disagree hold a forgery, and there is no
+        // telling which line is it — the same rule verdict() follows.
+        if (true === $this->disagree($results)) {
             return false;
         }
 
-        return $this->passes(implode('; ', $lines), $fromDomain);
-    }
-
-    /**
-     * FORK (FORK.md): the dmarc, dkim and spf results a line reports, method →
-     * result of its first occurrence.
-     *
-     * @return array<string, string>
-     */
-    private function results(string $line): array
-    {
-        $results = [];
-
-        foreach (explode(';', strtolower($line)) as $result) {
-            if (1 === preg_match('/^\s*(dmarc|dkim|spf)\s*=\s*([a-z]+)/', $result, $match)) {
-                $results[$match[1]] ??= $match[2];
+        foreach ($results as $result) {
+            if (1 === preg_match('/^dkim\s*=\s*pass\b/', $result)
+                && true === $this->aligned($result, ['header.d'], $domain)) {
+                return true;
             }
         }
 
-        return $results;
+        return false;
     }
+
+    // ── Private ───────────────────────────────────────────────────────────────
 
     /**
      * The Authentication-Results lines written by the account's own receiving
@@ -188,23 +184,41 @@ final readonly class SenderAuthentication
      */
     private function believedLines(Message $message): array
     {
+        // No account, no receiving server to believe. isset() because the
+        // property is typed and may not have been given one yet.
+        if (false === isset($message->account)) {
+            return [];
+        }
+
         $account = $message->account;
-        $raw     = $message->headers['authentication-results'] ?? null;
+
+        $raw = null;
+
+        // Looked up without case: HeaderNormalizer lower-cases what sync
+        // stores, but a header bag built anywhere else need not be.
+        foreach ($message->headers ?? [] as $name => $value) {
+            if (0 === strcasecmp((string) $name, 'authentication-results')) {
+                $raw = $value;
+
+                break;
+            }
+        }
         $lines   = array_values(array_filter(
             array_map(
                 static fn (mixed $line): string => trim((string) preg_replace('/\s+/', ' ', (string) $line)),
                 (array) $raw,
             ),
-            // Not a line: webklex/php-imap hands a header back as the whole value plus
-            // its leading token on its own, so an IMAP message carries
+            // Not a line: webklex/php-imap handed a header back as the whole value plus
+            // its leading token on its own, so IMAP mail it parsed carries
             // ["mx.google.com; dkim=pass …", "mx.google.com"]. Taken for a
             // second line from the believed server, the bare name passed
             // nothing and failed every message, which kept File in category
             // from filing anything at all on an IMAP account. A real line
             // always has a `;` (RFC 8601 — "authserv-id; none" when there is
             // nothing to say) or, nameless from Microsoft, an `=`; a token with
-            // neither carries no verdict either way. A library workaround: #82
-            // replaces the parsing and removes it with the others.
+            // neither carries no verdict either way. MessageParser stores the
+            // header as it was written; the filter stays for the mail stored
+            // before #82, whose header bags still hold the bare token.
             static fn (string $line): bool => '' !== $line && 1 === preg_match('/[;=]/', $line),
         ));
 
@@ -254,13 +268,72 @@ final readonly class SenderAuthentication
         return $domain === $host || $domain === (self::KNOWN_RECEIVERS[$host] ?? null);
     }
 
-    private function passes(string $line, string $fromDomain): bool
+    /**
+     * Every DMARC, DKIM and SPF result in the believed lines, lower-cased.
+     * Each result is "method=result" followed by its properties, and results
+     * are separated by semicolons — within a line and, here, across lines.
+     *
+     * @param list<string> $lines
+     *
+     * @return list<string>
+     */
+    private function senderResults(array $lines): array
     {
-        // Each result is "method=result" followed by its properties, and the
-        // results are separated by semicolons.
-        foreach (explode(';', strtolower($line)) as $result) {
-            $result = trim($result);
+        $results = [];
 
+        foreach ($lines as $line) {
+            foreach (explode(';', strtolower($line)) as $result) {
+                $result = trim($result);
+
+                if (true === in_array($this->methodOf($result), self::SENDER_METHODS, true)) {
+                    $results[] = $result;
+                }
+            }
+        }
+
+        return $results;
+    }
+
+    /**
+     * Two different DMARC results, or two different SPF results: one of the
+     * lines they came from is not the receiving server's.
+     *
+     * @param list<string> $results
+     */
+    private function disagree(array $results): bool
+    {
+        $seen = [];
+
+        foreach ($results as $result) {
+            $method = (string) $this->methodOf($result);
+
+            if (false === in_array($method, self::SINGLE_RESULT_METHODS, true)
+                || 1 !== preg_match('/^[a-z]+\s*=\s*([a-z]+)/', $result, $match)) {
+                continue;
+            }
+
+            if (isset($seen[$method]) && $seen[$method] !== $match[1]) {
+                return true;
+            }
+
+            $seen[$method] = $match[1];
+        }
+
+        return false;
+    }
+
+    /** "dkim" for "dkim=pass header.d=…", null for anything not a result. */
+    private function methodOf(string $result): ?string
+    {
+        return 1 === preg_match('/^([a-z][a-z0-9-]*)\s*=/', $result, $match) ? $match[1] : null;
+    }
+
+    /**
+     * @param list<string> $results
+     */
+    private function passes(array $results, string $fromDomain): bool
+    {
+        foreach ($results as $result) {
             if (1 === preg_match('/^dmarc\s*=\s*pass\b/', $result)) {
                 return true;
             }

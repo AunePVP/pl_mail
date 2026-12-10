@@ -17,9 +17,9 @@ use App\Jmap\Protocol\Exception\MethodException;
 use App\Jmap\Protocol\JmapContext;
 use App\Jmap\State\JmapObjectType;
 use App\Jmap\State\StateManager;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\ContactRepository;
-use App\Repository\Mail\MailboxRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\Contact\ContactRepository;
+use App\Repository\Mail\Mailbox\MailboxRepository;
 use App\Service\Crypto\AutocryptHeader;
 use App\Service\Crypto\SealedDrafts;
 use App\Service\Crypto\SealGuard;
@@ -35,6 +35,7 @@ use App\Service\Mail\AttachmentResolver;
 use App\Service\Mail\DraftPersister;
 use App\Service\Mail\MailBodySanitizer;
 use App\Service\Mail\MailChangeRecorder;
+use App\Service\Mail\NotifyScopes;
 use App\Service\Mail\MailSenderRegistry;
 use App\Service\Mail\MessageCategorizer;
 use App\Service\Mail\PostIngestPipeline;
@@ -440,6 +441,7 @@ final class EmailChangesTest extends KernelTestCase
             $container->get(MessageThreader::class),
             $container->get(MailRuleEngine::class),
             $container->get(MailChangeRecorder::class),
+            $container->get(NotifyScopes::class),
             $this->em,
             $container->get(LoggerInterface::class),
             [],
@@ -471,7 +473,7 @@ final class EmailChangesTest extends KernelTestCase
         $this->account->smtpEncryption = 'starttls';
         $this->account->password = 'x';
         $this->account->authType = 'password';
-        $this->account->isActive = true;
+        $this->account->mailEnabled = true;
         $this->em->persist($this->account);
 
         $this->mailbox = new Mailbox();

@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Service\Mail;
 
+use App\Domain\Enum\Mail\ArrivalPlace;
 use App\Entity\Mail\Account;
 use App\Entity\Mail\Message;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Mail\MessageThread\MessageThreadCategoryRepository;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -41,10 +42,11 @@ use Doctrine\ORM\EntityManagerInterface;
 final readonly class HeldMailReleaser
 {
     public function __construct(
-        private MessageThreadRepository $threads,
+        private MessageThreadCategoryRepository $messageThreadCategoryRepository,
         private MailChangeRecorder      $changes,
+        private NotifyScopes            $notifyScopes,
         private SyncNotifier            $notifier,
-        private EntityManagerInterface  $em,
+        private EntityManagerInterface  $em
     ) {
     }
 
@@ -84,9 +86,30 @@ final readonly class HeldMailReleaser
             }
         }
 
-        $this->threads->recomputeCategoriesForThreads(array_keys($threadIds));
+        $this->messageThreadCategoryRepository->recomputeCategoriesForThreads(array_keys($threadIds));
 
         $this->announce($released);
+
+        // The verdict is in, so "which tab" can finally be answered, and this
+        // is the arrival the pipeline did not record (#369): held mail falls
+        // under no switch while it waits. The pipeline's tests asked again,
+        // because in the meantime it may have been read, filed or trashed.
+        // Only live mail is ever held, so every message here is one the
+        // pipeline would have announced; where it was fetched decides, as
+        // there, whether its tab counts or only its labels.
+        foreach ($released as $message) {
+            if (null !== $message->seenAt || true === $message->isSetAside()) {
+                continue;
+            }
+
+            $this->changes->mailArrived(
+                (int) $message->account->id,
+                $this->notifyScopes->forMessage(
+                    $message,
+                    inInbox: ArrivalPlace::Inbox === $message->arrivedIn && true === $message->isInInbox(),
+                ),
+            );
+        }
 
         return count($released);
     }

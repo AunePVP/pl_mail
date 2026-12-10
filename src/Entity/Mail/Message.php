@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Entity\Mail;
 
 use App\Domain\Enum\Crypto\MessageCrypto;
@@ -7,14 +9,17 @@ use App\Domain\Enum\Crypto\PlaintextSource;
 use App\Domain\Enum\Crypto\SignatureState;
 use App\Domain\Enum\Mail\LabelRole;
 use App\Domain\Enum\Mail\ArrivalPlace;
+use App\Domain\Enum\Mail\ImageSize;
 use App\Domain\Enum\Mail\MessageCategory;
 use App\Domain\Enum\Mail\MessageFlag;
 use App\Domain\Enum\Mail\MessagePriority;
 use App\Domain\Enum\Mail\SendFailure;
 use App\Domain\Enum\Mail\SyncTrigger;
+use App\Domain\Helper\ReadableBody;
 use App\Domain\Model\MessageModel;
 use App\Entity\Label\Label;
-use App\Repository\Mail\MessageRepository;
+use App\Entity\Rule\MailRule;
+use App\Repository\Mail\Message\MessageRepository;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -42,9 +47,15 @@ use Doctrine\ORM\Mapping as ORM;
 // nearly every row. Serves "which mail is in this category" and the SET NULL a
 // category's removal performs.
 #[ORM\Index(name: 'idx_message_rule_category', columns: ['rule_category_id'], options: ['where' => '(rule_category_id IS NOT NULL)'])]
+// Which mail a filter filed into a built-in tab, for when it is deleted or changed.
+#[ORM\Index(name: 'idx_message_rule_builtin_rule', columns: ['rule_builtin_rule_id'], options: ['where' => '(rule_builtin_rule_id IS NOT NULL)'])]
 // The sidebar's unsent-draft warning counts these on every refresh; partial,
 // because nearly every row is null here and only the few marked ones matter.
 #[ORM\Index(name: 'idx_message_send_failed', columns: ['account_id'], options: ['where' => '(send_failed_at IS NOT NULL)'])]
+// Email-level pins and snoozes (#615): a handful of rows each, asked for as a
+// set ("which emails are pinned", "which are due to wake").
+#[ORM\Index(name: 'idx_message_pinned', columns: ['thread_id'], options: ['where' => '(pinned_at IS NOT NULL)'])]
+#[ORM\Index(name: 'idx_message_snoozed_until', columns: ['snoozed_until'], options: ['where' => '(snoozed_until IS NOT NULL)'])]
 // Threading reads both of these on every synced message. message_id is looked up
 // by value across an account (parent lookup for References threading); the
 // provider key is looked up account-scoped, so account trails it the same way
@@ -67,6 +78,8 @@ use Doctrine\ORM\Mapping as ORM;
 // provider accepted it. They cannot use the index above, because they no
 // longer measure from received_at.
 #[ORM\Index(name: 'idx_message_account_accepted_at', columns: ['account_id', 'provider_accepted_at'])]
+// What arrived in an account since a workspace was last looked at (#783).
+#[ORM\Index(name: 'idx_message_account_created_at', columns: ['account_id', 'created_at'])]
 #[ORM\Entity(repositoryClass: MessageRepository::class)]
 #[ORM\HasLifecycleCallbacks]
 // Partial, and declared so the mapping and the migrations agree. A where clause
@@ -74,13 +87,16 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'idx_message_ai_categorised', columns: ['ai_categorised_at'], options: ['where' => "(ai_categorised_at IS NOT NULL)"])]
 #[ORM\Index(name: 'idx_message_category_held', columns: ['category_held_at'], options: ['where' => "(category_held_at IS NOT NULL)"])]
 #[ORM\Index(name: 'idx_message_flags_touched_at', columns: ['flags_touched_at'], options: ['where' => "(flags_touched_at IS NOT NULL)"])]
+#[ORM\Index(name: 'idx_message_labels_touched_at', columns: ['labels_touched_at'], options: ['where' => "(labels_touched_at IS NOT NULL)"])]
 #[ORM\Index(name: 'idx_message_unseen_mailbox', columns: ['mailbox_id'], options: ['where' => "(seen_at IS NULL)"])]
+#[ORM\Index(name: 'idx_message_search_vector_pending', columns: ['id'], options: ['where' => '(search_vector IS NULL)'])]
 #[ORM\Index(name: 'idx_message_epoch_ghost', columns: ['id'], options: ['where' => "(received_at < '1971-01-01 00:00:00'::timestamp without time zone)"])]
 // Built `USING gin` with gin_trgm_ops by the migration. Declared plain, the same
 // trick as idx_calendar_event_remote_instances: the comparator matches an index
 // on its name and columns and never looks at the method.
 #[ORM\Index(name: 'idx_message_subject_trgm', columns: ['subject'])]
 #[ORM\Index(name: 'idx_message_body_text_trgm', columns: ['body_text'])]
+#[ORM\Index(name: 'idx_message_body_html_text_trgm', columns: ['body_html_text'])]
 #[ORM\Index(name: 'idx_message_from_name_trgm', columns: ['from_name'])]
 #[ORM\Index(name: 'idx_message_from_address_trgm', columns: ['from_address'])]
 #[ORM\Index(name: 'idx_message_gmail_carrier_account', columns: ['gmail_carrier_account_id'])]
@@ -194,6 +210,29 @@ class Message extends MessageModel
     public ?string $providerThreadKey = null;
 
     /**
+     * Threaded by its headers, not by $providerThreadKey (#676).
+     *
+     * Mail plMail sent is placed when it is written, in the conversation it
+     * answers. Gmail may file its copy in a thread of its own: an encrypted
+     * reply goes out over SMTP as "...", and Gmail groups SMTP mail only when
+     * the subject matches. The sync merges that copy onto the row, which then
+     * carries the id of a thread its conversation is not keyed by, and the
+     * answers Gmail files there find the conversation through it (see
+     * MessageThreader::providerThread()).
+     *
+     * Recorded, because nothing else on the row says so once its thread is
+     * gone. The rethread backfill throws every thread away and threads each
+     * message again; by its provider key, this row would have started a
+     * conversation of its own, and taken the answers with it.
+     *
+     * Set where a sync merges a provider's copy onto a row whose conversation
+     * is keyed otherwise, and by Version20261119120000 on the rows that were
+     * already so. Never cleared: the placement it records does not change.
+     */
+    #[ORM\Column(options: ['default' => false])]
+    public bool $placedByHeaders = false;
+
+    /**
      * @var list<string>|null
      */
     #[ORM\Column(type: 'json', nullable: true)]
@@ -258,6 +297,38 @@ class Message extends MessageModel
     public ?DateTimeImmutable $starredAt = null;
 
     /**
+     * When this one email was pinned, as opposed to its conversation (#615).
+     *
+     * A pin lives where it was made. Pinned from the list of emails, it is
+     * this email's, and only this email goes to the top of that list; pinned
+     * from the list of conversations, it is MessageThread::$pinnedAt. Each view
+     * reads both: a conversation with a pinned email in it is pinned in the
+     * conversation list, and a pinned conversation puts its newest received
+     * email at the top of the email list. Switching between the two views
+     * therefore loses nothing.
+     *
+     * Write it through ThreadPinService, which also knows that taking a pin
+     * off takes off every pin that put the row there.
+     */
+    #[ORM\Column(nullable: true)]
+    public ?DateTimeImmutable $pinnedAt = null;
+
+    /** When this email's own pin runs out; see MessageThread::$pinnedUntil. */
+    #[ORM\Column(nullable: true)]
+    public ?DateTimeImmutable $pinnedUntil = null;
+
+    /**
+     * When this one email comes back, if it was snoozed on its own (#615).
+     *
+     * Snoozing is labels — Inbox off, Snoozed on — on each email it covers, so
+     * snoozing one email of a conversation was always expressible; what was
+     * missing is a wake time that is not the conversation's. A conversation
+     * snoozed as a whole keeps using MessageThread::$snoozedUntil.
+     */
+    #[ORM\Column(nullable: true)]
+    public ?DateTimeImmutable $snoozedUntil = null;
+
+    /**
      * When a local flag change was made that the provider has not confirmed.
      *
      * Null is the resting state and means "the two sides agree, as far as
@@ -280,6 +351,30 @@ class Message extends MessageModel
      */
     #[ORM\Column(nullable: true)]
     public ?DateTimeImmutable $flagsTouchedAt = null;
+
+    /**
+     * When a local label change — archive, trash, spam, restore, a label put
+     * on or taken off — was queued for Gmail and not yet confirmed (#810).
+     *
+     * $flagsTouchedAt's counterpart, for the same race. Gmail re-reads a
+     * message whenever its history says it changed, on a worker of its own,
+     * and nothing orders that re-read after the batchModify carrying the local
+     * change: opening a conversation and trashing it at once let the re-read
+     * the opening's push asked for land in between, write Gmail's still-old
+     * labels back, and put the conversation in the Inbox until the next push.
+     *
+     * Written by LabelChangePropagator where the Gmail job is queued; cleared
+     * by ApplyGmailLabelsHandler when batchModify succeeds, or by a re-read
+     * that finds Gmail already agreeing. While set, a re-read keeps the row's
+     * own labels (SyncGmailMessageBatchHandler::enrichExisting), and after
+     * ThreadStatusUpdater::PENDING_GRACE_MINUTES it stops: a change that never
+     * arrived is not to freeze the row against Gmail for good.
+     *
+     * Separate from $flagsTouchedAt because the two settle separately — a read
+     * in flight is no reason to distrust Gmail about a label, nor the reverse.
+     */
+    #[ORM\Column(nullable: true)]
+    public ?DateTimeImmutable $labelsTouchedAt = null;
 
     #[ORM\Column(type: 'json', nullable: true)]
     public ?array $inReplyTo = [];
@@ -320,10 +415,67 @@ class Message extends MessageModel
     public ?string $bodyHtmlSafe = null;
 
     /**
+     * The words of the HTML body, for the code that searches mail: what is
+     * left of it with the markup, the stylesheet and the comments taken away.
+     * Only where bodyText does not already hold them — a message sent as HTML
+     * alone, and a Graph message, whose bodyText is a 255-character preview.
+     * Null for everything else, so mail with a plain part costs nothing here.
+     * See ReadableBody::htmlWordsOf().
+     *
+     * A COLUMN OF ITS OWN, AND NOT bodyText FILLED IN. That was the obvious fix
+     * (#477) and it would have worked for search, but bodyText means "the plain
+     * part the sender sent", and code reads it that way: the reply quotes it,
+     * JMAP offers it as the text part, the category report records whether
+     * there was one, and the misfiled-body repair looks for mail whose text
+     * part went missing by finding it empty. Every one of those would have been
+     * told something the sender never wrote.
+     *
+     * Kept by deriveBodyHtmlText() on every flush that changed a body, so no
+     * builder can forget it: there are five of them (IMAP, Gmail, Graph, JMAP
+     * import, decrypted mail) and the lazy body loads besides. Mail stored
+     * before the column existed is filled by SearchIndexRebuilder, on its own
+     * from the schedule.
+     *
+     * search_vector's trigger reads it in place of body_text when it is set,
+     * and so do the substring passes and the snippets.
+     */
+    #[ORM\Column(name: 'body_html_text', type: Types::TEXT, nullable: true)]
+    public private(set) ?string $bodyHtmlText = null;
+
+    /**
+     * The line under the subject in the list, as MessageSnippet made it the
+     * last time this message was the newest of a listed row. Null until then.
+     *
+     * Kept because making it is the most expensive thing a list does. The
+     * preview is cut from the sanitised HTML — parsed, the quoted history
+     * taken off, flattened — and a newsletter is 30 to 100 KB of it: 1.5 to 4
+     * ms a row on a laptop and four or five times that on the NAS plMail runs
+     * on, so a page of promotions spent a fifth of a second making fifty lines
+     * it had made on the previous click, and fetched megabytes of body to do
+     * it. ThreadRows reads this column instead and fills it on a miss.
+     *
+     * Forgotten by deriveBodyHtmlText() when a body changes — the same hook
+     * the words above are kept by, for the same reason: no builder can then
+     * forget it. See previewKey for what else makes a stored line stale.
+     */
+    #[ORM\Column(type: Types::TEXT, nullable: true)]
+    public private(set) ?string $preview = null;
+
+    /**
+     * Which preview was stored: MessageSnippet::keyFor(), the version of the
+     * rules it was made by and whether bulk-mail chrome was skipped, which the
+     * message's category decides. A line made under other rules, or before
+     * the message was re-sorted into or out of a bulk category, does not match
+     * and is made again.
+     */
+    #[ORM\Column(type: Types::SMALLINT, nullable: true)]
+    public private(set) ?int $previewKey = null;
+
+    /**
      * The OpenPGP or S/MIME wrapping the message arrived in, or null for plain
      * mail. Set by each provider's builder before the row is first written —
      * an encrypted message's body is blanked there, because search_vector is
-     * generated from body_text on insert and would otherwise index ciphertext.
+     * built from body_text on insert and would otherwise index ciphertext.
      * See App\Service\Crypto\MessageCryptoDetector.
      */
     #[ORM\Column(length: 32, nullable: true, enumType: MessageCrypto::class)]
@@ -344,6 +496,21 @@ class Message extends MessageModel
      */
     #[ORM\Column(length: 255, nullable: true)]
     public ?string $signer = null;
+
+    /**
+     * Whether the receiving server said this message really comes from the
+     * domain in its From line (SenderAuthentication) — true, or null for
+     * anything else: a failure, no believed verdict, or mail that arrived
+     * before this was recorded.
+     *
+     * Stored, not worked out when the row is drawn, because the list does not
+     * load headers (ThreadRows reads a handful of columns) and the answer is
+     * what decides whether a BIMI logo may be shown (#639): a logo is a claim
+     * about who sent the mail, and a forged From line must not borrow it.
+     * Only true is written, so mail that does not pass costs no write.
+     */
+    #[ORM\Column(name: 'sender_verified', nullable: true)]
+    public ?bool $senderVerified = null;
 
     /**
      * A draft written to be encrypted keeps no body here: the browser seals
@@ -412,6 +579,20 @@ class Message extends MessageModel
 
     private ?int $mirroredUid = null;
 
+    /**
+     * The three bodies and the Graph id as bodyHtmlText was last derived from
+     * them — mirroredMailbox's trick, for the same reason. A flush touches
+     * every managed message, and taking the markup off a 100 KB newsletter
+     * each time to find it unchanged would make a sync pay for every message
+     * it holds. Compared with ===, which for the very string that was read is
+     * a pointer comparison and not a scan. Taken on load, so mail stored
+     * before the column existed is left to the backfill rather than rewritten
+     * by whatever happens to flush it. Not mapped.
+     *
+     * @var array{?string, ?string, ?string, ?string}|null
+     */
+    private ?array $bodyHtmlTextFrom = null;
+
     #[ORM\ManyToOne(inversedBy: 'messages')]
     #[ORM\JoinColumn(nullable: true, onDelete: 'CASCADE')]
     public ?MessageThread $thread = null;
@@ -419,8 +600,16 @@ class Message extends MessageModel
     /**
      * The only field here that is not public, and deliberately: Postgres writes
      * it, PHP never does, and no caller reads it either — the searches that use
-     * it match on the column in SQL. It exists so the generated column is part
-     * of the mapping and stays in the schema.
+     * it match on the column in SQL. It exists so the column is part of the
+     * mapping and stays in the schema.
+     *
+     * Kept by a trigger (plmail_message_search_vector(), Version20261105120000),
+     * not generated any more: changing a generated column's expression rewrote
+     * the whole table inside the migration. NULL means "not indexed yet", and
+     * SearchIndexRebuilder is what fills those, newest first; the trigger
+     * leaves a NULL row alone until it does. The columnDefinition is only for
+     * a schema built from the mapping, which has no trigger: the comparator
+     * does not read it.
      */
     #[ORM\Column(
         name: 'search_vector',
@@ -428,12 +617,7 @@ class Message extends MessageModel
         nullable: true,
         insertable: false,
         updatable: false,
-        columnDefinition: "tsvector GENERATED ALWAYS AS (
-        setweight(to_tsvector('english', coalesce(subject, '')), 'A') ||
-        setweight(to_tsvector('english', coalesce(from_name, '')), 'B') ||
-        setweight(to_tsvector('english', coalesce(from_address, '')), 'B') ||
-        setweight(to_tsvector('english', coalesce(body_text, '')), 'C')
-    ) STORED"
+        columnDefinition: 'tsvector DEFAULT NULL',
     )]
     private ?string $searchVector = null;
 
@@ -533,6 +717,28 @@ class Message extends MessageModel
     /** Why it failed — see SendFailure. Set and cleared with sendFailedAt. */
     #[ORM\Column(name: 'send_failure', length: 20, nullable: true, enumType: SendFailure::class)]
     public ?SendFailure $sendFailure = null;
+
+    /**
+     * The size the person chose for this draft's images, or null to send them
+     * as they are (#502). The scaling itself is done by the browser, part by
+     * part (DraftAttachmentService::replaceWithScaled()); this is what the
+     * compose window's Image size row shows when the draft is opened again,
+     * and what an image added later is scaled to.
+     */
+    #[ORM\Column(name: 'image_size', length: 8, nullable: true, enumType: ImageSize::class)]
+    public ?ImageSize $imageSize = null;
+
+    /**
+     * With imageSize Custom, the longest side the person set in the Adjust
+     * panel, or 0 for "keep each photo's own size, only compress it". Null
+     * for every other choice. See DraftAttachmentService::chooseImageSize().
+     */
+    #[ORM\Column(name: 'image_edge', type: Types::SMALLINT, nullable: true)]
+    public ?int $imageEdge = null;
+
+    /** With imageSize Custom, the JPEG and WebP quality, 40 to 100. Null otherwise. */
+    #[ORM\Column(name: 'image_quality', type: Types::SMALLINT, nullable: true)]
+    public ?int $imageQuality = null;
 
     /**
      * When this send began waiting out a passing failure — the start of the
@@ -693,6 +899,43 @@ class Message extends MessageModel
     public ?InboxCategory $ruleCategory = null;
 
     /**
+     * The BUILT-IN tab a filter filed this message under — "Amazon goes to
+     * Notifications".
+     *
+     * Its own column for the reason $ruleCategory is: $category is recomputed
+     * by five writers, and a filter's verdict written there alone would be
+     * erased by the next re-sort. Unlike $ruleCategory it is not a second
+     * answer beside $category but an input to it: MessageCategorizer reads it
+     * first, so every one of those writers arrives at the filter's answer by
+     * itself, and $category — the column every tab query and JMAP read — goes
+     * on holding the built-in the message is in.
+     *
+     * Only a filter's action writes it. Filing under a tab of the reader's own
+     * leaves it be: $ruleCategory wins the tab, and this is still the built-in
+     * underneath it.
+     *
+     * Undone with the filter: deleting it, or changing it to file somewhere
+     * else, clears this and $ruleBuiltinRule and re-sorts the mail
+     * (RuleBuiltinTabReleaser). A built-in tab cannot be removed the way one
+     * of the reader's own can, so without that a filter written too broadly
+     * would hold its mail in the tab for good.
+     */
+    #[ORM\Column(name: 'rule_builtin_category', enumType: MessageCategory::class, nullable: true)]
+    public ?MessageCategory $ruleBuiltinCategory = null;
+
+    /**
+     * The filter that chose $ruleBuiltinCategory, so that deleting or changing
+     * it can let go of exactly the mail it filed.
+     *
+     * ON DELETE SET NULL only as the database's last word: every way the
+     * application deletes a filter releases its mail first, while this column
+     * still says which mail that is.
+     */
+    #[ORM\ManyToOne]
+    #[ORM\JoinColumn(name: 'rule_builtin_rule_id', nullable: true, onDelete: 'SET NULL')]
+    public ?MailRule $ruleBuiltinRule = null;
+
+    /**
      * The Gmail account that can act on this message, when it is not this
      * message's own account.
      *
@@ -722,6 +965,29 @@ class Message extends MessageModel
     #[ORM\ManyToOne]
     #[ORM\JoinColumn(name: 'gmail_carrier_account_id', nullable: true, onDelete: 'SET NULL')]
     public ?Account $gmailCarrierAccount = null;
+
+    /**
+     * The account to ask Gmail about this message as, or null when none can.
+     *
+     * A Gmail id means something to the one mailbox that issued it. That is
+     * the carrier's where there is one, and only then the message's own
+     * account's: the own account can be a Gmail account too, and the id is not
+     * its mailbox's. Whatever calls Gmail with $gmailId asks here. Reading
+     * $account instead left mail deleted for good in Gmail, and the attachments
+     * of mail Gmail collected could not be opened (#844).
+     *
+     * Either is refused unless it is a Gmail account. Disconnecting the carrier
+     * sets it null and leaves the Gmail id, so the own account may be one with
+     * no Google grant; and an account can be signed in again as something else.
+     * Sending a Gmail id to whatever it is now is worse than not sending it.
+     */
+    public ?Account $gmailApiAccount {
+        get {
+            $account = $this->gmailCarrierAccount ?? $this->account;
+
+            return true === $account->isGmail() ? $account : null;
+        }
+    }
 
     /**
      * When the model was asked — not when it answered usefully.
@@ -861,7 +1127,7 @@ class Message extends MessageModel
 
     public function addMessagePart(MessagePart $messagePart): static
     {
-        if (!$this->messageParts->contains($messagePart)) {
+        if (false === $this->messageParts->contains($messagePart)) {
             $this->messageParts->add($messagePart);
             $messagePart->message = $this;
         }
@@ -956,6 +1222,16 @@ class Message extends MessageModel
     }
 
     /** Whether the message is in Spam. See isSetAside(). */
+    /** This email's own pin, and not past its end. See $pinnedAt. */
+    public function isPinned(?DateTimeImmutable $now = null): bool
+    {
+        if (null === $this->pinnedAt) {
+            return false;
+        }
+
+        return null === $this->pinnedUntil || $this->pinnedUntil > ($now ?? new DateTimeImmutable());
+    }
+
     public function isSpam(): bool
     {
         foreach ($this->labels as $label) {
@@ -1075,6 +1351,37 @@ class Message extends MessageModel
     {
         $this->mirroredMailbox = $this->mailbox;
         $this->mirroredUid     = $this->imapUid;
+    }
+
+    #[ORM\PostLoad]
+    public function rememberBodyHtmlTextSource(): void
+    {
+        $this->bodyHtmlTextFrom = [$this->bodyText, $this->bodyHtml, $this->bodyHtmlSafe, $this->graphId];
+    }
+
+    /**
+     * Bring bodyHtmlText up to date with the bodies, when they changed.
+     *
+     * PreFlush, like mirrorLocation(), because it runs before Doctrine works
+     * out what changed — for a new row and for a loaded one alike — so the
+     * column is simply part of the change set, and on an INSERT it is there
+     * when the trigger builds search_vector from it.
+     */
+    #[ORM\PreFlush]
+    public function deriveBodyHtmlText(): void
+    {
+        $from = [$this->bodyText, $this->bodyHtml, $this->bodyHtmlSafe, $this->graphId];
+
+        if ($from === $this->bodyHtmlTextFrom) {
+            return;
+        }
+
+        $this->bodyHtmlText     = ReadableBody::htmlWordsOf($this);
+        $this->bodyHtmlTextFrom = $from;
+
+        // The list line was cut from the old body.
+        $this->preview    = null;
+        $this->previewKey = null;
     }
 
     /**

@@ -353,8 +353,8 @@ final class GmailMessageBuilder
      * not arrive looking wrong, it did not arrive. Nothing in the log named a
      * charset.
      *
-     * Gmail-only. The IMAP path has always honoured the declared part charset,
-     * inside webklex's MessageDecoder::getEncoding().
+     * Gmail-only. The IMAP path reads the declared part charset in
+     * MessageParser, by the same CharsetHelper rule.
      *
      * The mimeType field cannot be used for this — Gmail reports the bare type
      * there ("text/html") with the parameters left on the header.
@@ -400,7 +400,7 @@ final class GmailMessageBuilder
             // Decoded here rather than where $filename is assigned to the part,
             // so the name written to disk and the name written to the row are
             // the same one. See persistAttachmentStubs() for why it needs doing.
-            $filename = MimeHeaderHelper::decode((string)($part['filename'] ?? ''));
+            $filename = $this->filename($part, '');
 
             if ('' === $filename) {
                 $filename = 'invite.ics';
@@ -459,17 +459,13 @@ final class GmailMessageBuilder
             // filename — a Windows client's "Übersicht.pdf", unencoded — is
             // invalid UTF-8 reaching a UTF-8 column, and that is a rejected
             // INSERT rather than a cosmetic problem.
-            $filename = MimeHeaderHelper::decode((string)($part['filename'] ?? 'attachment'));
+            $filename = $this->filename($part, 'attachment');
             $contentType = (string)($part['mimeType'] ?? 'application/octet-stream');
             $attachmentId = (string)($part['body']['attachmentId'] ?? '');
             $size = (int)($part['body']['size'] ?? 0);
 
             $contentId = $this->inlineDetector->normalizeContentId($partHeaders['content-id'] ?? null);
-            $isInline = $this->inlineDetector->isInline(
-                $partHeaders['content-disposition'] ?? null,
-                $contentId,
-                $bodyHtml,
-            );
+            $isInline = $this->inlineDetector->isInline($contentId, $bodyHtml);
 
             $mp = new MessagePart();
             $mp->message     = $message;
@@ -489,6 +485,18 @@ final class GmailMessageBuilder
         }
 
         return $hasAttachments;
+    }
+
+    /**
+     * The part's filename as a name: its RFC 2231 continuations joined, if
+     * Gmail left them in (#674), then its encoded words and raw 8-bit bytes
+     * dealt with — see persistAttachmentStubs().
+     *
+     * @param array<string,mixed> $part
+     */
+    private function filename(array $part, string $default): string
+    {
+        return MimeHeaderHelper::decode(MimeHeaderHelper::joinContinuations((string) ($part['filename'] ?? $default)));
     }
 
     private function decodeMimeHeader(string $value): string
@@ -511,6 +519,56 @@ final class GmailMessageBuilder
         $this->localLabelResolver->binding($label, $target);
 
         return $label;
+    }
+
+    /**
+     * Whether applyTranslatedLabels() would leave the message as it is: no
+     * label Gmail speaks for to take off, none to put on.
+     *
+     * Asked while a local label change is still on its way to Gmail (#810,
+     * Message::$labelsTouchedAt). Gmail agreeing means the change has landed,
+     * whatever became of the job that carried it, and the guard can go.
+     *
+     * The same partition as applyTranslatedLabels(), without its writes.
+     *
+     * @param list<string> $labelIds
+     */
+    public function translatedLabelsAgree(
+        Message $message,
+        array   $labelIds,
+        Account $carrier,
+        bool    $placementIsLocal = false,
+    ): bool {
+        if (true === $placementIsLocal) {
+            $labelIds = array_values(array_diff($labelIds, self::PLACEMENT_LABEL_IDS));
+        }
+
+        $resolved = $this->labelResolver->resolve($labelIds, $carrier);
+
+        /** @var array<int,true> $keep */
+        $keep = [];
+
+        foreach ($resolved as $label) {
+            if (false === $message->hasLabel($label)) {
+                return false;
+            }
+
+            $keep[(int) $label->id] = true;
+        }
+
+        foreach ($this->labelPolicy->providerLabels($message, $carrier) as $current) {
+            if (true === isset($keep[(int) $current->id])) {
+                continue;
+            }
+
+            if (true === $placementIsLocal && true === in_array($current->role, self::PLACEMENT_ROLES, true)) {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

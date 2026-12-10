@@ -32,6 +32,24 @@ final class MessageCategorizerTest extends TestCase
     }
 
     /**
+     * A filter's built-in tab is the first step of the cascade: it beats
+     * Google's own label, the headers and a correspondent alike, and is
+     * explained as the filter's doing.
+     */
+    public function testAFiltersBuiltInTabBeatsEveryOtherStep(): void
+    {
+        $message                      = $this->message(['List-Post' => '<mailto:list@x.test>'], 'kim@example.test', ['INBOX', 'CATEGORY_PROMOTIONS']);
+        $message->ruleBuiltinCategory = MessageCategory::Updates;
+
+        self::assertSame(MessageCategory::Updates, $this->categorizer->categorize($message, ['kim@example.test' => true]));
+
+        $explained = $this->categorizer->explain($message, []);
+
+        self::assertSame('filter', $explained['reason']);
+        self::assertNull($explained['signal']);
+    }
+
+    /**
      * @param array<string,mixed> $headers
      * @param list<string>|null   $gmailLabelIds
      */
@@ -90,6 +108,25 @@ final class MessageCategorizerTest extends TestCase
         // Subdomains count: the mail actually comes from mailer.facebookmail.com
         // and friends, never from the bare domain.
         yield 'social by subdomain' => [MessageCategory::Social, [], 'x@mailer.facebookmail.com'];
+        // A notification from a social network carries List-Unsubscribe like
+        // any bulk mail, and the sender's domain must still win: Strava's
+        // "has given you kudos" comes from engage.strava.com with one.
+        yield 'social beats list-unsubscribe' => [
+            MessageCategory::Social,
+            ['List-Unsubscribe' => '<https://engage.strava.com/u>'],
+            'mail@engage.strava.com',
+        ];
+        yield 'social beats precedence bulk' => [
+            MessageCategory::Social,
+            ['Precedence' => 'bulk'],
+            'notify@linkedin.com',
+        ];
+        // Forums still comes first: a group hosted on a social network is a list.
+        yield 'a list on a social domain is still a forum' => [
+            MessageCategory::Forums,
+            ['List-Post' => '<mailto:g@linkedin.com>', 'List-Unsubscribe' => '<https://x.test/u>'],
+            'g@linkedin.com',
+        ];
         // …but only as a suffix on a dot. "notlinkedin.com" is somebody else.
         yield 'a domain that merely ends in one' => [
             MessageCategory::Primary,

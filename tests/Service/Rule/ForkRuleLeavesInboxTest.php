@@ -13,18 +13,19 @@ use App\Entity\Mail\Message;
 use App\Entity\Rule\MailRule;
 use App\Entity\User\User;
 use App\Infrastructure\Messaging\Message\ApplyImapFlagsMessage;
-use App\Jmap\State\ChangeLogRepository;
+use App\Repository\Jmap\ChangeLog\ChangeLogRepository;
 use App\Jmap\State\StateManager;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Label\LabelBindingRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\InboxCategoryRepository;
-use App\Repository\Mail\MailboxRepository;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Label\LabelBinding\LabelBindingRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\InboxCategory\InboxCategoryRepository;
+use App\Repository\Mail\Mailbox\MailboxRepository;
+use App\Repository\Mail\Message\MessageImapRepository;
 use App\Service\Graph\GraphLabelPolicy;
 use App\Service\Label\LabelChangePropagator;
 use App\Service\Label\LabelResolver;
 use App\Service\Label\ThreadLabelSynchronizer;
+use App\Service\Mail\MessageCategorizer;
 use App\Service\Rule\RuleActionExecutor;
 use App\Service\Rule\RuleCategoryFiler;
 use App\Tests\Support\Mail\BuildsThreaderWithoutDatabase;
@@ -36,11 +37,11 @@ use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
- * FORK (FORK.md): a rule's archive and markSpam put mail where the buttons do.
+ * FORK (FORK.md): a rule's archive puts mail where the Archive button does.
  *
  * Archive took Inbox off and added nothing, so the mail was in no list — not
- * the inbox, not the archive. markSpam labelled it Spam here and archived it
- * on the server, where every other client still saw it as ham in the archive.
+ * the inbox, not the archive. "Mark as spam" was the other half of this until
+ * v0.4.2, where upstream fixed it itself; RuleSpamMoveTest covers it there.
  */
 final class ForkRuleLeavesInboxTest extends TestCase
 {
@@ -60,20 +61,6 @@ final class ForkRuleLeavesInboxTest extends TestCase
 
         self::assertSame(['archive'], $this->rolesOf($message));
         self::assertSame(['archive'], $this->imapActions());
-    }
-
-    public function testMarkSpamRuleMovesTheMailIntoTheSpamFolder(): void
-    {
-        [$executor, $message, $rule] = $this->rule('markSpam');
-
-        $executor->execute($rule, $message);
-
-        self::assertSame(['spam'], $this->rolesOf($message));
-
-        $moves = array_values(array_filter($this->sent, static fn (object $m): bool => $m instanceof ApplyImapFlagsMessage));
-        self::assertCount(1, $moves);
-        self::assertSame('move', $moves[0]->action);
-        self::assertSame('Junk', $moves[0]->destinationPath);
     }
 
     public function testTrashRuleIsUnchanged(): void
@@ -176,15 +163,17 @@ final class ForkRuleLeavesInboxTest extends TestCase
 
         $entityManager = $this->createStub(EntityManagerInterface::class);
 
+        $resolver = new LabelResolver($labels, $bindings, $entityManager, new StateManager($entityManager, new ChangeLogRepository($this->createStub(ManagerRegistry::class))));
+
         $executor = new RuleActionExecutor(
             $labels,
-            new LabelResolver($labels, $bindings, $entityManager, new StateManager($entityManager, new ChangeLogRepository($this->createStub(ManagerRegistry::class)))),
-            new LabelChangePropagator($bus, $this->createStub(MailboxRepository::class), $labels, new GraphLabelPolicy(), new NullLogger(), $this->createStub(MessageRepository::class)),
+            $resolver,
+            new LabelChangePropagator($bus, $this->createStub(MailboxRepository::class), $labels, new GraphLabelPolicy(), new NullLogger(), $this->createStub(MessageImapRepository::class), $resolver),
             new ThreadLabelSynchronizer($entityManager),
             $this->createStub(IntegrationRepository::class),
             $bus,
             new NullLogger(),
-            new RuleCategoryFiler($this->createStub(InboxCategoryRepository::class), $this->threaderWithoutDatabase(), new NullLogger()),
+            new RuleCategoryFiler($this->createStub(InboxCategoryRepository::class), $this->threaderWithoutDatabase(), new MessageCategorizer(), new NullLogger()),
             new GraphLabelPolicy(),
         );
 

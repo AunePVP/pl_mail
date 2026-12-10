@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Controller\Mail;
 
 use App\Controller\ChecksCsrf;
@@ -14,24 +16,32 @@ use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
 use App\Domain\DTO\Ai\StoredThreadSummary;
-use App\Repository\Insight\MailInsightRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Mail\MailboxRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Insight\MailInsight\MailInsightRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Mail\Mailbox\MailboxRepository;
+use App\Repository\Mail\Message\MessageListRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Mail\MessageThread\MessageThreadRepository;
+use App\Repository\Mail\MessageThread\MessageThreadBadgeRepository;
 use App\Security\Voter\OwnershipVoter;
 use App\Service\Ai\ThreadSummariser;
 use App\Service\Ai\ThreadSummaryStore;
 use App\Service\Ai\ThreadTranscript;
 use App\Service\Mail\BinView;
 use App\Service\Mail\InboxTabs;
+use App\Service\Layout\WorkspaceScope;
+use App\Service\Mail\MailLists;
 use App\Service\Mail\MailPlacement;
 use App\Service\Mail\NewMailMarkers;
+use App\Service\Label\LabelKinds;
 use App\Service\Mail\SidebarCounts;
+use App\Service\Mail\TabIconCount;
 use App\Service\Mail\ThreadListRenderer;
+use App\Service\Mail\SenderPicture\SenderPictures;
 use App\Service\Mail\ThreadRows;
 use App\Service\Mail\ThreadSenderFacts;
+use App\Service\Mail\UnifiedInboxes;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -55,7 +65,7 @@ final class MailController extends AbstractController
     public function __construct(
         private readonly MailboxRepository $mailboxRepository,
         private readonly MessageRepository $messageRepository,
-        private readonly MessageThreadRepository $threadRepository,
+        private readonly MessageThreadBadgeRepository $messageThreadBadgeRepository,
         private readonly LabelRepository $labelRepository,
         private readonly AccountRepository $accountRepository,
         private readonly ThreadListRenderer $listRenderer,
@@ -68,8 +78,46 @@ final class MailController extends AbstractController
         private readonly ThreadSenderFacts $senderFacts,
         private readonly InboxTabs $inboxTabs,
         private readonly BinView $bin,
+        private readonly UnifiedInboxes $unifiedInboxes,
+        private readonly NewMailMarkers $newMail,
+        private readonly SenderPictures $senderPictures,
+        private readonly MailLists $mailLists,
+        private readonly WorkspaceScope $workspaceScope,
     )
     {
+    }
+
+    /**
+     * The reader's lists: conversations, or one row per email when they have
+     * switched conversation view off (#615). Both answer the same methods, so
+     * every list action below reads the same either way.
+     */
+    private function lists(): MessageThreadRepository|MessageListRepository
+    {
+        $user = $this->getUser();
+
+        if (false === $user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        // Narrowed to the workspace's accounts (#783). A list that names its
+        // account (one account's inbox, its All Mail) asks by that account and
+        // is not narrowed further: it shows what it says.
+        return $this->mailLists->for($user, $this->workspaceScope->accountIds($user));
+    }
+
+    /**
+     * What a page of rows reads besides the rows, for either kind of row.
+     *
+     * @param list<MessageThread>|list<Message> $rows
+     */
+    private function preloadRows(array $rows): void
+    {
+        $threads = array_values(array_filter($rows, static fn (object $row): bool => $row instanceof MessageThread));
+        $emails  = array_values(array_filter($rows, static fn (object $row): bool => $row instanceof Message));
+
+        $this->threadRows->preload($threads);
+        $this->threadRows->preloadEmails($emails);
     }
 
     /**
@@ -235,7 +283,7 @@ final class MailController extends AbstractController
             self::PER_PAGE * 2,
         );
 
-        $marked = $this->threadRepository->markListedForUser(
+        $marked = $this->messageThreadBadgeRepository->markListedForUser(
             $ids,
             $this->getUser(),
             new \DateTimeImmutable(),
@@ -244,11 +292,46 @@ final class MailController extends AbstractController
         return new JsonResponse(['marked' => $marked]);
     }
 
-    #[Route('/inbox', name: 'inbox')]
+    /**
+     * One of the reader's unified inboxes (#265), or the first of them at the
+     * bare `/mail/inbox` — the address every link, bookmark and redirect that
+     * predates several inboxes still uses, and what the first one is.
+     *
+     * Rendered there rather than redirected to its numbered address: the
+     * frame requests, the tests and the installed app all expect the list in
+     * the answer, and a redirect inside a frame navigation is one more round
+     * trip for the same page.
+     *
+     * An id that is not one of the reader's inboxes is a 404, like a label
+     * that is not theirs.
+     */
+    #[Route('/inbox/{inbox}', name: 'inbox', requirements: ['inbox' => '\d+'], defaults: ['inbox' => null])]
     public function inbox(
         Request $request,
+        ?int $inbox = null,
     ): Response {
         $user = $this->getUser();
+
+        if (false === $user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $unified = null === $inbox ? $this->unifiedInboxes->first($user) : $this->unifiedInboxes->find($user, $inbox);
+
+        if (null === $unified) {
+            throw $this->createNotFoundException();
+        }
+
+        // The plain /mail/inbox in a workspace of some account groups (#783)
+        // is those groups together — a workspace of one group draws it as its
+        // one Inbox row. A group asked for by id is that group, within the
+        // workspace's accounts.
+        $scope      = $this->workspaceScope->accountIds($user);
+        $wholeScope = null === $inbox && null !== $scope;
+        $accountIds = $wholeScope ? $scope : $this->workspaceScope->narrow($user, $this->unifiedInboxes->scopeOf($user, $unified));
+
+        // The tab marks the strip draws are this inbox's, not every account's.
+        $this->newMail->scopeTabsTo($wholeScope ? null : $unified);
 
         // What `?tab=` may hold, what a key that is not a tab opens, and the
         // one list somebody with the tabs switched off gets: requestedTab().
@@ -256,33 +339,38 @@ final class MailController extends AbstractController
         $tabbed = null !== $tab;
 
         $unreadOnly = $this->unreadOnly($request);
-        $total      = $this->threadRepository->countForUnifiedInbox($user, $tab, $unreadOnly);
-        $page       = $this->pageOrRedirect($request, $total);
+
+        // Every tab's total, for which tabs EXIST, and every tab's unread, for
+        // the icon tint — the tint is not limited to the unread filter, so
+        // neither is this. The unread NUMBERS on the tabs come from the
+        // sidebarCounts global in the template, the same memoised read the
+        // counts endpoint answers with, so the two cannot disagree.
+        //
+        // One grouped read answers both, and the pager's total as well: it is
+        // this tab's entry. Three reads of the whole inbox per click were the
+        // largest fixed cost of switching tabs. See countTabsForUnifiedInbox().
+        //
+        // Not made without tabs: there is no strip to decide the shape of and
+        // no icon to tint, and the one list's total is a single count.
+        $tabCounts = $tabbed ? $this->lists()->countTabsForUnifiedInbox($user, $accountIds) : null;
+        $tabTotals = $tabCounts['threads'] ?? [];
+        $tabUnread = $tabCounts['unread'] ?? [];
+
+        $total = null === $tab
+            ? $this->lists()->countForUnifiedInbox($user, null, $unreadOnly, $accountIds)
+            : (true === $unreadOnly ? $tabUnread : $tabTotals)[$tab->value] ?? 0;
+        $page  = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
             return $page;
         }
 
-        $sort       = $this->listSort($request);
-        $threads    = $this->threadRepository->findForUnifiedInbox($user, $tab, $page, self::PER_PAGE, $sort, $unreadOnly);
-        // The unread numbers on the tabs come from the sidebarCounts global in
-        // the template — the same memoised read the counts endpoint answers
-        // with, so the two cannot disagree. Only which tabs EXIST is decided
-        // here.
-        //
-        // Neither grouped read is made without tabs: there is no strip to
-        // decide the shape of and no icon to tint.
-        $tabTotals  = $tabbed ? $this->threadRepository->countByCategoryForUnifiedInbox($user) : [];
-
-        // Which tabs hold unread, for the icon tint. One grouped query, the
-        // same shape and cost as the totals above, on every inbox render — the
-        // tint is not limited to the unread filter, so this cannot be either.
-        // See the tab strip in mail/inbox.html.twig.
-        $tabUnread  = $tabbed ? $this->threadRepository->countUnreadByCategoryForUnifiedInbox($user) : [];
+        $sort    = $this->listSort($request);
+        $threads = $this->lists()->findForUnifiedInbox($user, $tab, $page, self::PER_PAGE, $sort, $unreadOnly, $accountIds);
 
         // Which tabs the strip shows is visibleTabs()' rule, which the account
         // page draws its own strip by as well.
-        $allTabs = $tabbed && $user instanceof User ? $this->inboxTabs->allFor($user) : [];
+        $allTabs = $tabbed ? $this->inboxTabs->allFor($user) : [];
         $tabs    = $this->visibleTabs($allTabs, $tab, $tabTotals);
 
         // The categories the strip does NOT show, so a drag has somewhere to
@@ -301,9 +389,10 @@ final class MailController extends AbstractController
             static fn (InboxTab $case): bool => false === in_array($case->value, $shownKeys, true),
         ));
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, 'mail/inbox.html.twig', $threads, [
+            'unified_inbox' => $unified,
             'tab'         => $tab,
             'tabs'        => $tabs,
             'drop_tabs'   => $dropTabs,
@@ -418,7 +507,7 @@ final class MailController extends AbstractController
     {
         $account    = $this->requestedAccount($request);
         $unreadOnly = $this->unreadOnly($request);
-        $total      = $this->threadRepository->countForLabel($label, $account, $unreadOnly);
+        $total      = $this->lists()->countForLabel($label, $account, $unreadOnly);
         $page       = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
@@ -426,9 +515,9 @@ final class MailController extends AbstractController
         }
 
         $sort    = $this->listSort($request);
-        $threads = $this->threadRepository->findForLabel($label, $account, $page, self::PER_PAGE, $sort, $unreadOnly);
+        $threads = $this->lists()->findForLabel($label, $account, $page, self::PER_PAGE, $sort, $unreadOnly);
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, 'mail/label.html.twig', $threads, [
             'label'       => $label,
@@ -528,7 +617,16 @@ final class MailController extends AbstractController
             : null;
         $tabbed = null !== $tab;
 
-        $total   = $this->threadRepository->countForAccountInbox($account, $tab);
+        // `?unread=1` is what a tab's unread count opens (#670), and the
+        // toolbar's "Show all" takes it off again, as on the unified inbox.
+        $unreadOnly = $this->unreadOnly($request);
+
+        // Every tab's total, for which tabs exist, and every tab's unread, for
+        // the numbers on them — one grouped read of THIS account's inbox, like
+        // countTabsForUnifiedInbox() on the unified one. Not made without tabs.
+        $tabCounts = $tabbed ? $this->lists()->countTabsForAccountInbox($account) : null;
+
+        $total   = $this->lists()->countForAccountInbox($account, $tab, $unreadOnly);
         $page    = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
@@ -536,29 +634,33 @@ final class MailController extends AbstractController
         }
 
         $sort    = $this->listSort($request);
-        $threads = $this->threadRepository->findForAccountInbox($account, $page, self::PER_PAGE, $sort, $tab);
+        $threads = $this->lists()->findForAccountInbox($account, $page, self::PER_PAGE, $sort, $tab, $unreadOnly);
 
         // Which tabs exist comes from THIS account's mail. The "new" pills and
         // the unread tint the unified inbox draws on them are not passed on
         // purpose: they are summed across every account, and the sidebar
         // controller rewrites them from that same payload, so on this page
-        // they would be wrong and then overwritten with the wrong thing.
+        // they would be wrong and then overwritten with the wrong thing. The
+        // unread NUMBERS are this account's own (#670) and carry no key the
+        // sidebar controller patches; the strip is re-rendered with the list.
         $tabs = $this->visibleTabs(
             $tabbed && $user instanceof User ? $this->inboxTabs->allFor($user) : [],
             $tab,
-            $tabbed ? $this->threadRepository->countByCategoryForAccountInbox($account) : [],
+            $tabCounts['threads'] ?? [],
         );
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, 'mail/account.html.twig', $threads, [
-            'account'   => $account,
-            'tab'       => $tab,
-            'tabs'      => $tabs,
-            'page'      => $page,
-            'total'     => $total,
-            'per_page'  => self::PER_PAGE,
-            'list_sort' => $sort,
+            'account'     => $account,
+            'tab'         => $tab,
+            'tabs'        => $tabs,
+            'tab_unread'  => $tabCounts['unread'] ?? [],
+            'page'        => $page,
+            'total'       => $total,
+            'per_page'    => self::PER_PAGE,
+            'list_sort'   => $sort,
+            'unread_only' => $unreadOnly,
         ]);
     }
 
@@ -576,7 +678,7 @@ final class MailController extends AbstractController
         /** @var User $user */
         $user       = $this->getUser();
         $unreadOnly = $this->unreadOnly($request);
-        $total      = $this->threadRepository->countForUnifiedAllMail($user, $unreadOnly);
+        $total      = $this->lists()->countForUnifiedAllMail($user, $unreadOnly);
         $page       = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
@@ -584,9 +686,9 @@ final class MailController extends AbstractController
         }
 
         $sort    = $this->listSort($request);
-        $threads = $this->threadRepository->findForUnifiedAllMail($user, $page, self::PER_PAGE, $sort, $unreadOnly);
+        $threads = $this->lists()->findForUnifiedAllMail($user, $page, self::PER_PAGE, $sort, $unreadOnly);
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, 'mail/unified_all_mail.html.twig', $threads, [
             'page'        => $page,
@@ -608,7 +710,7 @@ final class MailController extends AbstractController
         $this->denyAccessUnlessGranted(OwnershipVoter::OWN, $account);
 
         $unreadOnly = $this->unreadOnly($request);
-        $total      = $this->threadRepository->countForAccountAllMail($account, $unreadOnly);
+        $total      = $this->lists()->countForAccountAllMail($account, $unreadOnly);
         $page       = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
@@ -616,9 +718,9 @@ final class MailController extends AbstractController
         }
 
         $sort    = $this->listSort($request);
-        $threads = $this->threadRepository->findForAccountAllMail($account, $page, self::PER_PAGE, $sort, $unreadOnly);
+        $threads = $this->lists()->findForAccountAllMail($account, $page, self::PER_PAGE, $sort, $unreadOnly);
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, 'mail/all_mail.html.twig', $threads, [
             'account'     => $account,
@@ -635,7 +737,7 @@ final class MailController extends AbstractController
     {
         $user       = $this->getUser();
         $unreadOnly = $this->unreadOnly($request);
-        $total      = $this->threadRepository->countForStarred($user, $unreadOnly);
+        $total      = $this->lists()->countForStarred($user, $unreadOnly);
         $page       = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
@@ -643,9 +745,9 @@ final class MailController extends AbstractController
         }
 
         $sort    = $this->listSort($request);
-        $threads = $this->threadRepository->findForStarred($user, $page, self::PER_PAGE, $sort, $unreadOnly);
+        $threads = $this->lists()->findForStarred($user, $page, self::PER_PAGE, $sort, $unreadOnly);
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, 'mail/starred.html.twig', $threads, [
             'page'        => $page,
@@ -667,7 +769,7 @@ final class MailController extends AbstractController
     public function unread(Request $request): Response
     {
         $user  = $this->getUser();
-        $total = $this->threadRepository->countForUnread($user);
+        $total = $this->lists()->countForUnread($user);
         $page  = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
@@ -675,9 +777,9 @@ final class MailController extends AbstractController
         }
 
         $sort    = $this->listSort($request);
-        $threads = $this->threadRepository->findForUnread($user, $page, self::PER_PAGE, $sort);
+        $threads = $this->lists()->findForUnread($user, $page, self::PER_PAGE, $sort);
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, 'mail/unread.html.twig', $threads, [
             'page'      => $page,
@@ -755,7 +857,7 @@ final class MailController extends AbstractController
     {
         $user       = $this->getUser();
         $unreadOnly = $this->unreadOnly($request);
-        $total      = $this->threadRepository->countForRole($user, $role, $unreadOnly);
+        $total      = $this->lists()->countForRole($user, $role, $unreadOnly);
         $page       = $this->pageOrRedirect($request, $total);
 
         if ($page instanceof RedirectResponse) {
@@ -763,9 +865,9 @@ final class MailController extends AbstractController
         }
 
         $sort    = $this->listSort($request);
-        $threads = $this->threadRepository->findForRole($user, $role, $page, self::PER_PAGE, $sort, $unreadOnly);
+        $threads = $this->lists()->findForRole($user, $role, $page, self::PER_PAGE, $sort, $unreadOnly);
 
-        $this->threadRows->preload($threads);
+        $this->preloadRows($threads);
 
         return $this->renderList($request, $template, $threads, [
             'page'        => $page,
@@ -822,8 +924,15 @@ final class MailController extends AbstractController
     }
 
     /**
-     * Remembers which account's folder list is open, so the sidebar can render
-     * it already expanded rather than expanding it afterwards.
+     * Remembers which accounts' folder lists are open, so the sidebar can
+     * render them already expanded rather than expanding them afterwards.
+     *
+     * `{account, expanded}` opens or closes one, leaving the others as they
+     * are (#690: several can be open). `{all: true|false}` opens every one of
+     * the user's accounts or closes them all, for the heading's Open all
+     * button. `{account: null}` closes them all too, which is what the browser
+     * suite resets with between tests. An `account` with no `expanded` opens
+     * it, the shape a page loaded before the change still sends.
      *
      * Server-side rather than in localStorage, for the reason the calendar
      * pane's width is: the sidebar re-renders on every visit, and a list
@@ -839,16 +948,33 @@ final class MailController extends AbstractController
 
         /** @var User $user */
         $user      = $this->getUser();
-        $accountId = $request->toArray()['account'] ?? null;
+        $body      = $request->toArray();
+        $accountId = $body['account'] ?? null;
+
+        if (true === is_bool($body['all'] ?? null)) {
+            $user->expandedAccountIds = true === $body['all']
+                ? array_map(static fn (Account $account): int => (int) $account->id, $this->accountRepository->findBy(['usr' => $user]))
+                : [];
+            $em->flush();
+
+            return $this->json(['ok' => true]);
+        }
+
+        if (null === $accountId) {
+            $user->expandedAccountIds = [];
+            $em->flush();
+
+            return $this->json(['ok' => true]);
+        }
 
         // Ownership is checked even though this is only a preference: the id
         // comes back in the next render, where it decides whose folder list
         // gets read.
         $account = is_int($accountId) ? $this->accountRepository->find($accountId) : null;
 
-        $user->expandedAccountId = (null !== $account && $account->usr === $user)
-            ? (int) $account->id
-            : null;
+        if (null !== $account && $account->usr === $user) {
+            $user->setAccountExpanded((int) $account->id, false !== ($body['expanded'] ?? true));
+        }
 
         $em->flush();
 
@@ -902,6 +1028,72 @@ final class MailController extends AbstractController
     }
 
     /**
+     * Remembers how wide the sidebar is, and whether a row too long for it may
+     * lean out over the mail to show itself (#699).
+     *
+     * One endpoint for both, because both are about the same box, but they
+     * arrive from two places in two shapes: the boundary posts `width` on
+     * release (ui--sidebar-split), and the switch in Settings → Layout →
+     * Sidebar posts `key=peek` + `enabled` (settings--toggle). A field that is
+     * absent is left as it is, so switching the peek on does not reset the
+     * width. Its own token, like the reading pane's divider: the drag handle
+     * posts a form body, not JSON under the shared `ajax` header.
+     *
+     * The width is clamped here as well as in the browser — the client's
+     * bounds are a convenience for the person dragging, and a stored 40000
+     * would wedge the mailbox for whoever opened it next.
+     *
+     * The peek answers with the sidebar re-rendered, so the sidebar beside the
+     * switch starts (or stops) peeking at once: the setting is rendered onto
+     * the aside, which the stream replaces.
+     */
+    #[Route('/sidebar/state', name: 'sidebar_state', methods: ['POST'])]
+    public function sidebarState(Request $request, EntityManagerInterface $em): Response
+    {
+        $this->denyAccessUnlessGranted('ROLE_USER');
+
+        $this->assertCsrf($request, 'sidebar_state');
+
+        /** @var User $user */
+        $user = $this->getUser();
+
+        $peek = false;
+
+        if (true === $request->request->has('width')) {
+            $user->sidebarWidth = $request->request->getInt('width');
+        }
+
+        if (true === $request->request->has('key')) {
+            // An unknown key is a bug in our own page, not something to store.
+            // The account dots (#673) are the peek's neighbour in the Sidebar
+            // card and answer the same way: with the sidebar redrawn.
+            $key     = $request->request->getString('key');
+            $enabled = $request->request->getBoolean('enabled');
+
+            if ('peek' === $key) {
+                $user->sidebarPeek = $enabled;
+            } elseif ('accountDots' === $key) {
+                $user->sidebarAccountDots = $enabled;
+            } else {
+                return $this->json(['ok' => false], Response::HTTP_BAD_REQUEST);
+            }
+
+            $peek = true;
+        }
+
+        $em->flush();
+
+        if (true === $peek) {
+            return new Response(
+                $this->renderView('_partials/_sidebar.stream.html.twig'),
+                headers: ['Content-Type' => 'text/vnd.turbo-stream.html'],
+            );
+        }
+
+        return $this->json(['width' => $user->sidebarWidth, 'peek' => $user->sidebarPeek]);
+    }
+
+    /**
      * Unread badge counts for the sidebar, keyed the same way the badges are
      * (see the unread_badge macro in _partials/_sidebar.html.twig).
      *
@@ -910,7 +1102,7 @@ final class MailController extends AbstractController
      * scroll position and any collapsed tree mid-sync.
      */
     #[Route('/sidebar/counts', name: 'sidebar_counts', methods: ['GET'])]
-    public function sidebarCounts(SidebarCounts $counts, NewMailMarkers $newMail): JsonResponse
+    public function sidebarCounts(Request $request, SidebarCounts $counts, NewMailMarkers $newMail, TabIconCount $tabIconCount, LabelKinds $labelKinds): JsonResponse
     {
         $this->denyAccessUnlessGranted('ROLE_USER');
 
@@ -963,7 +1155,36 @@ final class MailController extends AbstractController
         // is a grouped read of the inbox made on every sync.
         $countsUser = $this->getUser();
         $tabbed     = $countsUser instanceof User && true === $countsUser->categorySorting->tabs;
-        $tabUnread  = $tabbed ? $this->threadRepository->countUnreadByCategoryForUnifiedInbox($countsUser) : [];
+
+        // The tab families are counted within the unified inbox whose strip
+        // is on screen (#265), which the page names in `?inbox=` — the strip
+        // of "Work" must not light up for mail that arrived in "Personal".
+        // None named, or one that is not the reader's: every account, which
+        // is also what an account's own inbox page has always been given.
+        $stripInbox    = $countsUser instanceof User && $request->query->getInt('inbox') > 0
+            ? $this->unifiedInboxes->find($countsUser, $request->query->getInt('inbox'))
+            : null;
+        $stripAccounts = $countsUser instanceof User && null !== $stripInbox
+            ? $this->unifiedInboxes->scopeOf($countsUser, $stripInbox)
+            : null;
+
+        $newMail->scopeTabsTo($stripInbox);
+
+        // And within the workspace's accounts (#783): the strip on screen is
+        // the scoped inbox's, so its numbers are too.
+        if ($countsUser instanceof User) {
+            $stripAccounts = $this->workspaceScope->narrow($countsUser, $stripAccounts);
+        }
+
+        $tabUnread  = $tabbed ? $this->lists()->countUnreadByCategoryForUnifiedInbox($countsUser, $stripAccounts) : [];
+
+        // One badge and one dot per unified inbox in the sidebar, keyed by
+        // its id. `role:inbox` stays below as well: the browser title counts
+        // the reader's whole Inbox, whichever list it is filed in.
+        foreach ($countsUser instanceof User ? $this->unifiedInboxes->shown($countsUser) : [] as $unified) {
+            $payload['inbox:' . $unified->id]               = $counts->forInbox($unified);
+            $payload[NewMailMarkers::inboxKey($unified)]    = $newMail->forInbox($unified);
+        }
 
         // The reader's own tabs ride on the same payload as the five, under the
         // same three keys: the strip patches itself by key, and a tab drawn with
@@ -988,6 +1209,13 @@ final class MailController extends AbstractController
         // be read as a badge's, nor a badge's as it. See _unsent_mark.html.twig.
         $payload['unsent:role:drafts'] = $counts->unsentDrafts();
 
+        // The number on the browser tab icon (#662), for somebody who has it
+        // on: its own key, because it need not be any badge's number. See
+        // TabIconCount. Absent while it is off, which leaves the icon plain.
+        if ($countsUser instanceof User && null !== ($icon = $tabIconCount->for($countsUser))) {
+            $payload[TabIconCount::KEY] = $icon;
+        }
+
         // One key per label now that the sidebar renders labels directly —
         // this used to also emit "node:<path>" keys for the merged tree.
         $labels = $this->labelRepository->findVisibleForUser($this->getUser());
@@ -997,17 +1225,32 @@ final class MailController extends AbstractController
             $payload[NewMailMarkers::labelKey($label)] = $newMail->forLabel($label);
         }
 
-        // The expanded account's folder rows count within that account and are
-        // keyed accordingly, so they need their own entries — patched with the
-        // user-wide number they would claim mail the list beside them does not
-        // show. Only the expanded account: it is the only one on screen.
-        /** @var User $user */
-        $user    = $this->getUser();
-        $account = null === $user->expandedAccountId
-            ? null
-            : $this->accountRepository->find($user->expandedAccountId);
+        // A parent label's number while its tree is collapsed (#807): its own
+        // and everything under it. Only for labels with something under them
+        // in LABELS — the only ones drawn as a tree that can be collapsed.
+        if ($countsUser instanceof User) {
+            foreach ($labels as $label) {
+                if ([] === $counts->visibleChildrenOf($label)) {
+                    continue;
+                }
 
-        if (null !== $account && $account->usr === $user) {
+                $treeIds = $labelKinds->treeIds($label, $countsUser);
+
+                if (count($treeIds) > 1) {
+                    $payload['labeltree:' . $label->id] = $counts->forLabelTree($label, $treeIds);
+                }
+            }
+        }
+
+        // The expanded accounts' folder rows count within their account and
+        // are keyed accordingly, so they need their own entries — patched with
+        // the user-wide number they would claim mail the list beside them does
+        // not show. Only the expanded accounts: they are the ones on screen,
+        // and each costs one grouped count.
+        /** @var User $user */
+        $user = $this->getUser();
+
+        foreach ($this->accountRepository->findBy(['id' => $user->expandedAccountIds, 'usr' => $user]) as $account) {
             foreach ($labels as $label) {
                 $payload['label:' . $label->id . ':account:' . $account->id]
                     = $counts->forLabelInAccount($label, $account);
@@ -1026,6 +1269,15 @@ final class MailController extends AbstractController
         $account = $thread->account;
 
         $this->denyAccessUnlessGranted(OwnershipVoter::OWN, $account);
+
+        // From the email list (#615): the conversation's pane over this one
+        // email, with the toolbar, the reply and the way to the rest of the
+        // conversation that the email deserves when it is what a row opens.
+        $user = $this->getUser();
+
+        if ($user instanceof User && false === $user->conversationView) {
+            return $this->renderConversation($request, $thread, $this->messageRepository->forThreadViewOf($message), $message);
+        }
 
         // The conversation's insight cards, drawn above the body — one indexed
         // read by thread, empty for almost every thread and cheap when it is.
@@ -1072,7 +1324,20 @@ final class MailController extends AbstractController
         // forThreadView(): the same list with each message's labels and parts
         // loaded alongside, so the pane does not lazy-load them one by one.
         $messages = $this->side($this->messageRepository->forThreadView($thread));
-        $latest   = [] === $messages ? null : $messages[array_key_last($messages)];
+
+        return $this->renderConversation($request, $thread, $messages);
+    }
+
+    /**
+     * The reading pane over some emails of a conversation: all of it on its
+     * side of the bin (thread()), or one email opened from the email list
+     * (#615), whose toolbar then acts on that email alone.
+     *
+     * @param list<Message> $messages
+     */
+    private function renderConversation(Request $request, MessageThread $thread, array $messages, ?Message $email = null): Response
+    {
+        $latest = [] === $messages ? null : $messages[array_key_last($messages)];
 
         // The allowlist and correspondent checks every message's render asks,
         // answered for the whole conversation in two reads.
@@ -1081,6 +1346,10 @@ final class MailController extends AbstractController
         if ($user instanceof User) {
             $this->senderFacts->prime($user, $messages);
         }
+
+        // And every sender's picture (#639), in one read per source rather
+        // than a few per message header.
+        $this->senderPictures->preload(array_map(static fn (Message $message): ?string => $message->fromAddress, $messages));
 
         // Same read as message() above, for the same card in the same place.
         $insights = $this->insightCards($thread);
@@ -1094,16 +1363,18 @@ final class MailController extends AbstractController
                 'latest'   => $latest,
                 'insights' => $insights,
                 'summary'  => $summary,
+                'email'    => $email,
             ]);
         }
 
         return $this->render('mail/thread.html.twig', [
             'thread'   => $thread,
-            'account'  => $account,
+            'account'  => $thread->account,
             'messages' => $messages,
             'latest'   => $latest,
             'insights' => $insights,
             'summary'  => $summary,
+            'email'    => $email,
         ]);
     }
 

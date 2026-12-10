@@ -13,10 +13,11 @@ use App\Entity\User\User;
 use App\Infrastructure\ImapClient\ImapLoop;
 use App\Infrastructure\Messaging\Handler\ApplyImapKeywordsHandler;
 use App\Infrastructure\Messaging\Message\ApplyImapKeywordsMessage;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Mail\MailboxRepository;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Mail\Mailbox\MailboxRepository;
+use App\Repository\Mail\Message\MessageImapRepository;
+use App\Repository\Mail\Message\MessageRepository;
 use App\Service\Graph\GraphLabelPolicy;
 use App\Service\Imap\ImapConnector;
 use App\Service\Imap\ImapPermanentFlags;
@@ -89,6 +90,28 @@ final class ImapKeywordWriteTest extends KernelTestCase
         self::assertSame(['Follow&ACA-up'], $sent[0]->add);
         self::assertSame([['message' => (int) $message->id, 'mailbox' => (int) $this->inbox->id, 'uid' => 17]], $sent[0]->copies);
         self::assertNull($message->flagsTouchedAt, 'the shared echo guard is not the keyword path\'s to set');
+    }
+
+    /**
+     * Putting a tag on an account's mail gives the account a binding that is
+     * not a folder, which is how the sidebar tells "a tag here" from "never
+     * seen here" (#221). A system label gets none.
+     */
+    public function testATagOnAccountMailBindsTheLabelToTheAccount(): void
+    {
+        $label = $this->label('Follow up');
+
+        $this->attach($this->message(17), $label);
+
+        $binding = $label->bindingFor($this->account);
+        self::assertNotNull($binding);
+        self::assertNotNull($binding->id, 'flushed, so the sidebar\'s read finds it');
+        self::assertNull($binding->mailbox);
+
+        $archive = self::getContainer()->get(LabelResolver::class)->userSystemLabel(LabelRole::Archive, $this->account->usr);
+        $before  = $archive->bindingFor($this->account);
+        $this->attach($this->message(18), $archive);
+        self::assertSame($before, $archive->bindingFor($this->account));
     }
 
     /** Off by default: nothing leaves plMail. */
@@ -203,7 +226,8 @@ final class ImapKeywordWriteTest extends KernelTestCase
             $container->get(LabelRepository::class),
             new GraphLabelPolicy(),
             new NullLogger(),
-            $container->get(MessageRepository::class),
+            self::getContainer()->get(MessageImapRepository::class),
+            $container->get(LabelResolver::class),
         ))->attachLabel([$message], $label);
 
         return array_values(array_filter($bus->sent, static fn (object $m): bool => $m instanceof ApplyImapKeywordsMessage));
@@ -288,7 +312,7 @@ final class ImapKeywordWriteTest extends KernelTestCase
         $account->smtpEncryption = 'starttls';
         $account->password = 'x';
         $account->authType = 'password';
-        $account->isActive = true;
+        $account->mailEnabled = true;
         $this->em->persist($account);
 
         $inbox = new Mailbox();

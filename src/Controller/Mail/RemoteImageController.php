@@ -8,7 +8,7 @@ use App\Controller\ChecksCsrf;
 use App\Controller\RendersTurboStreams;
 use App\Entity\Mail\Message;
 use App\Entity\User\User;
-use App\Repository\Mail\TrustedImageSenderRepository;
+use App\Repository\Mail\TrustedImageSender\TrustedImageSenderRepository;
 use App\Security\Voter\OwnershipVoter;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
@@ -49,6 +49,24 @@ final class RemoteImageController extends AbstractController
         $this->assertCsrf($request, 'images-trust' . $message->id);
 
         $this->trustedSenders->trust($user, $message->fromAddress);
+
+        return $this->renderTurboStream('mail/_message_body.stream.html.twig', [
+            'message' => $message,
+        ]);
+    }
+
+    /**
+     * The sender's whole domain (#807), for senders whose address changes with
+     * every mail. The domain comes off the message, never off the request, so
+     * this can only ever trust the domain the reader is looking at.
+     */
+    #[Route('/mail/images/trust-domain/{id}', name: 'app_mail_images_trust_domain', methods: ['POST'])]
+    public function trustDomain(Request $request, Message $message): Response
+    {
+        $user = $this->assertOwned($message);
+        $this->assertCsrf($request, 'images-trust-domain' . $message->id);
+
+        $this->trustedSenders->trustDomain($user, $message->fromAddress);
 
         return $this->renderTurboStream('mail/_message_body.stream.html.twig', [
             'message' => $message,

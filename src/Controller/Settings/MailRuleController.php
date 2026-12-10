@@ -6,6 +6,7 @@ namespace App\Controller\Settings;
 
 use App\Controller\ChecksCsrf;
 use App\Domain\Enum\Integration\Capability;
+use App\Domain\Enum\Mail\MessageCategory;
 use App\Domain\Enum\Mail\RuleRunState;
 use App\Domain\Filter\FilterAstValidator;
 use App\Domain\Filter\InvalidFilterException;
@@ -13,15 +14,17 @@ use App\Entity\Rule\MailRule;
 use App\Entity\User\User;
 use App\Infrastructure\Messaging\Message\ApplyMailRuleMessage;
 use App\Jmap\Query\EmailFilterCompiler;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Mail\InboxCategoryRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Rule\MailRuleRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Mail\InboxCategory\InboxCategoryRepository;
+use App\Repository\Mail\Message\MessageFilterRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Rule\MailRule\MailRuleRepository;
 use App\Security\Voter\OwnershipVoter;
 use App\Service\Rule\FilterDescriber;
 use App\Service\Rule\RuleActionExecutor;
+use App\Service\Rule\RuleBuiltinTabReleaser;
 use App\Service\Rule\RuleDraftFromMessage;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -53,6 +56,7 @@ final class MailRuleController extends AbstractController
     public function __construct(
         private readonly MailRuleRepository     $ruleRepository,
         private readonly MessageRepository      $messageRepository,
+        private readonly MessageFilterRepository $messageFilterRepository,
         private readonly LabelRepository        $labelRepository,
         private readonly IntegrationRepository  $integrationRepository,
         private readonly AccountRepository      $accountRepository,
@@ -64,6 +68,7 @@ final class MailRuleController extends AbstractController
         private readonly MessageBusInterface    $bus,
         private readonly FilterDescriber        $describer,
         private readonly RuleDraftFromMessage   $draftFromMessage,
+        private readonly RuleBuiltinTabReleaser $builtinTabs,
     ) {}
 
     /**
@@ -206,6 +211,10 @@ final class MailRuleController extends AbstractController
 
         $this->em->flush();
 
+        // A filter that no longer files into the built-in tab it did lets go
+        // of the mail it put there (#762). Nothing to let go of for a new one.
+        $this->builtinTabs->releaseChanged($rule);
+
         return $this->listStream('settings.filters.saved');
     }
 
@@ -214,6 +223,9 @@ final class MailRuleController extends AbstractController
     {
         $this->denyAccessUnlessGranted(OwnershipVoter::OWN, $rule);
         $this->assertCsrf($request, 'mail_rule_delete' . $rule->id);
+
+        // Before the delete, while the mail still names the filter (#762).
+        $this->builtinTabs->releaseDeleted($rule);
 
         $this->em->remove($rule);
         $this->em->flush();
@@ -257,7 +269,7 @@ final class MailRuleController extends AbstractController
             // Scoped to the account the rule is being written for: it only
             // ever acts there, and counting every account would be most wrong
             // exactly where it matters most — a rule with no conditions.
-            $result = $this->messageRepository->countMatchingForUser(
+            $result = $this->messageFilterRepository->countMatchingForUser(
                 $this->getUser(),
                 $this->compiler->compile($conditions),
                 account: $account,
@@ -323,7 +335,14 @@ final class MailRuleController extends AbstractController
      */
     private function editor(MailRule $rule, array $errors = [], ?Request $request = null, int $status = Response::HTTP_OK): Response
     {
-        $categories = $this->categoryRepository->findForUserOrdered($this->getUser());
+        $user = $this->getUser();
+
+        if (false === $user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $categories = $this->categoryRepository->findForUserOrdered($user);
+        $sorting    = $user->categorySorting;
 
         return $this->render('settings/filters/_editor.html.twig', [
             'rule' => $rule,
@@ -338,7 +357,19 @@ final class MailRuleController extends AbstractController
             // The user's own arrangement, as everywhere else mail accounts are
             // offered to pick from — see findActiveForUserOrdered().
             'accounts' => $this->accountRepository->findForUserOrdered($this->getUser()),
-            'actionTypes' => $this->offeredActionTypes($rule, $categories),
+            'actionTypes' => $this->offeredActionTypes($rule, $categories, $sorting->tabs),
+            // The built-in tabs "File in category" can file into, keyed the way
+            // InboxTab keys them and named by the template through `tabs.*`.
+            // All five, each saying whether the reader switched it off: the
+            // editor offers only the ones that are on — mail filed into one
+            // that is off lands in Primary — but keeps a stored one listed.
+            'builtInCategories' => array_map(
+                static fn (MessageCategory $category): array => [
+                    'key' => $category->value,
+                    'off' => $sorting->isSwitchedOff($category),
+                ],
+                MessageCategory::cases(),
+            ),
             // What "File in category" can file into, as the editor needs it to
             // draw the choice: id and name, nothing else.
             'categories' => array_map(
@@ -357,10 +388,9 @@ final class MailRuleController extends AbstractController
     /**
      * The action types the editor's dropdown offers.
      *
-     * "File in category" is left out for somebody with no category of their own:
-     * there is nothing for it to file into, and an editor that offered it anyway
-     * would be a different editor for every user who never asked for categories.
-     * It stays in when the rule being edited already carries one — the category
+     * "File in category" is left out for somebody with the inbox tabs switched
+     * off and no category of their own: there is no tab for it to file into
+     * that they would ever see. It stays in when the rule being edited already carries one — the category
      * may have been deleted since, and a dropdown that no longer lists the
      * action's own type would show some other action while the form went on
      * submitting this one.
@@ -369,7 +399,7 @@ final class MailRuleController extends AbstractController
      *
      * @return list<string>
      */
-    private function offeredActionTypes(MailRule $rule, array $categories): array
+    private function offeredActionTypes(MailRule $rule, array $categories, bool $tabs): array
     {
         $carriesOne = [] !== array_filter(
             $rule->actions,
@@ -377,7 +407,7 @@ final class MailRuleController extends AbstractController
                 && RuleActionExecutor::FILE_IN_CATEGORY === ($action['type'] ?? null),
         );
 
-        if ([] !== $categories || true === $carriesOne) {
+        if (true === $tabs || [] !== $categories || true === $carriesOne) {
             return RuleActionExecutor::TYPES;
         }
 
@@ -454,7 +484,17 @@ final class MailRuleController extends AbstractController
                 $entry['labelId'] = $labelId;
             }
 
-            if (RuleActionExecutor::FILE_IN_CATEGORY === $type) {
+            if (RuleActionExecutor::FILE_IN_CATEGORY === $type && true === is_string($action['builtIn'] ?? null)) {
+                // One of the five built-in tabs: nothing to own, only a name
+                // to recognise.
+                $builtIn = MessageCategory::tryFrom($action['builtIn']);
+
+                if (null === $builtIn) {
+                    continue;
+                }
+
+                $entry['builtIn'] = $builtIn->value;
+            } elseif (RuleActionExecutor::FILE_IN_CATEGORY === $type) {
                 $categoryId = $action['categoryId'] ?? null;
 
                 if (false === is_int($categoryId)) {

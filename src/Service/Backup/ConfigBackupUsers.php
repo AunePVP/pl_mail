@@ -14,24 +14,26 @@ use App\Entity\Mail\EmailAlias;
 use App\Entity\Rule\MailRule;
 use App\Entity\User\ApiToken;
 use App\Entity\User\User;
-use App\Repository\Calendar\BookingPageRepository;
-use App\Repository\Calendar\CalendarRepository;
-use App\Repository\Calendar\CalendarShareLinkRepository;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\InboxCategoryRepository;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Rule\MailRuleRepository;
-use App\Repository\User\ApiTokenRepository;
-use App\Repository\Crypto\AddressKeyRepository;
-use App\Repository\Crypto\ContactCertificateRepository;
+use App\Repository\Calendar\BookingPage\BookingPageRepository;
+use App\Repository\Calendar\Calendar\CalendarRepository;
+use App\Repository\Calendar\CalendarShareLink\CalendarShareLinkRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\InboxCategory\InboxCategoryRepository;
+use App\Repository\Mail\UnifiedInboxAccount\UnifiedInboxAccountRepository;
+use App\Repository\Mail\UnifiedInbox\UnifiedInboxRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Rule\MailRule\MailRuleRepository;
+use App\Repository\User\ApiToken\ApiTokenRepository;
+use App\Repository\Crypto\AddressKey\AddressKeyRepository;
+use App\Repository\Crypto\ContactCertificate\ContactCertificateRepository;
 use App\Entity\Crypto\KeyPublication;
-use App\Repository\Crypto\ContactKeyRepository;
-use App\Repository\Crypto\KeyPublicationRepository;
-use App\Repository\Crypto\SmimeCertificateRepository;
-use App\Repository\Crypto\UserKeyCopyRepository;
-use App\Repository\Crypto\UserKeyRepository;
-use App\Repository\User\UserRepository;
+use App\Repository\Crypto\ContactKey\ContactKeyRepository;
+use App\Repository\Crypto\KeyPublication\KeyPublicationRepository;
+use App\Repository\Crypto\SmimeCertificate\SmimeCertificateRepository;
+use App\Repository\Crypto\UserKeyCopy\UserKeyCopyRepository;
+use App\Repository\Crypto\UserKey\UserKeyRepository;
+use App\Repository\User\User\UserRepository;
 use DateTimeInterface;
 use Throwable;
 
@@ -112,8 +114,8 @@ final readonly class ConfigBackupUsers
      *
      * Curated rather than copied wholesale, and the two that are missing are
      * the point of curating: `admin.logs_seen_at` is a read marker against log
-     * rows that do not travel, and `sidebar.expanded_account` holds an account
-     * **id** from the source database, which on the target is either nothing or
+     * rows that do not travel, and `sidebar.expanded_account` holds account
+     * **ids** from the source database, which on the target is either nothing or
      * somebody else's mailbox. The onboarding keys very much do travel — a
      * restored user who is walked back through the setup wizard has been told
      * their restore did not work.
@@ -123,30 +125,44 @@ final readonly class ConfigBackupUsers
     public const array USER_SETTINGS = [
         User::SETTING_CLOCK,
         User::SETTING_CLOCK_PLACEMENT,
-        User::SETTING_CALENDAR_PANE_OPEN,
-        User::SETTING_CALENDAR_PANE_WIDTH,
-        User::SETTING_CALENDAR_PANE_MODE,
-        // The address book docked beside the mail, for the calendar pane's
-        // reason: a layout somebody chose, a bool and a number — and since
-        // #311 its position (what the bool grew into) and which position its
-        // button skips, one enum value each, like the calendar's.
-        User::SETTING_CONTACTS_PANE_OPEN,
-        User::SETTING_CONTACTS_PANE_MODE,
-        User::SETTING_CONTACTS_PANE_WIDTH,
-        User::SETTING_CONTACTS_SWITCH_SKIP,
+        // The user's workspaces (#755): which panes, how they are arranged,
+        // their names. A layout somebody chose, which holds no id — pane kinds
+        // and split ids the browser made up mean the same on any install. The
+        // divider positions are the device's cookie and do not travel, which
+        // is right: a restore lands on a different screen.
+        User::SETTING_WORKSPACES,
         // Which view each shape opens on. In the backup for the same reason the
-        // pane's width and mode are: it is a preference somebody set, it costs
+        // workspaces are: it is a preference somebody set, it costs
         // one short string, and a restore that put the calendar back on Week
         // would be the kind of small wrongness that makes a restore feel like a
         // different installation.
         User::SETTING_CALENDAR_VIEW,
         User::SETTING_CALENDAR_PANE_VIEW,
+        User::SETTING_CALENDAR_PANE_VIEWS,
+        // How each calendar pane and the tasks pane show a workspace of some
+        // account groups (#783): keyed by pane ids the browser made up, which
+        // mean the same anywhere.
+        User::SETTING_CALENDAR_PANE_SCOPES,
+        User::SETTING_TASKS_PANE_SCOPE,
+        // The user's own sidebars (#783). Their ids for accounts, labels,
+        // groups and calendars are rewritten on the way in, like a filter's
+        // (ConfigBackupUserRestorer::retargetSidebars()).
+        User::SETTING_SIDEBARS,
+        // Whether the Mail sidebar shows the clock, and whether search starts
+        // in the workspace on screen (#783): choices, with no id in them.
+        User::SETTING_MAIL_SIDEBAR_CLOCK,
+        User::SETTING_SEARCH_AUTOSCOPE,
         User::SETTING_SEARCH_SORT,
         // Whether single keys act on mail. Stored only as a false, by
         // somebody who decided they did not want that — and a restore that
         // switched it back on would have `e` archiving mail for a person who
         // had said no.
         User::SETTING_KEYBOARD_SHORTCUTS,
+        // When opening a message marks it read (#901): seconds or "never",
+        // no id. A restore that went back to "at once" would empty the
+        // unread view of somebody who had chosen to go through it first;
+        // whatever arrives, User::$markReadAfter clamps it on the way out.
+        User::SETTING_MARK_READ,
         // How mail goes out once it can be encrypted. Choices about one's own
         // mail like the rest, and a restore that quietly turned Autocrypt
         // back on — or blocking off — would be sending mail differently.
@@ -164,6 +180,11 @@ final readonly class ConfigBackupUsers
         // quietly switched it back on would be telling key servers whom
         // somebody writes to after they had decided not to.
         User::SETTING_CRYPTO_KEY_SERVERS,
+        // Whether mail to one's own addresses is encrypted (#703). By
+        // address, so it means the same on the target; a restore that
+        // dropped it would have mail to a Gmail account read in Gmail's own
+        // app going out encrypted again, unreadable there.
+        User::SETTING_CRYPTO_OWN_ENCRYPT,
         // Whether any of the person's accounts keeps decrypted mail: carried
         // with the accounts' own switches above, which it summarises.
         User::SETTING_KEEPS_DECRYPTED_ANY,
@@ -176,6 +197,9 @@ final readonly class ConfigBackupUsers
         // Whether LABELS lists folders too (#221 step 3): how the person
         // wants the sidebar, and nothing in it is particular to one host.
         User::SETTING_FOLDERS_IN_LABELS,
+        // Merged or by account (#690): the same kind of preference, and as
+        // portable.
+        User::SETTING_LABELS_BY_ACCOUNT,
         // Row names, no ids, and the same on any install — and an empty list
         // is a choice that has to survive ("nothing behind More"), which is
         // why this is carried even though most bags never hold it.
@@ -184,24 +208,25 @@ final readonly class ConfigBackupUsers
         User::SETTING_ONBOARDING_STEP,
         User::SETTING_ONBOARDING_SKIPPED,
         User::SETTING_ONBOARDING_DONE_STEPS,
-        // All five shipped after this list was written and none of them was
+        // All four shipped after this list was written and none of them was
         // added to it, which is what the completeness test below now prevents
         // rather than what this comment apologises for. Every one is a choice
         // somebody made about their own screen, holds no id, and means the same
         // thing on any install — so there was never an argument for leaving
         // them out, only an absence of one.
-        User::SETTING_APPEARANCE_PREVIEW_WIDTH,
-        // Whether the open message sits beside the list, and how much of the mail
-        // card it takes. In the backup for the reason the calendar pane's mode
-        // and width are: it is a preference somebody set about their own screen,
-        // it costs a short string and a number, and a restore that put the
-        // mailbox back to one pane at a time would be the kind of small
-        // wrongness that makes a restore feel like a different installation.
-        // Neither holds an id, and a percentage means the same on any install.
-        User::SETTING_READING_PANE_MODE,
-        User::SETTING_READING_PANE_WIDTH,
+        // How wide the sidebar is, and whether a clipped row may lean out over
+        // the mail (#699). In the backup for the reasons the two above are: a
+        // choice about one's own screen, no id, and a number of pixels and a
+        // boolean mean the same on any install. A restore handing back a
+        // default-width sidebar to somebody who widened theirs to read a nested
+        // label tree would undo the very thing they set it for.
+        User::SETTING_SIDEBAR_WIDTH,
+        User::SETTING_SIDEBAR_PEEK,
+        // Whether the sidebar draws the accounts' dots (#673): a choice, like
+        // the two above it.
+        User::SETTING_SIDEBAR_ACCOUNT_DOTS,
         // What a dragged row does, one key per direction. In the backup for the
-        // reason the reading pane's keys are: a choice about one's own screen,
+        // reason the workspaces are: a choice about one's own screen,
         // a short string with no id, and the same meaning on any install. A
         // restore that left them out would put each direction back to its
         // default, so somebody who had chosen star would find the left swipe
@@ -212,23 +237,60 @@ final readonly class ConfigBackupUsers
         User::SETTING_INSIGHT_PANE_DISABLED,
         User::SETTING_COMPOSE_FORWARD_QUOTE_COLLAPSED,
         User::SETTING_COMPOSE_SEND_FEEDBACK,
+        // The order of the compose window's buttons. A choice about one's own
+        // screen, action names and no ids, the same on any install.
+        User::SETTING_COMPOSE_ACTION_ORDER,
         // Whether the buttons that delete mail for good are offered. In the
         // backup because a restore that quietly took the flame away, or worse
         // put it back for somebody who had switched it off, is a change to a
         // choice about irreversible deletion. A boolean, no id, means the same
         // on any install.
         User::SETTING_DISPOSAL_DELETE_NOW,
+        // Pinned conversations (#654): when pinning asks "pin anyway?", how
+        // long a pin lasts, and whether a move keeps it. Numbers and a
+        // boolean, no ids, so they mean the same on any install. The pins
+        // themselves are columns on the conversations, which a config backup
+        // does not carry.
+        User::SETTING_PIN_REMINDER_AT,
+        User::SETTING_PIN_DURATION_DAYS,
+        User::SETTING_PIN_KEEP_ON_MOVE,
+        // Conversations or single emails in the lists (#615). A boolean.
+        User::SETTING_CONVERSATION_VIEW,
         // Whether remote images load without being asked for. A choice about
         // what senders may learn of one's reading, so a restore must not
         // quietly undo it in either direction. A boolean, no id.
         User::SETTING_IMAGES_ALWAYS_SHOW,
+        // Which looked-up sender pictures the user wants (#639) — beside the
+        // images switch, for the same reason: a choice about what may be
+        // fetched on their behalf, and Gravatar's is a privacy one.
+        User::SETTING_SENDER_PICTURES,
+        // Whether the user lets this server serve their picture to the
+        // internet (#642). Their consent to publishing their face; a restore
+        // must carry it, and must never invent it. A boolean, no id.
+        User::SETTING_LIBRAVATAR_PUBLISH,
+        // Whether a browser's notification names the sender and the subject
+        // (#760). A choice about what one's lock screen shows, which a restore
+        // must not turn on or off behind the user's back. A boolean, no id.
+        User::SETTING_NOTIFY_SHOW_CONTENT,
+        // Which tabs and labels notify, and whether a browser skips mail
+        // already read (#369). Choices about how one wants to be interrupted,
+        // which a restore must not quietly undo: back to Primary alone is
+        // exactly what somebody who chose more did not want. The scopes name
+        // tab and label ids, which mean nothing on another install; a key
+        // that names nothing there is harmless and simply never matches.
+        User::SETTING_NOTIFY_SCOPES,
+        User::SETTING_NOTIFY_SKIP_READ,
+        // Whether the tab icon carries a count of the Inbox, and which (#662).
+        // Choices about one's own screen, like the sidebar's. The account
+        // group is an id, remapped on the way in like a workspace's groups
+        // (ConfigBackupUserRestorer::retargetTabIconInbox).
+        User::SETTING_TAB_ICON_COUNT,
+        User::SETTING_TAB_ICON_COUNT_KIND,
+        User::SETTING_TAB_ICON_COUNT_WORKSPACE,
+        User::SETTING_TAB_ICON_COUNT_INBOX,
         // Whether an account's own inbox has the category tabs. How the
-        // mailbox is drawn, like the reading pane above; a boolean, no id.
+        // mailbox is drawn, like the workspaces above; a boolean, no id.
         User::SETTING_ACCOUNT_INBOX_TABS,
-        // How the topbar's calendar button moves between views. One enum
-        // value, no id, the same on any install, and a preference about one's
-        // own screen like the pane's mode and width above.
-        User::SETTING_CALENDAR_SWITCH_SKIP,
         // "Don't show this after updates". A choice about being interrupted,
         // and one somebody made on purpose: a restore that brought the dialog
         // back would be undoing it. A boolean, no id.
@@ -261,6 +323,9 @@ final readonly class ConfigBackupUsers
         // allowlist silently stops carrying anything that ships after it.
         Account::SETTING_SIGNATURE,
         Account::SETTING_READ_RECEIPT_DEFAULT,
+        // The addresses every mail is Bcc'd to (#692): a choice the person
+        // made, naming mailboxes that are theirs wherever plMail runs.
+        Account::SETTING_DEFAULT_BCC,
         // Whether this account keeps decrypted mail, and lets the models read
         // it. The person's choice, carried like any other; the decrypted text
         // itself is not in the backup, and a browser decrypts it anew on the
@@ -273,14 +338,14 @@ final readonly class ConfigBackupUsers
         // host: the mailbox is a catch-all for the same domains wherever
         // plMail reads it from.
         Account::SETTING_CATCH_ALL_DOMAINS,
-        // A choice about which account mail is filed under, not a record of
-        // anything the other host did: restored, the target files the mail it
-        // imports the way the user asked for.
-        Account::SETTING_GMAILIFY,
         // Whether labels on this IMAP account are written as keywords (#221
         // step 2): a standing choice its owner made, and the same server keeps
         // the keywords wherever plMail reads it from.
         Account::SETTING_LABELS_AS_KEYWORDS,
+        // Where a new folder goes (#221): the path of a folder on the same
+        // server, which a restore reads back from the same place; a path the
+        // server no longer has reads as the top level (NewFolderPlace).
+        Account::SETTING_NEW_FOLDER_PARENT,
         // Whether category changes made in Outlook are followed (#221 step 4):
         // a choice, carried like the one above.
         Account::SETTING_FOLLOW_OUTLOOK_CATEGORIES,
@@ -320,8 +385,12 @@ final readonly class ConfigBackupUsers
     public const array EXCLUDED_USER_SETTINGS = [
         User::SETTING_LOGS_SEEN_AT => 'a read marker against log rows, which do not travel',
         User::SETTING_WHATS_NEW_SEEN => 'a read marker like admin.logs_seen_at, against the release the source install ran: restored onto another version it would either hide notes this person has not read or repeat ones they have',
-        User::SETTING_SIDEBAR_ACCOUNT => 'an account id from the source database — on the target that is nothing, or somebody else',
+        User::SETTING_SIDEBAR_ACCOUNT => 'account ids from the source database — on the target they are nothing, or somebody else',
+        User::SETTING_TASKS_ADD_TO => 'a task list id from the source database, like sidebar.expanded_account; task lists do not travel, and without it new tasks land in the default list',
         User::SETTING_INSIGHT_PANE_DISMISSED_AT => 'a read marker like admin.logs_seen_at: it says when this person last waved the strip away, not what they chose',
+        User::SETTING_WORKSPACES_SEEN => 'a read marker like admin.logs_seen_at, per workspace: what counts as new is what reached the source install since, and a restore starts every workspace at nothing new',
+        User::SETTING_LOCAL_WORKSPACES => 'calendar and task list ids from the source database; task lists do not travel, and a calendar without an account lands in the first workspace, which is the default anyway',
+        User::SETTING_CALENDAR_PANE_FILTERS => 'calendar ids from the source database, like sidebar.expanded_account; without them a pane shows every calendar again, which one click narrows',
     ];
 
     /**
@@ -340,6 +409,7 @@ final readonly class ConfigBackupUsers
         Account::SETTING_IMPORT_BEAT_AT => 'when the other host\'s import last moved; here it would hold a new import back as though one were running',
         Account::SETTING_GRAPH_IMPORT => 'the folders the OTHER host had still to read, by ids and page links that mean nothing to a mailbox connected afresh; the target plans its own on its first sync',
         Account::SETTING_GRAPH_REMOVALS => 'message ids the other host was waiting to judge, for rows this host does not have',
+        Account::SETTING_GRAPH_WELL_KNOWN => 'a cache of which folder is the Inbox, Sent and so on, as the other host last asked; the target asks again on its first sync',
         Account::SETTING_IMPORT_TOTAL => 'the size of the mailbox as the other host found it, for a progress line about an import that is not this one',
         Account::SETTING_POP3_ADOPTING => 'a pass over the OTHER host\'s POP3 mailbox that had still to finish; the target keeps no UIDLs from the file and fetches the mailbox afresh',
         Account::SETTING_JMAP_STATES => 'the server states the OTHER host had synced up to; carried, the target would ask only for changes since then and never import the mail it does not have',
@@ -365,6 +435,8 @@ final readonly class ConfigBackupUsers
         private SmimeCertificateRepository   $smimeCertificates,
         private ContactCertificateRepository $contactCertificates,
         private KeyPublicationRepository     $publications,
+        private UnifiedInboxRepository        $unifiedInboxes,
+        private UnifiedInboxAccountRepository $unifiedInboxAccounts,
     ) {
     }
 
@@ -485,6 +557,10 @@ final readonly class ConfigBackupUsers
             // provider, and whether there are tabs at all. Carried the way the
             // two above are, so the next decision added to it travels too.
             'categorySorting' => $user->categorySorting->toArray(),
+            // What a list row shows (#608). Five of these were in
+            // `appearance` before; the restorer still reads them from there
+            // for a document written before this key existed.
+            'messageList' => $user->messageList->toArray(),
             'settings'   => $this->settingsOf($user),
             'createdAt'  => $user->createdAt->format(DateTimeInterface::ATOM),
             // Carried for the reason export() gives about deletedAt: being
@@ -525,6 +601,8 @@ final readonly class ConfigBackupUsers
             'integrations' => $this->exportIntegrations($user),
             'labels'       => $this->exportLabels($user),
             'inboxCategories' => $this->exportInboxCategories($user),
+            // After the accounts, whose ids in this file each inbox names.
+            'unifiedInboxes' => $this->exportUnifiedInboxes($user),
             'rules'        => $this->exportRules($user),
             'calendars'    => $this->exportCalendars($user),
             'shareLinks'   => $this->exportShareLinks($user),
@@ -726,7 +804,7 @@ final readonly class ConfigBackupUsers
      * The mailboxes, with the credentials that open them and nothing about what
      * was ever in them.
      *
-     * Everything below `isActive` on the entity is sync state and is absent by
+     * Everything below the service switches on the entity is sync state and is absent by
      * design — see the class docblock. What is here is exactly what the
      * "Add mail account" form asks for, plus the OAuth tokens a provider handed
      * back, which are worth more than the form's answers: a restored refresh
@@ -756,6 +834,9 @@ final readonly class ConfigBackupUsers
                 // keeps the mark the user recognises it by; leave it out and
                 // they all come back sharing colour 0.
                 'colorIndex'        => $account->colorIndex,
+                // The user's own colour, when they picked one (#638). Absent
+                // from older files, which restore with the palette entry above.
+                'customColor'       => $account->customColor,
                 'imapHost'          => $account->imapHost,
                 'imapPort'          => $account->imapPort,
                 'imapEncryption'    => $account->imapEncryption,
@@ -765,6 +846,7 @@ final readonly class ConfigBackupUsers
                 'username'          => $account->username,
                 'password'          => $account->password,
                 'smtpPassword'      => $account->smtpPassword,
+                'smtpUsername'      => $account->smtpUsername,
                 'authType'          => $account->authType,
                 'oauthProvider'     => $account->oauthProvider,
                 'oauthAccessToken'  => $account->oauthAccessToken,
@@ -777,8 +859,18 @@ final readonly class ConfigBackupUsers
                 // again and the health card built on it goes quiet for
                 // connections that are working fine.
                 'oauthGrantedScopes' => $account->oauthGrantedScopes,
-                'isActive'          => $account->isActive,
+                // Three switches since #575, four since #628. The old single
+                // `isActive` is not written any more; the restorer still reads
+                // it from files made before, as what it governed — mail and
+                // contacts.
+                'mailEnabled'       => $account->mailEnabled,
+                'sendEnabled'       => $account->sendEnabled,
+                'calendarEnabled'   => $account->calendarEnabled,
+                'contactsEnabled'   => $account->contactsEnabled,
+                'tasksEnabled'      => $account->tasksEnabled,
                 'pushEnabled'       => $account->pushEnabled,
+                // Another account's id, put back once they all exist.
+                'gmailCollectedBy'  => $account->gmailCollectedBy?->id,
                 'settings'          => $this->settingsOfAccount($account),
                 'aliases'           => $this->exportAliases($account),
             ];
@@ -819,6 +911,7 @@ final readonly class ConfigBackupUsers
                 // is the same post-flush remap `calendar.target_id` gets.
                 'signature'          => $account->getSetting(Account::signatureAliasSetting($alias->id ?? 0)),
                 'readReceiptDefault' => $account->getSetting(Account::readReceiptAliasSetting($alias->id ?? 0)),
+                'defaultBcc'         => $account->getSetting(Account::defaultBccAliasSetting($alias->id ?? 0)),
             ];
         }
 
@@ -923,6 +1016,40 @@ final readonly class ConfigBackupUsers
             $exported[] = [
                 'id'   => $category->id,
                 'name' => $category->name,
+            ];
+        }
+
+        return $exported;
+    }
+
+    /**
+     * The person's unified inboxes (#265) in sidebar order — name, icon,
+     * whether it is the catch-all Other — with the accounts each one was
+     * assigned, by their ids in this file's `accounts`. The restorer rewrites
+     * those to the accounts it creates.
+     *
+     * Only the assignments that were made: an account that was never moved is
+     * in the first inbox by rule, carries no row, and comes back the same way.
+     * A person who never opened the settings has no rows at all, exports an
+     * empty list, and is given the starting rows on their first page, as
+     * before the backup.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function exportUnifiedInboxes(User $user): array
+    {
+        $assigned = $this->unifiedInboxAccounts->assignedAccountIdsByInbox($user);
+        $exported = [];
+
+        foreach ($this->unifiedInboxes->findForUserOrdered($user) as $inbox) {
+            $exported[] = [
+                // For the workspaces and sidebars that name it (#783), which
+                // the restore rewrites to the group it becomes.
+                'id'         => (int) $inbox->id,
+                'name'       => $inbox->name,
+                'icon'       => $inbox->icon,
+                'isOther'    => $inbox->isOther,
+                'accountIds' => $assigned[(int) $inbox->id] ?? [],
             ];
         }
 

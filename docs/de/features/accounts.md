@@ -1,4 +1,4 @@
-<!-- translated-from: features/accounts.md sha1:dd311daaff4feeb70f4da91bf54177f857045c5f -->
+<!-- translated-from: features/accounts.md sha1:5f7e98cd700080a3c8b388f49493fb915505ea05 -->
 
 # Konten und Aliase
 
@@ -25,6 +25,11 @@ SMTP-Daten aus der Dokumentation deines Anbieters.
 Ein leeres Formular startet eingehend mit Port 993 und SSL und ausgehend mit Port 587 und
 STARTTLS, und das ist es, was nahezu jeder Anbieter erwartet.
 
+**Labels** fragt, wo die Labels liegen, die du der Mail dieses Kontos gibst: **Nur in plMail**,
+die Voreinstellung, oder **Auch auf dem Server**, als IMAP-Schlüsselwörter, damit andere
+Mailprogramme sie auch zeigen. Siehe [Labels als Schlüsselwörter](#labels-als-schlüsselwörter);
+der Schalter liegt für später in den Ordnern des Kontos.
+
 **Verbindung testen** prüft IMAP und SMTP getrennt und meldet beides. Das Speichern hängt nicht
 daran, aber ein Konto, das sauber abgelegt wird und sich nicht anmelden kann, ist genau der
 Fehler, den man lieber jetzt als bei der ersten Synchronisierung findet — deshalb läuft die
@@ -45,6 +50,22 @@ Durchlauf alle fünfzehn Minuten dahinter.
 
 Siehe [IMAP und SMTP](../providers/imap-smtp.md) für die Einstellungen, über die sich die
 Server uneinig sind.
+
+### Ein Konto, das nur sendet oder nur empfängt
+
+Die Überschriften **Eingehend** und **Ausgehend** tragen je einen Schalter, **E-Mail empfangen** und
+**E-Mail senden**, beide an. Schaltest du einen aus, klappen seine Felder weg, und sein Server wird
+nicht mehr gebraucht. Mindestens einer bleibt an.
+
+- **E-Mail empfangen** aus ist für ein Konto, das nur sendet, etwa ein SMTP-Relay wie SMTP2go, das
+  kein Postfach zum Lesen hat. plMail versucht nie, es zu synchronisieren, bietet es unter **Von**
+  an und behält, was du darüber sendest, in plMail unter Gesendet, weil es keinen Serverordner für
+  eine Kopie gibt.
+- **E-Mail senden** aus ist für ein Konto, das nur empfängt. Es synchronisiert wie gewohnt und wird
+  unter **Von** nicht angeboten.
+
+Dieselben zwei Schalter stehen auch unter **Konto bearbeiten**, so kannst du jede Hälfte später mit
+ihrem Server einschalten; siehe [E-Mail, Kalender und Kontakte](#e-mail-kalender-und-kontakte).
 
 ## Ein POP3-Postfach hinzufügen
 
@@ -100,6 +121,14 @@ beim Anbieter registrieren, bevor der Knopf überhaupt etwas tut. Ist das erledi
 Microsoft** an, und der gesamte Ablauf ist die Zustimmungsseite des Anbieters selbst — hier
 wird überhaupt kein Passwort gespeichert.
 
+Kreuz über den beiden Knöpfen an, wofür das Konto da ist: **E-Mail empfangen**, **E-Mail senden**,
+**Kalender**, **Kontakte** und **Aufgaben**, vorgegeben sind alle. **Aufgaben** ist Microsoft To Do und fragt
+Google deshalb nach nichts. Für das Senden fragt plMail Google oder
+Microsoft um dieselbe Erlaubnis wie für das Empfangen. Die Zustimmungsseite fragt dann nur danach. Ein
+Google-Konto, das du nur für seinen Kalender verbindest, wird nie um Zugriff auf seine E-Mails
+gebeten und taucht in der Mail-Seitenleiste nicht auf. Die anderen kannst du später einschalten;
+siehe [E-Mail, Kalender und Kontakte](#e-mail-kalender-und-kontakte).
+
 **Erteile alles, wonach die Zustimmungsseite fragt.** Googles Seite listet die Berechtigungen als
 einzelne Häkchen auf und lässt dich jedes davon ablehnen — und ein abgelehntes Häkchen lässt die
 Anmeldung nicht scheitern. Das Konto wird verbunden, plMail sagt das auch, und der Teil, den du
@@ -148,20 +177,35 @@ nichts um, und sie ist **keine** Statusanzeige. Ob ein Konto tatsächlich funkti
 
 Ändern kannst du sie mit dem Farbfeld in der Zeile des Kontos, das die Palette mit den acht Farben
 öffnet. Dieses Bedienelement gibt es bei **jedem** Konto, auch bei Gmail- und Outlook-Konten — deshalb
-ist es kein Feld in **Konto bearbeiten**: Dieses Formular ist für sie gesperrt. Der Punkt in der
-Seitenleiste ändert sich sofort, und jede Liste, die du danach öffnest, zeigt die neue Farbe an den
-Nachrichten des Kontos; eine Liste, die schon in einem anderen Tab offen ist, wird beim Neuladen
-umgefärbt. Eine Farbe zu wählen, die ein anderes Konto schon trägt, ist erlaubt — so lassen sich
-zwei Konten zu einem Paar machen.
+ist es kein Feld in **Konto bearbeiten**: Dieses Formular ist für sie gesperrt. Eine gewählte Farbe
+siehst du sofort als Vorschau am Knopf und am Punkt in der Seitenleiste; **Speichern** behält sie,
+**Abbrechen**, Escape oder ein Klick daneben stellt die alte wieder her. Jede Liste, die du danach
+öffnest, zeigt die neue Farbe an den Nachrichten des Kontos; eine Liste, die schon in einem anderen
+Tab offen ist, wird beim Neuladen umgefärbt. Eine Farbe zu wählen, die ein anderes Konto schon
+trägt, ist erlaubt — so lassen sich zwei Konten zu einem Paar machen.
+
+Wenn du die acht schlecht auseinanderhalten kannst, ist das neunte Feld eine **eigene Farbe**: Wähle
+sie mit dem Farbwähler oder tippe ihren Hex-Code (`#0072b2`, mit oder ohne `#`). Eine eigene Farbe
+ist in jedem Theme derselbe Wert, während jede der acht einen hellen und einen dunklen Ton hat.
+Deshalb zeigt das Menü ihren Kontrast zum Hintergrund deines aktuellen Themes und zu einem schlichten
+hellen und dunklen (die Zeile „Aktuell“ entfällt, wenn dein Theme einer der beiden ist). Unter 3:1
+sagt eine Zeile, dass die Farbe dort blass ist; speichern kannst du sie trotzdem. Wählst du wieder
+eine der acht, gilt wieder die Palette.
+
+Bei vielen Konten helfen die Farben irgendwann nicht mehr. **Kontopunkte** unter Einstellungen →
+Allgemein → Layout & Bedienung → Seitenleiste nimmt die Punkte aus der Seitenleiste, und **Konto-Ecke**
+unter Nachrichtenliste nimmt das Dreieck von den Nachrichtenzeilen; das sind zwei getrennte Schalter.
+Die Farbfelder hier bleiben, denn mit ihnen wählst du eine Farbe.
 
 Jede Zeile bietet:
 
 | Bedienelement | Wirkung |
 |---|---|
-| **Farbfeld** | Öffnet die Palette; die gewählte Farbe gehört dem Konto von da an — bei jedem Konto |
+| **Umbenennen** (Unterschrift-Symbol) | Gibt dem Konto einen Spitznamen, der statt seiner Adresse erscheint; leer zeigt wieder die Adresse — bei jedem Konto; siehe [Spitzname](#spitzname) |
+| **Farbfeld** | Öffnet die Palette und eine eigene Farbe; die gespeicherte Farbe gehört dem Konto von da an — bei jedem Konto |
 | **Als primär festlegen** | Verfasst neue Nachrichten künftig aus diesem Konto — in jeder Zeile außer der primären |
-| **Konto deaktivieren** / **Konto aktivieren** | Hält die Synchronisierung an oder nimmt sie wieder auf, ohne etwas zu löschen |
-| **Konto bearbeiten** | Servereinstellungen und Passwort — nur bei Konten mit Passwort |
+| **E-Mail, Kalender und Kontakte** (Schalter-Symbol) | Schaltet Empfangen, Senden, Kalender und Kontakte für dieses Konto ein oder aus und entfernt synchronisierte E-Mails, solange Empfangen aus ist; siehe [E-Mail, Kalender und Kontakte](#e-mail-kalender-und-kontakte) |
+| **Konto bearbeiten** | Servereinstellungen und Passwort — nur bei Konten mit Passwort. Die Adresse wird angezeigt, lässt sich aber nicht ändern |
 | **Ordner** | Die IMAP-Ordner des Kontos: jeden ein- oder ausschalten und deine eigenen anlegen, umbenennen oder löschen — nur bei IMAP-Konten; siehe [Ordner](#ordner) |
 | **Outlook-Kategorien folgen** (Schlagwort-Symbol) | Standardmäßig aus; an, setzt eine in Outlook gesetzte oder entfernte Kategorie das Label hier oder nimmt es ab — nur bei Microsoft-Konten; siehe [Labels als Outlook-Kategorien](#labels-als-outlook-kategorien) |
 | **„Verschieben nach“ bietet Labels an** (Symbol geöffneter Ordner) | Standardmäßig aus; an, listet **Verschieben nach** neben Posteingang, Spam und Papierkorb auch die Labels dieses Kontos, und dorthin verschieben setzt das Label und nimmt die Mail aus dem Posteingang, wie in Gmail — nur bei Gmail-Konten; siehe [Verschieben nach](mail.md#verschieben-nach) |
@@ -175,6 +219,16 @@ Ein Konto zu entfernen löscht dessen synchronisierte Mail aus plMails Datenbank
 Anbieter nichts. Außerdem wird versucht, jede Push-Registrierung abzubauen, die es hatte, damit
 nichts zurückbleibt, das auf ein Konto zeigt, das es nicht mehr gibt.
 
+Das Entfernen läuft im Hintergrund, weil ein großes Postfach länger zum Löschen braucht, als eine
+Seitenanfrage dauern darf. Sobald du bestätigst, werden alle Dienste des Kontos ausgeschaltet: Es
+synchronisiert und sendet nicht mehr, und die Kennzeichnung als primär geht nötigenfalls an ein
+anderes Konto. Die Zeile bleibt in der Liste, ausgegraut und ohne Schaltflächen, und zeigt, wie
+viele Nachrichten schon entfernt sind; derselbe Fortschritt steht unter **Hintergrundarbeit** in der
+oberen Leiste. Die Zeile verschwindet, sobald das Konto entfernt ist. Schlägt das Entfernen fehl,
+nennt die Anzeige den Grund, und das Konto erscheint wieder als normale Zeile, mit ausgeschalteten
+Diensten und einem Teil seiner Mail schon entfernt; ein erneutes **Konto entfernen** macht dort
+weiter.
+
 Alles andere, was eine Registrierung wegnimmt, gibt sie dem Anbieter inzwischen genauso zurück —
 einen Kalender löschen, einen abwählen, eine Verbindung trennen und das Zurücksetzen der Daten durch
 eine Administratorin. Der Versuch ist ein Versuch nach bestem Vermögen: Ein Anbieter, der sich
@@ -183,6 +237,65 @@ statt das Entfernen aufzuhalten — denn ein Zurücksetzen, das nicht läuft, we
 erreichbar ist, ist schlimmer als ein Kanal, der binnen einer Woche von selbst abläuft.
 
 Lässt du im Bearbeitungsformular das Passwortfeld leer, bleibt das gespeicherte erhalten.
+
+### Spitzname
+
+Ein Konto kann einen **Spitznamen** haben, etwa „Benachrichtigungen“, „Verein“ oder „Privat“, den plMail
+überall dort statt der Adresse zeigt, wo es das Konto benennt: in der Seitenleiste, in den Kontenlisten
+der Einstellungen, in der Ecke einer Nachrichtenzeile, in den Formularen für Filter und Labels und in
+den Android- und iOS-Apps. Die Einstellungen zeigen die Adresse weiterhin darunter. Du vergibst ihn mit
+dem Knopf **Umbenennen** in der Zeile des Kontos, bei jedem Konto, auch bei Gmail- und Outlook-Konten;
+lässt du das Feld leer, erscheint wieder die Adresse. Ein Spitzname hat bis zu 40 Zeichen.
+
+Er ist unabhängig vom Absendernamen, der ins Von-Feld kommt, und von der Adresse selbst. **Die Adresse
+lässt sich nicht mehr ändern, sobald das Konto besteht.** Früher ging das unter **Konto bearbeiten**,
+aber das Konto wurde weiter mit der Adresse angezeigt und versandte weiter mit ihr, mit der es
+hinzugefügt worden war — eine Änderung benannte also nichts um. Um ein Konto anders zu nennen, gib ihm
+einen Spitznamen; um eine andere Adresse zu nutzen, füge sie als weiteres Konto oder als
+[Absendeadresse](#absendeadressen) hinzu.
+
+### E-Mail, Kalender und Kontakte
+
+Jedes Konto ist für bis zu vier Dinge da — E-Mails empfangen, E-Mails senden, seine Kalender und
+seine Kontakte — und jedes davon schaltest du einzeln ein oder aus, über das Schalter-Symbol in der
+Zeile des Kontos. Bei einem neuen Konto sind alle vier an, außer was du im Formular ausschaltest oder beim Verbinden
+von Gmail oder Outlook abwählst.
+
+Ausschalten heißt: plMail spricht mit dem Server darüber nicht mehr, in keine Richtung. Was schon da
+ist, wird nie entfernt:
+
+| Ausgeschaltet | Was aufhört | Was bleibt |
+|---|---|---|
+| **E-Mail empfangen** | Synchronisieren, Push und jede Änderung, die zum Server zurückgeht — gelesen, archivieren, verschieben, löschen, Ordner | Die schon synchronisierten E-Mails. Das Konto bleibt in der Seitenleiste, solange es welche hat, und seine eigenen Seiten zeigen sie; die gemeinsamen Posteingänge, die Zähler, die kontoübergreifende Suche und die Benachrichtigungen über neue E-Mails lassen es aus |
+| **E-Mail senden** | Das Konto unter **Von** und alles, was darüber hinausgeht — gesendete E-Mails, fällig werdende geplante Sendungen, Lesebestätigungen | Entwürfe. Eine geplante Nachricht, die fällig wird, wird als nicht gesendet markiert, mit dem Grund |
+| **Kalender** | Das Synchronisieren der Kalender des Kontos | Ihre Termine. Eine Änderung in der Zwischenzeit wartet und geht raus, sobald du den Kalender wieder einschaltest |
+| **Kontakte** | Das Synchronisieren der Adressbücher des Kontos | Ihre Kontakte. Eine Änderung wartet genauso; ein ganz gelöschter Kontakt kommt mit der ersten Synchronisierung zurück |
+| **Aufgaben** | Das Synchronisieren der Microsoft-To-Do-Listen des Kontos | Ihre Aufgaben. Eine Änderung wartet genauso |
+
+**Aufgaben** gibt es nur bei einem Microsoft-Konto, denn es ist Microsoft To Do; siehe
+[Aufgaben](tasks.md#microsoft-to-do). Bei einem Konto, das verbunden wurde, bevor plMail es kannte, ist es aus,
+und Einschalten fragt zuerst bei Microsoft nach der Erlaubnis.
+
+Änderungen an E-Mails, solange Empfangen aus ist, bleiben in plMail. Schaltest du es wieder ein,
+liest die nächste Synchronisierung den Server neu, und wo sich beide unterscheiden, gewinnt der
+Server.
+
+Ein Konto mit ausgeschaltetem Senden kann nicht das sein, von dem neue E-Mails gesendet werden. War
+es das Hauptkonto, geht das an das erste Konto, das sendet.
+
+Ein Konto mit Passwort, dem für eine Hälfte nie ein Server gegeben wurde — kein
+Posteingangsserver bei einem Relay, kein SMTP-Server bei einem Postfach ohne —, zeigt statt dieses
+Schalters **Einrichten…**. Das öffnet das Kontoformular, in dem die Hälfte denselben Schalter hat;
+schalte sie ein, trag den Server ein und speichere.
+
+Bei einem Gmail- oder Outlook-Konto braucht es für etwas, wofür das Konto nicht verbunden wurde,
+erst die Erlaubnis des Anbieters. Der Schalter zeigt dann **Erlauben…** und öffnet die
+Zustimmungsseite des Anbieters; kommst du zurück, ist er an.
+
+**Synchronisierte E-Mails aus plMail entfernen** erscheint unter den Schaltern, solange Empfangen aus
+ist. Es löscht die E-Mails dieses Kontos aus der Datenbank von plMail — Unterhaltungen, Nachrichten,
+Anhänge — und nichts auf dem Server, egal ob Empfangen an oder aus ist. Es läuft im Hintergrund. Ordner
+und Labels bleiben. Schaltest du Empfangen danach wieder ein, lädt plMail das Postfach von vorn herunter.
 
 ## Einstellungen pro Konto
 
@@ -237,6 +350,10 @@ Ordnung, die allein in plMail existierte und verschwand, sobald du Gmail geöffn
 sich immer nur auf Änderungen ab dann aus; bereits vorhandene Labels werden nicht rückwirkend
 übertragen.
 
+Ein in Gmail gelöschtes Label bleibt in der Seitenleiste von plMail, aber leer: Gmail nimmt ein
+gelöschtes Label von jeder Mail, und plMail tut dasselbe für dieses Konto. Lösche es auch hier, wenn
+du es nicht mehr brauchst. Legst du in plMail Mail darunter ab, entsteht das Label in Gmail neu.
+
 Bei einem reinen IMAP-Konto legt ein Label auf dem Server nie einen Ordner an, benennt keinen um,
 löscht keinen und verschiebt nie Mail. Ordner legst du in der eigenen Ordnerliste des Kontos an,
 benennst sie dort um und löschst sie dort — siehe [Ordner](#ordner). Wohin ein Label stattdessen
@@ -247,13 +364,16 @@ geht, steht im nächsten Abschnitt.
 IMAP hat eigene Markierungen: Schlüsselwörter, die ein Server neben `\Seen` und `\Flagged` an jeder
 Nachricht speichert und die andere Mailprogramme zeigen — Thunderbird etwa als seine Schlagwörter.
 **Labels als Schlüsselwörter** oben in der Ordnerliste eines IMAP-Kontos legt deine Labels dort ab.
-Standardmäßig ist es aus, und dann bleibt ein Label an IMAP-Mail in plMail, wie bisher.
+Standardmäßig ist es aus, und dann bleibt ein Label an IMAP-Mail in plMail, wie bisher. Beim
+Hinzufügen eines IMAP-Kontos wird dieselbe Frage gestellt.
 
 Ist es an, schreibt ein Label, das du auf eine Konversation setzt, ein Schlüsselwort auf dem Server
 an jede ihrer Nachrichten, und nimmst du es ab, verschwindet es dort. Ein Schlüsselwort, das in
 einem anderen Mailprogramm gesetzt oder entfernt wird, setzt das Label hier oder nimmt es ab —
 binnen Sekunden, wenn plMail den Ordner per IDLE beobachtet, sonst bei der nächsten
-Synchronisierung; ein Schlüsselwort, das plMail noch nicht kennt, wird ein neues Label. Labels
+Synchronisierung; ein Schlüsselwort, das plMail noch nicht kennt, wird ein neues Label. Groß- und
+Kleinschreibung zählt dabei nicht, wie bei IMAP: Ein Schlüsselwort `paperless`, das ein anderes
+Programm setzt, setzt dein Label **Paperless**, statt ein zweites daneben anzulegen. Labels
 verschieben weiterhin nie Mail, und ein Label, das auf dem Konto ein Ordner ist, bleibt ein Ordner.
 
 Beim Einschalten fragt plMail jeden Ordner, ob der Server dort Schlüsselwörter speichert, und die
@@ -271,7 +391,9 @@ zurück. Schlüsselwörter, die für Mailprogramme etwas bedeuten — `$Junk`, `
 gelesen.
 
 Geschrieben werden nur Änderungen nach dem Einschalten; Labels, die schon an Mail hängen, werden
-nicht in einem Rutsch übertragen.
+nicht in einem Rutsch übertragen. Andersherum liest das Einschalten die Schlüsselwörter, die die
+Mail des Kontos schon trägt, einmal im Hintergrund: Mail, die schon vor dem Einschalten ein
+Schlüsselwort hatte, bekommt ihr Label ebenfalls.
 
 ### Labels als Outlook-Kategorien
 
@@ -351,6 +473,12 @@ bleibt. Bei Gmail über IMAP bleibt All Mail eingeschaltet, denn archivierte Mai
 nirgends sonst. Schaltest du einen wieder ein, holt plMail die entfernten
 Kopien erneut ab.
 
+Ihre Labels verschwinden zur selben Zeit aus der Seitenleiste, denn was sie bei ausgeschaltetem
+Ordner enthalten, ist nur diese übrig gebliebene Mail und nicht alles. An ihrer Stelle schaltet
+plMail sein eigenes **Alle E-Mails** ein (siehe [Mail](mail.md)), das jede Unterhaltung aus
+jedem Ordner zeigt. Beide Labels bleiben unter **Einstellungen → Labels**, wo du sie wieder
+einblenden kannst.
+
 Verschachtelte Ordner sind unter ihrem übergeordneten Ordner eingerückt. Ein Ordner, der nur andere
 zusammenfasst und selbst keine Post enthält — etwa `[Gmail]` bei Gmail —, steht ausgegraut in der
 Liste, sein Schalter aus und gesperrt: Der Server lässt ihn nicht öffnen, also gibt es nichts
@@ -363,9 +491,13 @@ zwei Namen trägt.
 #### Neuer Ordner
 
 **Neuer Ordner** fragt nach einem Namen und danach, wohin der Ordner kommt: **Oberste Ebene** oder in
-einen beliebigen Ordner, den der Server aufgelistet hat. plMail legt den Ordner auf dem Server an,
+einen beliebigen Ordner, den der Server aufgelistet hat. Vorgewählt ist der Ort, den du auf diesem
+Konto zuletzt gewählt hast, hier oder bei **Zum Ordner machen**; ein Server, dessen eigene Ordner
+unter dem Posteingang liegen, ist damit einmal beantwortet. plMail legt den Ordner auf dem Server an,
 damit er in jedem Mailprogramm erscheint, das dieses Konto liest, abonniert ihn und zeigt ihn in der
-Seitenleiste wie die anderen Ordner des Kontos.
+Seitenleiste wie die anderen Ordner des Kontos. Dort steht ein Ordner in dem Ordner, in dem er auf
+dem Server liegt, auch im Posteingang, und einen Ordner mit Unterordnern kannst du für sich
+zuklappen.
 
 Du tippst einen Namen, nie einen Pfad. Wo die oberste Ebene liegt und welches Zeichen einen Ordner
 von den Ordnern darin trennt, bestimmt der Server, und plMail fragt ihn: Bei den meisten Servern ist
@@ -475,41 +607,64 @@ wird es in deinen Microsoft-Kontoeinstellungen und nicht hier.
 
 ### Gmail holt Mail für ein anderes Konto ab (Gmailify)
 
-Gmail kann die Mail einer anderen Adresse in deinen Gmail-Posteingang holen. Ist diese andere
-Adresse auch hier verbunden, kommt jede Nachricht zweimal bei plMail an: einmal über Gmail und
-einmal über die eigene IMAP-Synchronisierung des anderen Kontos. plMail legt solche Mail unter dem
-anderen Konto ab und führt die beiden Kopien zu einer zusammen, sodass eine Nachricht nur einmal
-in der Liste steht. Die zusammengeführte Nachricht gehört weiter dem anderen Konto: Ihr
-IMAP-Ordner entscheidet, ob sie im Posteingang, im Papierkorb oder in einem anderen Ordner liegt,
-egal was Gmail mit seiner eigenen Kopie gemacht hat. Labels, die du ihr in Gmail gibst, erscheinen
-hier, und wenn du sie hier archivierst, markierst oder labelst, geht das auch an Gmail.
+Gmail kann die Mail eines anderen Postfachs in deinen Gmail-Posteingang holen. Ist dieses andere
+Postfach auch hier verbunden, kommt jede Nachricht zweimal bei plMail an: einmal über Gmail und
+einmal über die eigene Synchronisierung des anderen Kontos. plMail kann das der Mail nicht ansehen,
+also sagst du es: Wähle das Gmail-Konto unter **Empfängt Gmail auch Mail an …?** aus, und
+zwar beim anderen Konto, wenn du es hinzufügst oder bearbeitest, oder auf dieser Seite. Es steht auf
+**Nein**, solange du es nicht änderst, und erscheint erst, wenn ein Gmail-Konto verbunden ist.
 
-Unter jedem Gmail-Konto auf dieser Seite schaltet **Mail für meine anderen Konten unter diesen
-ablegen** das an oder aus. Es ist an, solange du es nicht ausschaltest. Schalte es aus, sobald
-Gmail diese Mail nicht mehr abholt, typischerweise nachdem eine Domain von Gmail zu einem eigenen
-IMAP-Anbieter umgezogen ist. Sonst werden alte und verspätete Kopien aus Gmail weiter dem anderen
-Konto zugeordnet. Wenn es aus ist:
+Ist ein Gmail-Konto ausgewählt, legt plMail solche Mail unter dem anderen Konto ab und führt die
+beiden Kopien zu einer zusammen, sodass eine Nachricht nur einmal in der Liste steht. Die
+zusammengeführte Nachricht gehört weiter dem anderen Konto: Ihr IMAP-Ordner entscheidet, ob sie im
+Posteingang, im Papierkorb oder in einem anderen Ordner liegt, egal was Gmail mit seiner eigenen
+Kopie gemacht hat. Labels, die du ihr in Gmail gibst, erscheinen hier, und wenn du sie hier
+archivierst, markierst oder labelst, geht das auch an Gmail.
 
-- Das Gmail-Konto behält nur Mail, die an es selbst gerichtet ist. Mail, die es für andere
-  Adressen hat, wird nicht noch einmal gespeichert.
-- Die eigenen Kopien des anderen Kontos folgen Gmail nicht mehr. Sie verlieren die Labels, die
-  Gmail ihnen gegeben hat, und was du an ihnen änderst, geht nicht mehr an Gmail. Die Mail selbst
-  bleibt, wo ihr IMAP-Ordner sie hat. Das läuft im Hintergrund, bei einem Postfach, das jahrelang
-  Mail abgeholt hat, also unter Umständen noch ein paar Minuten nach dem Ausschalten.
-- Mail, die Gmail unter dem anderen Konto abgelegt hat und die der IMAP-Server des anderen Kontos
-  nie hatte, bleibt, wie sie ist, und folgt weiter Gmail. Gmail ist der einzige Ort, an dem es
-  diese Mail gibt.
+Auf **Nein** zeigt jedes Konto alles, was in seinem eigenen Postfach liegt. Mail, die in beiden
+liegt, erscheint zweimal.
 
-**Am besten ausschalten, sobald Gmail nicht mehr abholt.** Solange Gmail die Mail der anderen
-Adresse noch abholt, unterscheidet plMail diese Mail an ihren Empfängern: Eine Nachricht, deren An
-oder Cc die andere Adresse nennt und nicht die Gmail-Adresse, bleibt dem anderen Konto überlassen,
-auch wenn Gmail seine eigene Adresse als Zustelladresse daraufstempelt. Eine Nachricht, die per Bcc
-an die andere Adresse ging, nennt niemanden, sieht deshalb wie eigene Mail des Gmail-Kontos aus und
-liegt in beiden Konten. Mailinglisten und Newsletter kommen oft so an. Beende das Abholen in Gmail
-(Einstellungen → Konten → E-Mails von anderen Konten abrufen), dann hören auch diese Doppelten auf.
+**Ein Konto mit derselben Adresse wie dein Gmail-Konto.** Eine Adresse kann ein Postfach sein oder
+nur der Name, mit dem du dich anmeldest. Bei so einem Konto lautet die Frage **Empfängt … auch Mail
+an …?**
 
-Schaltest du es wieder an, ändert sich an Gespeichertem nichts. Mail, die danach ankommt, wird
-wieder zugeordnet, und eine ältere Nachricht ebenso, sobald Gmail eine Änderung an ihr meldet.
+- Das Konto zeigt dieselbe Mail, die du in Gmail siehst, zum Beispiel weil sein Server
+  `imap.gmail.com` ist. Es ist das Gmail-Postfach ein zweites Mal: Wähle das Gmail-Konto aus.
+- Das Konto hat eigene Mail oder gar keine, wie iCloud, wenn deine Apple-ID deine Gmail-Adresse
+  ist. Es ist ein anderes Postfach: Lass es auf **Nein**. Sonst würde deine Gmail-Mail darunter
+  abgelegt.
+
+**Mail, die schon doppelt da ist,** bleibt doppelt, wenn du ein Gmail-Konto auswählst, bis du auf
+dieser Seite **Jetzt zusammenführen** drückst. Das läuft im Hintergrund und erscheint bei den
+anderen Hintergrundaufgaben. Jede Nachricht, die beide Konten zeigen, bleibt beim anderen Konto und
+verschwindet in plMail aus dem Gmail-Konto; bei Gmail wird nichts gelöscht. In beiden bleiben:
+angepinnte und zurückgestellte Mail, Mail, die du verschickt hast, Mail, die eines der beiden Konten
+dem anderen geschrieben hat, und Mail, die unter ihren Empfängern auch die Gmail-Adresse nennt.
+
+**Gmails Mail liegt unter dem falschen Konto.** Steht das andere Konto auf **Nein**, sagt diese
+Seite, wie viele seiner Nachrichten nur aus Gmail kamen, und **Zu Gmail verschieben** gibt sie im
+Hintergrund dem Gmail-Konto zurück. Pins, Zurückstellungen und Tabs bleiben erhalten, und bei Gmail
+ändert sich nichts. Mail, die das Konto selbst abgerufen hat, bleibt unberührt.
+
+**Stellst du es wieder auf Nein,** gilt das für Mail, die danach ankommt. Außerdem folgen die eigenen
+Kopien des anderen Kontos Gmail nicht mehr: Sie verlieren die Labels, die Gmail ihnen gegeben hat,
+und was du an ihnen änderst, geht nicht mehr an Gmail. Die Mail selbst bleibt, wo ihr IMAP-Ordner
+sie hat. Das läuft im Hintergrund und kann ein paar Minuten dauern. Mail, die Gmail unter dem anderen
+Konto abgelegt hat und die dessen Server nie hatte, bleibt, wie sie ist, und folgt weiter Gmail,
+denn nur dort gibt es sie.
+
+Eine Nachricht, die per Bcc an die andere Adresse ging, nennt niemanden, sieht deshalb wie eigene
+Mail des Gmail-Kontos aus und liegt in beiden Konten. Mailinglisten und Newsletter kommen oft so an.
+Beende das Abholen in Gmail (Einstellungen → Konten → E-Mails von anderen Konten abrufen), dann hören
+auch diese Doppelten auf.
+
+**Update auf v0.5.0.** Vorher hat plMail aus den Adressen geraten, und ein Schalter am Gmail-Konto
+hat das ausgeschaltet. Konten, deren Mail dein Gmail-Konto schon abgelegt hat, stellt das Update auf
+dieses Gmail-Konto, außer dessen Schalter war aus. Holen mehrere Gmail-Konten für ein Konto ab oder
+zwei füreinander, bleibt eine Verknüpfung: die mit mehr Mail. Neue Mail der anderen erscheint
+doppelt, ebenso die eines Gmail-Kontos, das noch nichts abgeholt hatte. Eines mit derselben Adresse wie das Gmail-Konto
+und ohne Mail auf dem eigenen Server bleibt auf **Nein**. Das Update verschiebt keine Mail: Was
+vorher unter dem falschen Konto abgelegt wurde, bleibt dort, bis du **Zu Gmail verschieben** drückst.
 
 **Mail, die Gmail vor v0.3.9 verschoben hat.** Frühere Versionen haben die Kopie des anderen
 Kontos dorthin verschoben, wohin Gmail seine eigene verschoben hat. Mail, die in Gmail gelöscht
@@ -532,10 +687,13 @@ IMAP-Synchronisierung holt nur Mail, die neuer ist als das, was sie schon hat.
 Zwei Einstellungen hängen an der Aliasliste statt am Konto, denn sie sind Eigenschaften der
 Adresse, die andere zu sehen bekommen, und nicht des Postfachs, in dem sie wohnt.
 
-**Standards fürs Schreiben**, unter der Aliasliste auf derselben Seite, trägt derzeit ein
-Bedienelement je Adresse: was diese Adresse tut, wenn ein Absender darüber informiert werden will,
-dass seine Mail gelesen wurde. Die Vorgabe ist **Nie senden**, und es lohnt sich, das zu
-verstehen, bevor man daran dreht — siehe den Abschnitt *Lesebestätigungen* unter [Mail](mail.md).
+**Standards fürs Verfassen**, unter **Einstellungen → Lesen & Schreiben → Verfassen**, trägt zwei
+Einstellungen je Konto und listet unter **Adressen, die abweichen** die Adressen, die sie anders
+setzen. Die erste ist, was diese Adresse tut, wenn ein Absender darüber informiert
+werden will, dass seine Mail gelesen wurde. Die Vorgabe ist **Nie senden**, und es lohnt sich, das
+zu verstehen, bevor man daran dreht — siehe den Abschnitt *Lesebestätigungen* unter [Mail](mail.md).
+Die zweite ist **Immer Bcc an**, die Adressen, an die jede Mail von diesem Konto in Kopie geht —
+siehe [Immer Bcc an](mail.md#immer-bcc-an).
 
 **Einstellungen → Signaturen** ist ein eigener Abschnitt. Das Konto hat eine Signatur, und jede
 seiner Adressen kann sie entweder erben, ersetzen oder bewusst ohne Signatur senden. Die drei

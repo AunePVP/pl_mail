@@ -7,7 +7,8 @@ namespace App\Tests\Service\Ai;
 use App\Entity\Ai\AiFeature;
 use App\Entity\Ai\AiSettings;
 use App\Entity\User\User;
-use App\Repository\Ai\AiSettingsRepository;
+use App\Repository\Ai\AiCallMetric\AiCallMetricRepository;
+use App\Repository\Ai\AiSettings\AiSettingsRepository;
 use App\Service\Ai\AiAssistant;
 use App\Service\Ai\AiCallRecorder;
 use App\Service\Ai\AiPermissions;
@@ -76,7 +77,7 @@ final class AiPermissionsTest extends KernelTestCase
      */
     public function testAnAdministratorsRefusalIsNotOverridableByAUser(): void
     {
-        $permissions = $this->permissions(search: false, categorise: false, writingHelp: false, summary: false, contactHelp: false);
+        $permissions = $this->permissions(search: false, categorise: false, writingHelp: false, summary: false, contactHelp: false, translation: false);
         $user        = new User();
 
         foreach (AiFeature::cases() as $feature) {
@@ -106,6 +107,7 @@ final class AiPermissionsTest extends KernelTestCase
         $user->aiPreferences->writingHelpOff = true;
         $user->aiPreferences->summaryOff     = true;
         $user->aiPreferences->contactHelpOff = true;
+        $user->aiPreferences->translationOff = true;
 
         foreach (AiFeature::cases() as $feature) {
             self::assertFalse($permissions->allows($user, $feature));
@@ -188,6 +190,7 @@ final class AiPermissionsTest extends KernelTestCase
         $user->aiPreferences->writingHelpOff = true;
         $user->aiPreferences->summaryOff     = true;
         $user->aiPreferences->contactHelpOff = true;
+        $user->aiPreferences->translationOff = true;
 
         self::assertTrue($permissions->anyAdminEnabled());
     }
@@ -195,8 +198,8 @@ final class AiPermissionsTest extends KernelTestCase
     /** One feature is enough for the section to be worth showing. */
     public function testOneAdminFeatureIsEnoughForTheSectionToExist(): void
     {
-        self::assertTrue($this->permissions(search: false, categorise: false, summary: false, contactHelp: false)->anyAdminEnabled());
-        self::assertFalse($this->permissions(search: false, categorise: false, writingHelp: false, summary: false, contactHelp: false)->anyAdminEnabled());
+        self::assertTrue($this->permissions(search: false, categorise: false, summary: false, contactHelp: false, translation: false)->anyAdminEnabled());
+        self::assertFalse($this->permissions(search: false, categorise: false, writingHelp: false, summary: false, contactHelp: false, translation: false)->anyAdminEnabled());
     }
 
     private function permissions(
@@ -205,6 +208,7 @@ final class AiPermissionsTest extends KernelTestCase
         bool $writingHelp = true,
         bool $summary = true,
         bool $contactHelp = true,
+        bool $translation = true,
     ): AiPermissions {
         // Reused rather than inserted afresh, because ai_settings is a
         // singleton held by a unique index — a second insert inside one test is
@@ -220,6 +224,7 @@ final class AiPermissionsTest extends KernelTestCase
         $settings->writingHelpEnabled    = $writingHelp;
         $settings->summaryEnabled        = $summary;
         $settings->contactHelpEnabled    = $contactHelp;
+        $settings->translationEnabled    = $translation;
 
         $this->em->persist($settings);
         $this->em->flush();
@@ -241,7 +246,7 @@ final class AiPermissionsTest extends KernelTestCase
             $this->settings,
             new OllamaClient(new MockHttpClient([]), new NullLogger()),
             new OpenAiClient(new MockHttpClient([]), new NullLogger()),
-            new AiCallRecorder($this->createStub(Connection::class), new NullLogger()),
+            new AiCallRecorder(new AiCallMetricRepository($this->createStub(Connection::class)), new NullLogger()),
             new NullLogger(),
         );
     }

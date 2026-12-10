@@ -314,6 +314,16 @@ framework:
             # Its server half waits by re-dispatching itself on a delay, so it
             # never holds the one consumer while it waits.
             App\Infrastructure\Messaging\Message\DeleteLabelMessage: bulk
+            # And removing a whole account (#672): its mail goes in batches that
+            # take as long as the mailbox is big, which is why it left the request.
+            App\Infrastructure\Messaging\Message\DeleteAccountMessage: bulk
+            # Imports of a file somebody just uploaded, and re-sorting what a
+            # removed tab held: the same reason, somebody is watching (#672).
+            App\Infrastructure\Messaging\Message\ImportContactsMessage: bulk
+            App\Infrastructure\Messaging\Message\ImportCalendarMessage: bulk
+            App\Infrastructure\Messaging\Message\ResortRemovedCategoryMessage: bulk
+            # And mail a deleted or changed filter held in a built-in tab (#762).
+            App\Infrastructure\Messaging\Message\RecategoriseMessagesMessage: bulk
             # And so is filing a label's mail into the folder it has just become.
             App\Infrastructure\Messaging\Message\MakeLabelFolderMessage: bulk
             App\Infrastructure\Messaging\Message\MakeLabelTagMessage: bulk
@@ -333,10 +343,19 @@ framework:
             # anybody's foreground. It must not sit on ingest, where a person
             # changing a setting would put arriving mail behind their mailbox.
             App\Infrastructure\Messaging\Message\ResortMailboxMessage: maintenance
+            App\Infrastructure\Messaging\Message\PurgeLocalMailMessage: maintenance
             # maintenance for the same reason: a settings switch (Gmailify off)
             # followed by a scan of rows the database already has. Nobody waits
             # on it, and arriving mail must not queue behind it.
             App\Infrastructure\Messaging\Message\SeverGmailifyLinksMessage: maintenance
+            # And its counterpart, the merge of what both accounts list (#842).
+            App\Infrastructure\Messaging\Message\MergeGmailTwinsMessage: maintenance
+            App\Infrastructure\Messaging\Message\ReturnGmailMailMessage: maintenance
+            # maintenance too: the Labels as keywords switch going on, then a
+            # walk over stored rows to read the keywords they already carry
+            # (#487). Nobody waits on it, and arriving mail must not queue
+            # behind it.
+            App\Infrastructure\Messaging\Message\ImportImapKeywordsMessage: maintenance
             # maintenance as well: folding the copies one folder's sweep found
             # is a scan of stored rows, and a fold that fails must not take the
             # sweep that queued it with it (#415).
@@ -372,6 +391,11 @@ framework:
             # than a retry on the worker.
             App\Infrastructure\Messaging\Message\ApplyGmailLabelsMessage: export
             App\Infrastructure\Messaging\Message\HarvestContactsMessage: maintenance
+            # Sender picture lookups (#639) are requests to strangers' servers
+            # that nobody is waiting on; behind live mail, beside the other
+            # housekeeping, and on a worker every install already runs.
+            App\Infrastructure\Messaging\Message\ResolveSenderPictureMessage: maintenance
+            App\Infrastructure\Messaging\Message\QueueSenderPicturesMessage: maintenance
             # A signed message's check: a raw fetch from Gmail or Microsoft at
             # worst, then OpenSSL or GnuPG. Per message and soon after it
             # arrives, which is what `enrich` is for.
@@ -427,6 +451,11 @@ framework:
             # ingest queue — new mail would stop appearing until an old mailbox
             # had finished being catalogued.
             App\Infrastructure\Messaging\Message\BackfillEmbeddingsMessage: maintenance
+            # Admin → Backfills. maintenance, where backfills have always been
+            # meant to go: nobody is watching a list fill, and a repair that
+            # walks every message for ten minutes must not sit in front of a
+            # bulk action somebody is waiting for. See BackfillRunner.
+            App\Infrastructure\Messaging\Message\RunBackfillMessage: maintenance
             # ingest, because it is mail arriving — the delay that makes the
             # reply feel like a reply is a DelayStamp, not this queue's doing.
             # Routing it at all is what matters: unrouted it would run inside
@@ -458,6 +487,9 @@ framework:
             # every failure worth retrying is a third-party rate limit that
             # takes minutes to clear.
             App\Infrastructure\Messaging\Message\SyncCalendarMessage: ingest
+            # A read of the server like the one above, and on its queue for the
+            # same reason.
+            App\Infrastructure\Messaging\Message\SyncTaskListMessage: ingest
             # Same queue and the same reasoning as SyncCalendarMessage: the sweep
             # and a book's first sync are reads of the server, minutes long on a
             # big book, and nobody waits on them.

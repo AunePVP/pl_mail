@@ -3,6 +3,7 @@ import { jsonCsrfHeaders } from "../../csrf.js";
 import { clearSelection, selection } from "../../mail_selection.js";
 import { announceWrite } from "../../mail_writes.js";
 import { requestFailed } from "../../request_errors.js";
+import { leavesList, rowOf, takeOut } from "../../optimistic_rows.js";
 
 /**
  * Dragging conversations onto folders and onto category tabs.
@@ -42,11 +43,13 @@ import { requestFailed } from "../../request_errors.js";
  *                               land. Absent means "any".
  *
  * Routes used:
- *   POST {moveUrl}      { ids, labelId }
- *   POST {labelUrl}     { ids, labelId }
- *   POST {categoryUrl}  { ids, category }
- *   POST {readUrl}      { ids, read: false }
- *   POST {starUrl}      { ids }
+ *   POST {moveUrl}      { ids, type, labelId }
+ *   POST {labelUrl}     { ids, type, labelId }
+ *   POST {categoryUrl}  { ids, type, category }
+ *   POST {readUrl}      { ids, type, read: false }
+ *   POST {starUrl}      { ids, type }
+ *
+ * `type` is "thread", or "message" for rows of the email list (#615).
  *
  * ── A DROP MEANS TWO DIFFERENT THINGS, DECIDED BY WHERE IT LANDS ────────────
  *
@@ -313,6 +316,9 @@ export default class extends Controller {
         event.preventDefault();
 
         const ids = this.#carrying.ids;
+        // Conversations, or emails from the email list (#615): what the ids
+        // are, which the endpoint cannot tell from the numbers.
+        const type = this.#carrying.type;
         const { dndFolder, dndLabel, dndCategory, dndUnread, dndStar } = target.dataset;
 
         this.#teardown();
@@ -321,7 +327,7 @@ export default class extends Controller {
         // unread, reached by pointer. It answers by redrawing the rows in
         // place, which is the feedback: they turn bold where they are.
         if (undefined !== dndUnread) {
-            await this.#post(this.readUrlValue, "read", { ids, read: false });
+            await this.#post(this.readUrlValue, "read", { ids, type, read: false });
 
             return;
         }
@@ -329,24 +335,24 @@ export default class extends Controller {
         // Stars, never unstars: a conversation that is already starred stays
         // so. The row's own star button is the toggle; this is a destination.
         if (undefined !== dndStar) {
-            await this.#post(this.starUrlValue, "star", { ids });
+            await this.#post(this.starUrlValue, "star", { ids, type });
 
             return;
         }
 
         if (undefined !== dndFolder) {
-            await this.#post(this.moveUrlValue, "move", { ids, labelId: Number(dndFolder) });
+            await this.#post(this.moveUrlValue, "move", { ids, type, labelId: Number(dndFolder) });
 
             return;
         }
 
         if (undefined !== dndLabel) {
-            await this.#post(this.labelUrlValue, "label", { ids, labelId: Number(dndLabel) });
+            await this.#post(this.labelUrlValue, "label", { ids, type, labelId: Number(dndLabel) });
 
             return;
         }
 
-        await this.#post(this.categoryUrlValue, "category", { ids, category: dndCategory });
+        await this.#post(this.categoryUrlValue, "category", { ids, type, category: dndCategory });
     }
 
     /**
@@ -370,6 +376,7 @@ export default class extends Controller {
         if (true !== own?.checked) {
             return {
                 ids: [Number(row.dataset.dndThread)],
+                type: row.dataset.rowType ?? "thread",
                 accounts: new Set([row.dataset.dndAccount]),
                 subject,
             };
@@ -397,6 +404,8 @@ export default class extends Controller {
                 ...rows.map((candidate) => Number(candidate.dataset.dndThread)),
                 ...elsewhere.map((selected) => selected.id),
             ],
+            // One list holds one kind of row; the selection is that list's.
+            type: row.dataset.rowType ?? "thread",
             accounts: new Set([
                 ...rows.map((candidate) => candidate.dataset.dndAccount),
                 ...elsewhere.map((selected) => selected.account),
@@ -534,6 +543,17 @@ export default class extends Controller {
         // app.html.twig. Borrowing the toolbar's event names from elsewhere is
         // the established shape here rather than a liberty: mail--mail-pane and
         // mail--message-row both raise :row-changed the same way.
+        //
+        // A drop on a folder or a category tab takes the rows out of this list,
+        // so they are hidden now and put back if the drop does not land (#335,
+        // assets/optimistic_rows.js). A drop on Starred, Unread or a label
+        // leaves them where they are, and they wait for the answer to redraw.
+        const gone = true === leavesList(action)
+            ? takeOut(body.ids.map((id) => rowOf(document.querySelector(`#message-list [data-dnd-thread="${id}"]`))))
+            : null;
+
+        let failed = false;
+
         this.element.dispatchEvent(new CustomEvent("mail--list-toolbar:writing", { bubbles: true }));
 
         try {
@@ -543,28 +563,36 @@ export default class extends Controller {
                 body: JSON.stringify(body),
             });
 
-            // The rows stay where they were; the toast is what says the drop
-            // did not land, rather than a console line nobody sees.
+            // The rows come back where they were; the toast is what says the
+            // drop did not land, rather than a console line nobody sees.
             if (requestFailed(response)) {
+                failed = true;
+                gone?.putBack();
                 return;
             }
 
             Turbo.renderStreamMessage(await response.text());
         } catch {
+            failed = true;
+            gone?.putBack();
             requestFailed(null);
         } finally {
             this.element.dispatchEvent(new CustomEvent("mail--list-toolbar:written", { bubbles: true }));
             announceWrite();
 
-            // The selection is spent. It was drawn from the checkboxes, the
-            // rows it named are gone from the list, and leaving the boxes
-            // ticked would leave the toolbar offering actions on conversations
-            // that are no longer here.
-            for (const box of document.querySelectorAll("[data-thread-select]:checked")) {
-                box.checked = false;
-            }
+            // The selection is spent by a drop that landed. It was drawn from
+            // the checkboxes, the rows it named are gone from the list, and
+            // leaving the boxes ticked would leave the toolbar offering actions
+            // on conversations that are no longer here. A drop that failed
+            // leaves it as it was, with the rows back, so it can be dragged
+            // again.
+            if (false === failed) {
+                for (const box of document.querySelectorAll("[data-thread-select]:checked")) {
+                    box.checked = false;
+                }
 
-            clearSelection();
+                clearSelection();
+            }
 
             document
                 .querySelector("[data-controller~='mail--list-toolbar']")

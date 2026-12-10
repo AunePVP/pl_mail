@@ -12,7 +12,7 @@ use App\Entity\Mail\Mailbox;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
-use App\Repository\Label\LabelRepository;
+use App\Repository\Label\Label\LabelRepository;
 use App\Service\Graph\GraphLabelPolicy;
 use App\Service\Label\LabelResolver;
 use Doctrine\ORM\EntityManagerInterface;
@@ -156,11 +156,28 @@ final readonly class MoveToService
     }
 
     /**
-     * Carry a planned move out on a set of conversations.
+     * Carry a planned move out on a set of conversations: every email of each.
      *
      * @param list<MessageThread> $threads
      */
     public function move(array $threads, LabelMove $move): void
+    {
+        $messages = [];
+
+        foreach ($threads as $thread) {
+            array_push($messages, ...$thread->messages->toArray());
+        }
+
+        $this->moveEmails($messages, $move);
+    }
+
+    /**
+     * Carry a planned move out on single emails — the email list's selection
+     * (#615), and move() for whole conversations.
+     *
+     * @param list<Message> $messages
+     */
+    public function moveEmails(array $messages, LabelMove $move): void
     {
         if (true === $move->isNoop) {
             return;
@@ -172,10 +189,8 @@ final readonly class MoveToService
         // calls.
         $byAccount = [];
 
-        foreach ($threads as $thread) {
-            foreach ($thread->messages as $message) {
-                $byAccount[(int) $message->account->id][] = $message;
-            }
+        foreach ($messages as $message) {
+            $byAccount[(int) $message->account->id][] = $message;
         }
 
         $this->em->wrapInTransaction(function () use ($byAccount, $move): void {
@@ -205,7 +220,8 @@ final readonly class MoveToService
     }
 
     /**
-     * Whether a conversation still belongs in the list it was moved from.
+     * Whether a conversation, or one email in the email list (#615), still
+     * belongs in the list it was moved from.
      *
      * Asked after the move, of the labels the thread now carries, so the
      * answer cannot disagree with what was actually written. A list that is a
@@ -217,7 +233,7 @@ final readonly class MoveToService
      * The list frame is re-read after a bulk action either way, so this only
      * decides what the click looks like in the moment before that lands.
      */
-    public function staysInView(MessageThread $thread, User $user, string $scope, string $value): bool
+    public function staysInView(MessageThread|Message $thread, User $user, string $scope, string $value): bool
     {
         // All Mail is a query, not a label, so whether the row stays is
         // AllMailView's answer: anything outside Spam and the bin, in the
@@ -252,6 +268,32 @@ final readonly class MoveToService
     // ── Private ───────────────────────────────────────────────────────────────
 
     /**
+     * The bin's label when any of these messages is in the bin, else spam's
+     * when any is in spam, else null. The bin first: mail somebody marked as
+     * spam and then deleted wears both, and sits in the bin (#486).
+     *
+     * @param list<Message> $messages
+     */
+    private function discardedLabelOf(array $messages): ?Label
+    {
+        $spam = null;
+
+        foreach ($messages as $message) {
+            foreach ($message->labels as $label) {
+                if (LabelRole::Trash === $label->role) {
+                    return $label;
+                }
+
+                if (LabelRole::Spam === $label->role) {
+                    $spam ??= $label;
+                }
+            }
+        }
+
+        return $spam;
+    }
+
+    /**
      * @param non-empty-list<Message> $messages all from one account
      */
     private function moveWithinAccount(array $messages, LabelMove $move): void
@@ -271,6 +313,26 @@ final readonly class MoveToService
         ));
 
         $fromTheBin = true === in_array($leaving?->role, self::DISCARDED, true);
+
+        // From a list with no label of its own — a search, `in:trash …` — the
+        // only thing plan() can take away is the Inbox, and mail in the bin or
+        // spam is not in it: nothing carried the Inbox, so nothing moved, while
+        // the toast said it had (#486). When none of the selection is in the
+        // list's own label but it is in the bin or spam, it leaves from there,
+        // as it would from the bin's own list. Only then: a conversation with
+        // one reply in the bin, moved from the Inbox, leaves that reply where
+        // it is, as before.
+        $special = [LabelRole::Inbox, LabelRole::Trash, LabelRole::Spam];
+
+        if (false === $fromTheBin && [] === $carriers && false === in_array($target->role, $special, true)) {
+            $discarded = $this->discardedLabelOf($messages);
+
+            if (null !== $discarded) {
+                $this->moveWithinAccount($messages, new LabelMove($target, $discarded));
+
+                return;
+            }
+        }
 
         // Out of the bin or out of spam, BOTH come off: a spam mail somebody
         // then deleted carries the two, and one that left Trash still marked
@@ -306,7 +368,15 @@ final readonly class MoveToService
         // detached it is no longer the folder the mail sits in and the detach
         // is the database change it should be rather than a second move.
         if (LabelRole::Inbox === $target->role) {
-            $this->status->restore($messages);
+            // Out of the bin or Spam, only what is in there: the carriers.
+            // The rest of the conversation was never in the list the move
+            // started from, and restore() would pull archived mail and sent
+            // copies into the inbox with it (DiscardedView).
+            $restored = true === $fromTheBin ? $carriers : $messages;
+
+            if ([] !== $restored) {
+                $this->status->restore($restored);
+            }
 
             if ([] !== $carriers && null === $leaving?->role) {
                 $this->status->applyLabel($carriers, $leaving, false);

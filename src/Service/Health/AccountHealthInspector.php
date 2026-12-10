@@ -19,9 +19,9 @@ use App\Entity\Calendar\Calendar;
 use App\Entity\Integration\Integration;
 use App\Entity\Mail\Account;
 use App\Entity\User\User;
-use App\Repository\Calendar\CalendarRepository;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Mail\AccountRepository;
+use App\Repository\Calendar\Calendar\CalendarRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Mail\Account\AccountRepository;
 use App\Service\Calendar\UserCalendars;
 use App\Service\Mail\UserAccounts;
 use App\Service\Monitoring\QueueMonitor;
@@ -77,6 +77,19 @@ final readonly class AccountHealthInspector
      * once, a while ago".
      */
     private const int SYNC_FAILURES_BEFORE_REPORTING = 3;
+
+    /**
+     * How many of the account's own sync intervals may pass without a sync
+     * going through before the health page says so, and the floor under it.
+     *
+     * Three intervals: one missed poll is a busy queue, three is mail that
+     * should be here and is not. Thirty minutes as the floor, so an account
+     * on the one-minute interval is not reported for a queue that was busy
+     * for five.
+     */
+    private const int SYNC_INTERVALS_BEFORE_BEHIND = 3;
+
+    private const int SYNC_BEHIND_MINIMUM_MINUTES = 30;
 
     public function __construct(
         private AccountRepository        $accounts,
@@ -151,6 +164,14 @@ final readonly class AccountHealthInspector
                 $deadGrants[(int) $account->id] = $scope->id;
 
                 continue;
+            }
+
+            // Not a cause either: an account whose mail is late has done
+            // nothing to its calendars, and they sync on their own queue.
+            $behind = $this->mailboxBehind($account);
+
+            if (null !== $behind) {
+                $issues[] = $behind;
             }
 
             // LAST, and deliberately NOT a cause.
@@ -467,6 +488,37 @@ final readonly class AccountHealthInspector
      * and one reconnect brings its contacts. The same repair as the scope
      * card, which asks for everything scopes() lists — contacts included.
      */
+    /** contactsPermission(), for Microsoft To Do. */
+    private function tasksPermission(Account $account): HealthIssue
+    {
+        $providerLabel = $this->providerLabel($account);
+
+        return new HealthIssue(
+            id: 'account-tasks-scope-' . $account->id,
+            kind: HealthIssueKind::AccountTasksScopeMissing,
+            severity: HealthSeverity::Notice,
+            subject: $account->email,
+            titleParams: ['%account%' => $account->email],
+            bodyParams: ['%account%' => $account->email],
+            repairs: [
+                new HealthRepair(
+                    route: 'app_health_reconnect',
+                    routeParams: ['id' => $account->id],
+                    labelKey: 'settings.health.repair.grant_tasks.label',
+                    promiseKey: 'settings.health.repair.grant_tasks.promise',
+                    promiseParams: ['%account%' => $account->email],
+                    pendingKey: null !== $providerLabel
+                        ? 'settings.health.pending.reconnect'
+                        : 'settings.health.pending.reconnect_generic',
+                    pendingParams: null !== $providerLabel
+                        ? ['%provider%' => $providerLabel]
+                        : [],
+                ),
+            ],
+            detail: $account->oauthGrantedScopes,
+        );
+    }
+
     private function contactsPermission(Account $account): HealthIssue
     {
         $providerLabel = $this->providerLabel($account);
@@ -545,14 +597,20 @@ final readonly class AccountHealthInspector
         // accounts connected afterwards, and waiting for a refusal only helps
         // if something tries to write. Somebody looking at three broken
         // calendars right now had the evidence on screen and nothing read it.
-        $missing = $provider->missingScopes($account->oauthGrantedScopes);
+        $missing = $provider->missingScopes($account->oauthGrantedScopes, $account->services);
 
-        // Contacts were added to the grant after these accounts existed (see
-        // MailProvider::contactScopes()). A grant missing only those has not
-        // refused anything — it predates the question — and gets its own,
-        // quieter card instead of this one.
-        if (null !== $missing && [] !== $missing && [] === array_diff($missing, $provider->contactScopes())) {
-            return $this->contactsPermission($account);
+        // Contacts, and then tasks, were added to the grant after these accounts
+        // existed (see MailProvider::contactScopes() and taskScopes()). A grant
+        // missing only those has not refused anything — it predates the
+        // question — and gets its own, quieter card instead of this one: the
+        // contacts card when contacts are among them, since the one reconnect
+        // it offers brings both.
+        $askedLater = array_merge($provider->contactScopes(), $provider->taskScopes());
+
+        if (null !== $missing && [] !== $missing && [] === array_diff($missing, $askedLater)) {
+            return [] === array_intersect($missing, $provider->contactScopes())
+                ? $this->tasksPermission($account)
+                : $this->contactsPermission($account);
         }
 
         // A KNOWN-GOOD GRANT ENDS THE QUESTION.
@@ -656,7 +714,7 @@ final readonly class AccountHealthInspector
      */
     private function mailboxSync(Account $account): ?HealthIssue
     {
-        if (true !== $account->isActive) {
+        if (true !== $account->mailEnabled) {
             return null;
         }
 
@@ -681,6 +739,103 @@ final readonly class AccountHealthInspector
             // from one that has never had to — the first is falling behind the
             // window its provider keeps, and that is somewhere to look.
             facts: $this->resyncFacts($account),
+            detail: $account->lastSyncError,
+            bodyVariant: $this->syncFailureVariant($account),
+        );
+    }
+
+    /**
+     * Which advice the "keeps failing to sync" card gives (#602).
+     *
+     * The plain text tells someone to check the host, the port and the
+     * password, which is right for IMAP and POP3 and meaningless for an
+     * account that signs in through Microsoft or Google: there is none of the
+     * three to check. During Exchange Online's incident of November 2026 that
+     * was the advice shown beside a Graph 502.
+     *
+     * The stored error is read for the status rather than a column added for
+     * it: both API clients word a failed response the same way ("Graph request
+     * failed with 502", "Gmail messages.list failed with 503"), and reading the
+     * text works for the failures already on record. It is advice and nothing
+     * else — the worst a missed match does is fall back to the generic
+     * provider sentence.
+     *
+     * @return 'provider_down'|'oauth'|null null for the plain IMAP/POP3 text
+     */
+    private function syncFailureVariant(Account $account): ?string
+    {
+        if (null === $account->oauthProvider) {
+            return null;
+        }
+
+        if (1 === preg_match('/^(?:Graph|Gmail)\b[^:]*\bfailed with 5\d\d\b/', (string) $account->lastSyncError)) {
+            return 'provider_down';
+        }
+
+        return 'oauth';
+    }
+
+    /**
+     * The account's mail is late, and nothing on record says why (#418).
+     *
+     * The case this is for looked healthy everywhere else: the connection
+     * worked, no sync had failed, and the account's syncs were waiting on a
+     * queue behind another account that kept running into the IMAP deadline.
+     * A sync that never starts records no failure, so mailboxSync() had
+     * nothing to report, and "no error" read as "up to date".
+     *
+     * Reached only when mailboxSync() had nothing to say: an account whose
+     * syncs keep failing already has the card with the reason on it.
+     *
+     * The facts are what tells the two stories apart. A sync asked for after
+     * the last one started is waiting its turn in the queue; a sync that
+     * starts and never goes through is failing or being cut off.
+     */
+    private function mailboxBehind(Account $account): ?HealthIssue
+    {
+        if (true !== $account->mailEnabled) {
+            return null;
+        }
+
+        if (null !== $account->lastSyncError && $account->syncFailureCount >= self::SYNC_FAILURES_BEFORE_REPORTING) {
+            return null;
+        }
+
+        // Nothing has ever asked this account to sync: no poll and no sync
+        // started. That is a scheduler that is not running (or a test seed),
+        // and an account cannot be behind on work nobody gave it.
+        if (null === $account->lastPolledAt && null === $account->syncBeganAt) {
+            return null;
+        }
+
+        $allowed = max(
+            self::SYNC_BEHIND_MINIMUM_MINUTES,
+            self::SYNC_INTERVALS_BEFORE_BEHIND * $account->syncIntervalMinutes,
+        );
+
+        // A new account has nothing to be behind until its first sync has had
+        // the same time to go through.
+        $since = $account->lastSyncedAt ?? $account->createdAt;
+
+        if ($since > new DateTimeImmutable(sprintf('-%d minutes', $allowed))) {
+            return null;
+        }
+
+        return new HealthIssue(
+            id: 'account-sync-behind-' . $account->id,
+            kind: HealthIssueKind::AccountSyncBehind,
+            severity: HealthSeverity::Warning,
+            subject: $account->email,
+            titleParams: ['%account%' => $account->email],
+            bodyParams: ['%account%' => $account->email],
+            // None, for the reason AccountSyncFailing has none: a "sync now"
+            // would queue one more sync behind the ones that are waiting.
+            repairs: [],
+            facts: [
+                new HealthFact(labelKey: 'settings.health.fact.last_synced', at: $account->lastSyncedAt),
+                new HealthFact(labelKey: 'settings.health.fact.sync_began', at: $account->syncBeganAt, noneKey: 'settings.health.fact.not_recorded'),
+                new HealthFact(labelKey: 'settings.health.fact.sync_requested', at: $account->lastPolledAt, noneKey: 'settings.health.fact.not_recorded'),
+            ],
             detail: $account->lastSyncError,
         );
     }

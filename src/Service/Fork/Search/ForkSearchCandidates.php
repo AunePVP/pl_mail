@@ -8,7 +8,7 @@ use App\Domain\DTO\ParsedSearchQuery;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
 use App\Domain\Enum\Mail\SearchSortOrder;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Mail\MessageThread\MessageThreadSearchRepository;
 use App\Service\Ai\SemanticQuery;
 use App\Service\Search\SearchResultHighlights;
 use Doctrine\DBAL\ArrayParameterType;
@@ -62,7 +62,7 @@ final readonly class ForkSearchCandidates
 
     public function __construct(
         private SemanticQuery           $semantic,
-        private MessageThreadRepository $threads,
+        private MessageThreadSearchRepository $threads,
         private SearchResultHighlights  $highlights,
         private Connection              $connection,
         private ForkReranker            $reranker,

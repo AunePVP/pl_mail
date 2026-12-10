@@ -7,9 +7,9 @@ namespace App\Service\Rule;
 use App\Domain\Filter\FilterVocabulary;
 use App\Entity\Mail\Account;
 use App\Entity\Rule\MailRule;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\InboxCategoryRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\InboxCategory\InboxCategoryRepository;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
@@ -204,6 +204,26 @@ final class FilterDescriber implements ResetInterface
 
     private function condition(string $property, mixed $value): string
     {
+        // A header condition carries the header's name as well as the value,
+        // so it is a sentence of its own rather than "label value": "Header
+        // Delivered-To contains alias@", "Has a List-Id header" (#903). The
+        // name is said as it was typed, not as it is stored.
+        if (true === in_array($property, FilterVocabulary::HEADER_CONDITIONS, true) && true === is_array($value)) {
+            $name = is_string($value[0] ?? null) ? $value[0] : '';
+            $text = $value[1] ?? null;
+
+            if (false === is_string($text)) {
+                return $this->translator->trans('settings.filters.summary.header_present', ['%name%' => $name]);
+            }
+
+            return $this->translator->trans(
+                'headerPattern' === $property
+                    ? 'settings.filters.summary.header_matches'
+                    : 'settings.filters.summary.header_contains',
+                ['%name%' => $name, '%value%' => $text],
+            );
+        }
+
         $label = $this->translator->trans('settings.filters.field.' . $property);
 
         if (true === in_array($property, ['hasLabel', 'notLabel'], true)) {
@@ -240,6 +260,10 @@ final class FilterDescriber implements ResetInterface
 
         if (true === array_key_exists('labelId', $action)) {
             return $described . ' ' . $this->labelName($action['labelId']);
+        }
+
+        if (true === is_string($action['builtIn'] ?? null)) {
+            return $described . ' ' . $this->translator->trans('tabs.' . $action['builtIn']);
         }
 
         if (true === array_key_exists('categoryId', $action)) {

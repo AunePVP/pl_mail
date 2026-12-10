@@ -1,4 +1,4 @@
-<!-- translated-from: features/filters.md sha1:812e1dabc8e8acaf069d0dc28f83d8b9d17ece43 -->
+<!-- translated-from: features/filters.md sha1:405d4b507243f1ee3dea32101085511c43c9f12a -->
 
 # Filter
 
@@ -38,17 +38,28 @@ verschachtelt eine weitere Gruppe darin.
 | **Von enthält** | Absenderadresse oder Anzeigename |
 | **Von ist genau** | Die ganze Adresse des Absenders, und sonst nichts — kein Teil einer Adresse, und nicht der Anzeigename |
 | **Absender-Domain ist** | Alles hinter dem `@` der Absenderadresse, vollständig. Ohne das `@` eingeben. Eine Subdomain ist eine andere Domain |
+| **Von passt auf** | Die ganze Absenderadresse gegen ein [Muster](#muster): `rechnung-*@example.com` |
+| **Absender-Domain passt auf** | Die Domain des Absenders gegen ein Muster: `*.example.com` ist jede ihrer Subdomains |
 | **An enthält**, **Cc enthält**, **Bcc enthält** | Die jeweilige Adressliste |
 | **Betreff enthält** | Die Betreffzeile |
+| **Betreff passt auf** | Der ganze Betreff gegen ein Muster: `Bestellung * versandt` |
 | **Text enthält** | Den Nachrichtentext |
 | **Irgendwo in der Nachricht** | Volltext, mit Stammformen — keine Suche nach Teilzeichenketten |
 | **Anhang heißt** | Dateinamen von Anhängen |
-| **Mailingliste ist** | Der kanonisierte `List-Id`-Header |
 | **Hat Label** / **Hat Label nicht** | Ein Label, das dir gehört |
 | **Größer als (Bytes)** / **Kleiner als (Bytes)** | Nachrichtengröße |
 | **Empfangen nach** / **Empfangen vor** | Ein Datum |
 | **Hat einen Anhang** | Ja oder nein |
 | **Ist** / **Ist nicht** | Eines von: gelesen, markiert, ein Entwurf, beantwortet |
+
+Drei weitere stehen unter **Erweitert** am Ende der Liste, weil sie prüfen, was ein Mailprogramm
+normalerweise verbirgt:
+
+| Bedingung | Was sie prüft |
+|---|---|
+| **Mailingliste ist** | Der kanonisierte `List-Id`-Header |
+| **Header enthält** | Einen Header, den du nennst, etwa `Delivered-To`: dass die Nachricht ihn überhaupt hat, wenn der Text leer bleibt, oder dass er den Text enthält |
+| **Header passt auf** | Einen Header, den du nennst, gegen ein Muster |
 
 **Irgendwo in der Nachricht** ist die eine, die es herauszuheben lohnt. Sie läuft gegen
 dieselbe generierte Volltextspalte, die auch die Suche benutzt, und bildet deshalb korrekt
@@ -56,6 +67,32 @@ Stammformen — darum erledigt Postgres den Abgleich und nicht PHP. Es gab eine 
 zweiten Abgleich im Arbeitsspeicher, damit eine Nachricht ohne Umweg geprüft werden konnte;
 zwei Umsetzungen von „was dieser Filter bedeutet“ sind eine stehende Einladung zum
 Auseinanderdriften, und das Symptom davon ist hier stillschweigend falsch einsortierte Mail.
+
+### Muster
+
+Die drei **passt auf**-Bedingungen und **Header passt auf** nehmen ein Muster: den Wert, wie du ihn
+schreiben würdest, mit `*` für eine beliebige Zeichenfolge, auch eine leere.
+`rechnung-*@example.com` trifft `rechnung-2291@example.com` und `rechnung-@example.com`;
+`*.example.com` trifft `mail.example.com` und `eu.mail.example.com`, aber nicht `example.com`
+selbst. Groß- und Kleinschreibung spielen keine Rolle.
+
+Ein Muster gilt für den **ganzen** Wert, nicht für einen Teil davon. `Bestellung *` trifft einen
+Betreff, der mit „Bestellung“ beginnt, `*versandt*` einen, in dem irgendwo „versandt“ steht. Nur
+`*` hat eine Bedeutung: Es gibt kein `?` und keine regulären Ausdrücke, ein `.` oder `+` im Muster
+ist also genau dieses Zeichen.
+
+### Header
+
+**Header enthält** und **Header passt auf** sehen jeden Header, mit dem die Nachricht angekommen
+ist. Gib den Namen ohne Doppelpunkt ein; Groß- und Kleinschreibung spielen keine Rolle. Das Feld
+schlägt die üblichen vor — `Delivered-To`, `X-Original-To`, `Return-Path`, `X-Spam-Status` — und
+nimmt jeden anderen an.
+
+`Delivered-To` und `X-Original-To` sind die, die Aliasse auseinanderhalten: Mail an
+`shop@deinedomain` und `bank@deinedomain` landet in einem Posteingang, und der Header sagt, an
+welche Adresse sie ging, auch wenn die sichtbare **An**-Zeile eine Liste oder jemand anderen nennt.
+Ein Header, der mehrfach vorkommt, wie `Delivered-To` nach einer Weiterleitung, trifft, wenn einer
+seiner Werte trifft.
 
 **Ein Filter ganz ohne Bedingungen ist erlaubt** und meint jede Nachricht, auf die sein
 Geltungsbereich reicht. So schreibst du „vergib ein Label an alles, was in diesem Konto
@@ -74,7 +111,7 @@ eintrifft“.
 | **In den Papierkorb** | |
 | **Als Spam markieren** | |
 | **Anhänge speichern in** | Lädt die Anhänge der Nachricht in einen verbundenen Dienst hoch |
-| **In Kategorie ablegen** | Legt die Mail in einem deiner eigenen Posteingangs-Tabs ab. Wird erst angeboten, sobald du einen angelegt hast — siehe [In eigene Tabs ablegen](#in-eigene-tabs-ablegen) |
+| **In Kategorie ablegen** | Legt die Mail in einem Posteingangs-Tab ab: einem deiner eigenen oder einem eingebauten wie Benachrichtigungen — siehe [In einen Tab ablegen](#in-einen-tab-ablegen) |
 
 Mindestens eine Aktion ist Pflicht; ein Filter ohne Aktion täte nichts, und der Editor sagt das
 lieber, als ihn zu speichern.
@@ -83,6 +120,12 @@ Posteingang überspringen, In den Papierkorb und Als Spam markieren heißen alle
 dem Posteingang“ und unterscheiden sich nur darin, wo die Nachricht danach landet. Jede wird
 dem Anbieter als eine Operation übergeben und nicht als Abfolge von Label-Änderungen, denn ein
 Label-Tausch bei Gmail und ein Ordnerwechsel bei IMAP tragen ihre je eigene Bedeutung.
+
+Eine Antwort, die ein Filter in den Spam oder den Papierkorb schickt, lässt die Unterhaltung, zu der
+sie gehört, wo sie war. Sie holt die Unterhaltung nicht nach oben in den Posteingang, markiert sie
+nicht als neu oder ungelesen und verschiebt sie in keinen anderen Tab: Filter laufen, bevor eine
+eintreffende Nachricht ihre Unterhaltung bewegen darf. Eine Unterhaltung, die nur aus Spam besteht,
+wird in **Spam** wie gewohnt sortiert und gezählt.
 
 **Anhänge speichern in** bietet nur Dienste an, in die plMail hochladen kann, und auch nur
 solche, die du verbunden hast — siehe [Dateien und Integrationen](integrations.md). Der Upload
@@ -184,11 +227,21 @@ ablegen** sagt, ob es die Nachricht ablegen würde, und wenn nicht, warum. Ein F
 mehr lesen lassen, als übersprungen, und bei einer Nachricht im Spam auch jeder Filter, der den Spam
 nicht nennt — so, wie eintreffende Mail sie behandeln würde.
 
-## In eigene Tabs ablegen
+## In einen Tab ablegen
 
-Ein Filter kann Mail in einen Posteingangs-Tab ablegen, den du selbst angelegt hast. Leg den Tab
-zuerst an, unten auf der Karte **Tabs** unter **Einstellungen → Kategorien**; dann füge einen
-Filter hinzu, dessen Aktion **In Kategorie ablegen** ist, und wähle ihn aus. Jede Bedingung
+Ein Filter kann Mail in einen Posteingangs-Tab ablegen: einen der eingebauten oder einen deiner
+eigenen. Für „Amazon kommt zu Benachrichtigungen“ füge einen Filter hinzu, dessen Aktion **In
+Kategorie ablegen** ist, und wähle **Benachrichtigungen**; die Bedingung ist **Absender-Domain ist
+amazon.de**. Ein eingebauter Tab, den du unter **Einstellungen → Kategorien** ausgeschaltet hast,
+wird nicht angeboten, und Mail, die ein Filter dort ablegt, landet wie der Rest dieses Tabs in
+**Allgemein**.
+
+Mail, die ein Filter in einen eingebauten Tab gelegt hat, bleibt dort, bis du den Filter löschst
+oder so änderst, dass er woanders ablegt. Dann wird diese Mail im Hintergrund wieder wie jede andere
+sortiert. Schaltest du den Filter nur aus, bleibt sie, wo sie ist.
+
+Einen eigenen Tab legst du zuerst an, unten auf der Karte **Tabs** unter **Einstellungen →
+Kategorien**; dann wählst du ihn in derselben Aktion aus. Jede Bedingung
 funktioniert. Für „alles von meinen Paketdiensten“ ist es **Absender-Domain ist**, eine Zeile je
 Paketdienst, in einer **Beliebige**-Gruppe:
 
@@ -227,7 +280,9 @@ Was die Aktion ablegt und was nicht:
   hat Vorrang vor beiden.
 - **Nichts außer einem Tab.** Die Aktion fasst keine Labels an, archiviert nicht, verschiebt nichts
   in Spam und markiert nichts als gelesen. Die Android-App zeigt deine Tabs; andere Mail-Apps, die
-  sich per JMAP verbinden, sehen weiterhin die fünf eingebauten Kategorien.
+  sich per JMAP verbinden, sehen weiterhin die fünf eingebauten Kategorien, auch die, die ein Filter
+  gewählt hat. Der Tab wird nicht an den Anbieter übertragen: Gmail im Browser zeigt weiter seine
+  eigene Kategorie.
 
 Eine Konversation steckt in **einem** Tab. Sie steckt in deinem, wenn die neueste Nachricht, die du
 darin **bekommen** hast, dort abgelegt wurde; eine neuere Nachricht, die kein Filter beansprucht,
@@ -241,7 +296,9 @@ Filter sagt.
 Würden zwei Filter dieselbe Nachricht ablegen, entscheidet der, der **zuletzt** läuft; **Nach
 diesem Filter aufhören** beim früheren ist der Weg, seine Wahl zu behalten.
 
-Einen Tab zu löschen legt seine Mail in den Tab zurück, in dem sie sonst läge. Es wird keine Mail
+Einen Tab zu löschen legt seine Mail in den Tab zurück, in dem sie sonst läge. Der Tab verschwindet
+sofort; die Unterhaltungen eines großen Tabs zurückzulegen dauert eine Weile und läuft im Hintergrund,
+angezeigt unter **Hintergrundarbeit** in der oberen Leiste. Es wird keine Mail
 gelöscht, und ein Filter, der dort ablegte, behält seinen Platz und liest **(gelöschte Kategorie)**,
 bis du ihn auf etwas anderes zeigen lässt.
 

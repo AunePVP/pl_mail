@@ -43,6 +43,7 @@ abstract class JmapTestCase extends KernelTestCase
     protected function setUp(): void
     {
         self::bootKernel();
+        $this->replaceServices();
 
         $container = self::getContainer();
         $this->em            = $container->get(EntityManagerInterface::class);
@@ -52,6 +53,15 @@ abstract class JmapTestCase extends KernelTestCase
         $this->connection->beginTransaction();
 
         $this->seed();
+    }
+
+    /**
+     * Where a test puts its doubles: after the kernel boots and before the
+     * seed, which builds services (a model client, for one) that cannot be
+     * replaced once they exist.
+     */
+    protected function replaceServices(): void
+    {
     }
 
     protected function tearDown(): void
@@ -160,7 +170,7 @@ abstract class JmapTestCase extends KernelTestCase
         $account->smtpEncryption = 'starttls';
         $account->password = 'x';
         $account->authType = 'password';
-        $account->isActive = true;
+        $account->mailEnabled = true;
 
         $this->em->persist($account);
         $this->em->flush();
@@ -242,7 +252,7 @@ abstract class JmapTestCase extends KernelTestCase
         $this->account->smtpEncryption = 'starttls';
         $this->account->password = 'x';
         $this->account->authType = 'password';
-        $this->account->isActive = true;
+        $this->account->mailEnabled = true;
         $this->em->persist($this->account);
 
         $this->mailbox = new Mailbox();

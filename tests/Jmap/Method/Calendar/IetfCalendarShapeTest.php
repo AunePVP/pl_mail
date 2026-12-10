@@ -12,7 +12,7 @@ use App\Jmap\Method\Calendar\CalendarGetMethod;
 use App\Jmap\Protocol\Capability;
 use App\Jmap\Protocol\JmapContext;
 use App\Jmap\Protocol\StateChangeBuilder;
-use App\Repository\Calendar\CalendarEventRepository;
+use App\Repository\Calendar\CalendarEvent\CalendarEventRepository;
 
 /**
  * The calendar methods under the IETF draft's URN.
@@ -84,12 +84,14 @@ final class IetfCalendarShapeTest extends CalendarMethodTestCase
         self::assertTrue($event['plmail.org:isRecurring']);
     }
 
-    public function testUnderPlmailsUrnNothingChanges(): void
+    /** Since #879 there is no other URN, so a request that names none still gets the draft's shape. */
+    public function testThereIsNoOtherShapeToAskFor(): void
     {
         $event = $this->get->handle(['accountId' => $this->accountId(), 'ids' => [(string) $this->weekly->id]], $this->context())['list'][0];
 
-        self::assertSame((string) $this->calendar->id, $event['calendarId']);
-        self::assertArrayHasKey('recurrenceRules', $event);
+        self::assertSame([(string) $this->calendar->id => true], $event['calendarIds']);
+        self::assertArrayNotHasKey('calendarId', $event);
+        self::assertArrayNotHasKey('recurrenceRules', $event);
     }
 
     public function testACalendarCarriesTheDraftsRights(): void
@@ -174,7 +176,7 @@ final class IetfCalendarShapeTest extends CalendarMethodTestCase
 
     private function ietf(): JmapContext
     {
-        return new JmapContext($this->user, [], [Capability::CORE, Capability::IETF_CALENDARS]);
+        return new JmapContext($this->user, [], [Capability::CORE, Capability::CALENDARS]);
     }
 
     /** @return array<string,mixed> */

@@ -9,7 +9,7 @@ use App\Entity\Mail\Account;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Mail\Message\MessageRepository;
 use App\Service\Ai\OllamaClient;
 use App\Service\Ai\ThreadSummariser;
 use App\Service\Ai\ThreadTranscript;
@@ -89,6 +89,24 @@ final class ThreadTranscriptTest extends KernelTestCase
         );
 
         self::assertSame(3, substr_count($text, 'From: '));
+    }
+
+    /**
+     * A thread written in HTML alone is summarised from what it says (#477).
+     * Its messages have no text part, and the summariser was handed headers
+     * and nothing else: "exchanged emails, but no message content".
+     */
+    public function testAnHtmlOnlyTurnContributesItsWords(): void
+    {
+        $this->seedThread(['what time do you open', null]);
+
+        $this->turns[1]->bodyHtml = '<html><head><style>p { margin: 0 }</style></head><body><p>Nine, <b>most</b> days</p></body></html>';
+        $this->em->flush();
+
+        $text = $this->transcript->forThread($this->thread);
+
+        self::assertStringContainsString('Nine, most days', $text);
+        self::assertStringNotContainsString('margin', $text, 'the stylesheet reached the model as if it were prose');
     }
 
     /**
@@ -492,7 +510,7 @@ final class ThreadTranscriptTest extends KernelTestCase
         $account->smtpEncryption = 'starttls';
         $account->password       = 'x';
         $account->authType       = 'password';
-        $account->isActive       = true;
+        $account->mailEnabled    = true;
         $this->em->persist($account);
 
         $thread                    = new MessageThread();

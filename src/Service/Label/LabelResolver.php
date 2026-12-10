@@ -6,16 +6,16 @@ namespace App\Service\Label;
 
 use App\Domain\Enum\Mail\LabelRole;
 use App\Domain\Helper\ImapUtf7Helper;
-use App\Entity\Mail\Account;
 use App\Entity\Label\Label;
 use App\Entity\Label\LabelBinding;
+use App\Entity\Mail\Account;
 use App\Entity\Mail\Mailbox;
 use App\Entity\User\User;
 use App\Jmap\State\JmapObjectType;
-use DateTimeImmutable;
 use App\Jmap\State\StateManager;
-use App\Repository\Label\LabelBindingRepository;
-use App\Repository\Label\LabelRepository;
+use App\Repository\Label\LabelBinding\LabelBindingRepository;
+use App\Repository\Label\Label\LabelRepository;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -73,6 +73,30 @@ final class LabelResolver
     }
 
     /**
+     * A custom label was put on this account's mail: make sure the account has
+     * a binding for it, so "this label is in use here" can be read off the
+     * bindings alone (#221).
+     *
+     * LabelBinding always said it was one row per account a label "has ever
+     * been used on", but on IMAP only the folder sync wrote one, and putting a
+     * plMail tag on IMAP mail left none. With no row, "a tag here" and "never
+     * seen here" looked the same, so a folder of one account counted as a tag
+     * on every other account and was listed under LABELS (LabelKinds::inLabels()).
+     *
+     * Reads the label's loaded bindings first, so a label that already has one
+     * costs no query; a new row goes through binding(), which flushes and
+     * records the new JMAP Mailbox like every other binding.
+     */
+    public function usedAsTagOn(Label $label, Account $account): void
+    {
+        if (null !== $label->role || null !== $label->bindingFor($account)) {
+            return;
+        }
+
+        $this->binding($label, $account);
+    }
+
+    /**
      * Find-or-create the binding of a label on an account. Idempotent, and
      * safe to call for a label that already has one.
      */
@@ -82,7 +106,7 @@ final class LabelResolver
         $cachedId = $this->bindingIdCache[$cacheKey] ?? null;
 
         if (null !== $cachedId) {
-            $binding = $this->em->find(LabelBinding::class, $cachedId);
+            $binding = $this->bindingRepository->find($cachedId);
 
             if (null !== $binding) {
                 return $binding;
@@ -181,7 +205,7 @@ final class LabelResolver
         $label    = null;
 
         if (null !== $cachedId) {
-            $label = $this->em->find(Label::class, $cachedId);
+            $label = $this->labelRepository->find($cachedId);
         }
 
         if (null === $label) {
@@ -229,7 +253,7 @@ final class LabelResolver
         $cachedId = $this->pathIdCache[$userId][$fullName] ?? null;
 
         if (null !== $cachedId) {
-            $label = $this->em->find(Label::class, $cachedId);
+            $label = $this->labelRepository->find($cachedId);
 
             if (null !== $label) {
                 $this->binding($label, $account);
@@ -238,8 +262,36 @@ final class LabelResolver
             }
         }
 
+        $label = $this->path($segments, $user);
+
+        $this->pathIdCache[$userId][$fullName] = (int) $label->id;
+
+        $this->binding($label, $account);
+
+        return $label;
+    }
+
+    /**
+     * Drop the user's path → label cache, after a label was renamed or moved
+     * outside this class (RemoteLabelLinker): an entry under the old full name
+     * would hand out the renamed label for it.
+     */
+    public function forgetPaths(User $user): void
+    {
+        unset($this->pathIdCache[(int) $user->id]);
+    }
+
+    /**
+     * Find-or-create the labels along a path and return the last, binding
+     * none of them: the parent a label renamed on a server moves under
+     * (RemoteLabelLinker, #691), which is structure and not a label on that
+     * account. customChain() is this plus the leaf's binding.
+     *
+     * @param non-empty-list<string> $segments
+     */
+    public function path(array $segments, User $user): Label
+    {
         $parent = null;
-        $label  = null;
 
         foreach ($segments as $segment) {
             $label = $this->labelRepository->findOneChildByName($user, $parent, $segment);
@@ -257,11 +309,8 @@ final class LabelResolver
             $parent = $label;
         }
 
-        $this->pathIdCache[$userId][$fullName] = (int) $label->id;
-
-        $this->binding($label, $account);
-
-        return $label;
+        /** @var Label $parent the last segment's label; there is at least one */
+        return $parent;
     }
 
     /**

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\Messaging\Handler;
 
-use App\Repository\Mail\GmailSkippedMessageRepository;
+use App\Repository\Mail\GmailSkippedMessage\GmailSkippedMessageRepository;
 use App\Entity\Mail\GmailSkippedMessage;
 use App\Domain\Enum\Mail\GmailSkipReason;
 use App\Domain\DTO\Mail\IngestedMessage;
@@ -16,8 +16,9 @@ use App\Entity\Mail\Message;
 use App\Jmap\State\JmapObjectType;
 use App\Jmap\State\StateManager;
 use App\Infrastructure\Messaging\Message\SyncGmailMessageBatchMessage;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Mail\Message\MessageThreadingRepository;
+use App\Repository\Mail\Message\MessageProviderIdRepository;
 use App\Service\Gmail\GmailAddressFilter;
 use App\Service\Gmail\GmailApiSyncer;
 use App\Service\Gmail\GmailMessageBuilder;
@@ -31,7 +32,10 @@ use App\Service\Mail\PostIngestPipeline;
 use App\Service\Mail\SyncNotifier;
 use App\Service\Mail\SyncOrigin;
 use App\Service\Mail\ThreadStatusUpdater;
+use Doctrine\DBAL\Exception\ConnectionException;
+use Doctrine\DBAL\Exception\RetryableException;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -48,8 +52,17 @@ final readonly class SyncGmailMessageBatchHandler
      */
     private const int RETRY_DELAY_MS = 30000;
 
+    /**
+     * How long to wait before each further try at a message Gmail answered with
+     * neither the message nor "not found": five tries over two and a half
+     * hours. Spread out because such answers come in spells, and five tries in
+     * two minutes are one answer five times.
+     */
+    private const array DOUBTFUL_DELAYS_SECONDS = [60, 300, 1800, 7200];
+
     public function __construct(
-        private MessageRepository      $messageRepository,
+        private MessageThreadingRepository $messageThreadingRepository,
+        private MessageProviderIdRepository $messageProviderIdRepository,
         private AccountRepository      $accountRepository,
         private GmailApiClient         $apiClient,
         private GmailMessageBuilder    $messageBuilder,
@@ -68,6 +81,7 @@ final readonly class SyncGmailMessageBatchHandler
         private SyncOrigin              $origin,
         private GmailQuotaPacer         $pacer,
         private GmailSkippedMessageRepository $skipped,
+        private ManagerRegistry         $registry,
     ) {}
 
     public function __invoke(SyncGmailMessageBatchMessage $message): void
@@ -111,6 +125,7 @@ final readonly class SyncGmailMessageBatchHandler
         // instead of inserting, which is what it should always have done.
         $toFetch     = array_values($message->gmailIds);
         $onlyMissing = true === ($message->onlyMissing ?? false);
+        $attempts    = $message->attempts ?? 0;
 
         // EXCEPT A LISTING'S BATCH, which names what was missing when the
         // listing ran and has nothing to say about labels. An import that
@@ -123,7 +138,7 @@ final readonly class SyncGmailMessageBatchHandler
             // reason: a listing that ran before the first of these batches
             // was handled named those too. See GmailSkippedMessage.
             $stored  = array_flip([
-                ...$this->messageRepository->findStoredGmailIdsForUser($account->usr, $toFetch),
+                ...$this->messageProviderIdRepository->findStoredGmailIdsForUser($account->usr, $toFetch),
                 ...$this->skipped->findGmailIdsAmong($account, array_map(strval(...), $toFetch)),
             ]);
             $toFetch = array_values(array_filter(
@@ -142,7 +157,7 @@ final readonly class SyncGmailMessageBatchHandler
         // come round when the refusal has cleared. Not an error and not a
         // retry: nothing went wrong, and there is no ladder to climb.
         if ($this->pacer->waitSeconds($account) > 0) {
-            $this->putBack($account, $toFetch, $onlyMissing);
+            $this->putBack($account, $toFetch, $onlyMissing, $attempts);
 
             return;
         }
@@ -161,23 +176,67 @@ final readonly class SyncGmailMessageBatchHandler
         $nowStored      = [];
         $newlySkipped   = 0;
 
-        if (count($fetch['gone']) > 0) {
-            $this->logger->warning('SyncGmailMessageBatch: messages permanently unfetchable, skipping', [
+        $unfetchable = $fetch['gone'];
+
+        if ([] !== $fetch['gone']) {
+            // NOT FOUND IS NEWS, NOT TROUBLE.
+            //
+            // Gmail names a message in a listing or in its history and has
+            // deleted it by the time it is asked for: every autosave of a draft
+            // written in Gmail is a new message that replaces the last, and
+            // mail a filter or another device deletes on arrival goes the same
+            // way. That came up about twice a day as a warning nobody could act
+            // on.
+            $this->logger->info('SyncGmailMessageBatch: messages deleted in Gmail before they were fetched, skipping', [
                 'accountId' => $account->id,
-                'gmailIds'  => $fetch['gone'],
+                'gmailIds'  => array_map(strval(...), array_keys($fetch['gone'])),
             ]);
+        }
 
-            // Written down, so the next listing does not name them again. A
-            // message Gmail lists and answers 404 for is not going to arrive
-            // by being asked for every hour.
-            foreach ($fetch['gone'] as $goneId) {
-                $goneId = (string) $goneId;
+        if ([] !== $fetch['doubtful']) {
+            // ANYTHING ELSE IS NOT AN ANSWER ABOUT THE MESSAGE, at first.
+            //
+            // It used to be taken for one, and an import lost 24,602 messages
+            // to whatever Google answered for nine hours (#843). Asked for
+            // again a few times, further and further apart, and only then
+            // written down: a request Gmail will never take has to end
+            // somewhere, or it is made every hour for good.
+            $delay = self::DOUBTFUL_DELAYS_SECONDS[$attempts] ?? null;
 
-                if ('' !== $goneId && false === isset($alreadySkipped[$goneId])) {
-                    $this->em->persist(new GmailSkippedMessage($account, $goneId, GmailSkipReason::Unfetchable));
-                    $alreadySkipped[$goneId] = true;
-                    ++$newlySkipped;
-                }
+            if (null !== $delay) {
+                $this->logger->warning('SyncGmailMessageBatch: messages Gmail would not hand over, asking again later', [
+                    'accountId' => $account->id,
+                    'statuses'  => $fetch['doubtful'],
+                    'attempt'   => $attempts + 1,
+                ]);
+
+                $this->putBack(
+                    $account,
+                    array_map(strval(...), array_keys($fetch['doubtful'])),
+                    $onlyMissing,
+                    $attempts + 1,
+                    $delay,
+                );
+            } else {
+                $this->logger->warning('SyncGmailMessageBatch: messages permanently unfetchable, skipping', [
+                    'accountId' => $account->id,
+                    'statuses'  => $fetch['doubtful'],
+                ]);
+
+                $unfetchable += $fetch['doubtful'];
+            }
+        }
+
+        // Written down, so the next listing does not name them again. A
+        // message Gmail lists and answers 404 for is not going to arrive
+        // by being asked for every hour.
+        foreach ($unfetchable as $goneId => $status) {
+            $goneId = (string) $goneId;
+
+            if ('' !== $goneId && false === isset($alreadySkipped[$goneId])) {
+                $this->em->persist(new GmailSkippedMessage($account, $goneId, GmailSkipReason::Unfetchable, status: $status));
+                $alreadySkipped[$goneId] = true;
+                ++$newlySkipped;
             }
         }
 
@@ -187,7 +246,7 @@ final readonly class SyncGmailMessageBatchHandler
                 'count'     => count($fetch['retryable']),
             ]);
 
-            $this->putBack($account, $fetch['retryable'], $onlyMissing);
+            $this->putBack($account, $fetch['retryable'], $onlyMissing, $attempts);
         }
 
         /** @var list<array{message: Message, account: Account}> $built */
@@ -263,7 +322,7 @@ final readonly class SyncGmailMessageBatchHandler
             // while its twin still held it, a duplicate key, and the whole
             // batch failed and was fetched again on every retry (#168).
             if ('' !== $gmailId) {
-                $known = $this->messageRepository->findOneByGmailIdForUser($account->usr, $gmailId);
+                $known = $this->messageProviderIdRepository->findOneByGmailIdForUser($account->usr, $gmailId);
 
                 if (null !== $known) {
                     // A native Gmail row: Gmail is the authority on its flags,
@@ -279,6 +338,54 @@ final readonly class SyncGmailMessageBatchHandler
                 }
             }
 
+            // ── Our own send: Gmail's copy of a row plMail already has ────────
+            // Mail sent from plMail is written as a row when it is sent; Gmail
+            // files its own copy in Sent, and the listing reports that copy
+            // like any other new message. The row has no Gmail id to be found
+            // by above, so the copy was built as a second row: every reply
+            // listed twice, the copy in a conversation of its own (#676).
+            //
+            // Found by Message-ID instead, which plMail stamped on the mail
+            // before sending it, and only among rows sent from this account
+            // that no Gmail id has reached yet. Enriched as a native row: this
+            // account's Gmail is the authority on its labels and flags from
+            // now on, exactly as for mail it received.
+            //
+            // Only SENT mail, and only this account's: a Gmailify sibling's
+            // copy is the merge further down, and a row of this account with
+            // this Message-ID that was not sent from here is not this mail.
+            if ($targetAccount === $account && true === in_array('SENT', $labelIds, true)) {
+                $rfcMessageId = MessageIdHelper::normalise($headers['message-id'] ?? '');
+                $sentRow      = '' !== $rfcMessageId
+                    ? $this->messageThreadingRepository->findSentAwaitingGmailCopy($account, $rfcMessageId)
+                    : null;
+
+                if (null !== $sentRow) {
+                    $this->enrichExisting($sentRow, $labelIds, $gmailId, $account, $account, true);
+
+                    // So the answer, which Gmail files under this id and which
+                    // is threaded by nothing else, finds the conversation.
+                    $gmailThreadId = (string) ($payload['threadId'] ?? '');
+
+                    if ('' !== $gmailThreadId) {
+                        $sentRow->providerThreadKey ??= $gmailThreadId;
+                        $this->messageThreader->adoptProviderThreadKey($sentRow, $gmailThreadId);
+
+                        // Gmail filed it apart from the conversation it was
+                        // written in: an encrypted reply, whose subject went
+                        // out as "...". Recorded, so rebuilding the threads
+                        // leaves it there. See Message::$placedByHeaders.
+                        if (null !== $sentRow->thread && $sentRow->providerThreadKey !== $sentRow->thread->providerThreadKey) {
+                            $sentRow->placedByHeaders = true;
+                        }
+                    }
+
+                    $enriched++;
+                    $affectedAccounts[(int) $account->id] = $account;
+                    continue;
+                }
+            }
+
             // ── Claimed by nobody: is it another account's copy? ──────────────
             // A message whose headers name neither this account nor any other
             // is this account's — it is in its mailbox. But Gmail may have
@@ -290,15 +397,11 @@ final readonly class SyncGmailMessageBatchHandler
             // same Message-ID, and a copy found there is enriched instead,
             // exactly as a Gmailify sibling's is below.
             //
-            // Not with Gmailify switched off. With it off, received mail reaches
-            // this point only when it names this account, so what is left is
-            // mail this account sent as another address, and merging that into
-            // the other account's copy would link it to Gmail again: the very
-            // link the switch took off (#205).
+            // Only the accounts this Gmail mailbox is said to collect for; with
+            // none of them nobody is asked, and the message is stored here.
             if (
-                true === $account->gmailifyEnabled
-                && $targetAccount === $account
-                && false === $this->namesCarrier($labelIds, $headers, $account)
+                $targetAccount === $account
+                && false === $this->namesCarrier($labelIds, $headers, $account, $siblingAccounts)
             ) {
                 $copy = $this->copyOnAnotherAccount($headers, $siblingAccounts);
 
@@ -324,7 +427,7 @@ final readonly class SyncGmailMessageBatchHandler
                 $rfcMessageId = MessageIdHelper::normalise($headers['message-id'] ?? '');
 
                 if ('' !== $rfcMessageId) {
-                    $existing = $this->messageRepository->findOneForAccountByMessageId($targetAccount, $rfcMessageId);
+                    $existing = $this->messageThreadingRepository->findOneForAccountByMessageId($targetAccount, $rfcMessageId);
 
                     if (null !== $existing && false === $this->mayTakeGmailId($existing, $account)) {
                         $newlySkipped += $this->recordHeldElsewhere($account, $gmailId, $labelIds, $headers, $alreadySkipped, $nowStored);
@@ -380,7 +483,13 @@ final readonly class SyncGmailMessageBatchHandler
             return;
         }
 
-        $this->em->flush();
+        try {
+            $this->em->flush();
+        } catch (\Throwable $refused) {
+            $this->refused($refused, $message, $account, $payloads);
+
+            return;
+        }
 
         // Gmailify means the owning account is not always the carrier, so each
         // message carries its own — threading and JMAP state belong to the
@@ -411,6 +520,88 @@ final readonly class SyncGmailMessageBatchHandler
     // ── Private ───────────────────────────────────────────────────────────────
 
     /**
+     * The database refused the batch's flush: one message in it that it would not
+     * take, and the other 49 with it (#674).
+     *
+     * Rethrowing was all this did. The batch then failed its five retries, and
+     * the next hourly listing named the same 50 ids again, because none of
+     * them was stored and none was written down as skipped — an import that
+     * sat one batch short of done, for good, with the same error every hour.
+     *
+     * So a batch of several is put back as batches of one, and the one the
+     * database refuses on its own is written down as Unstorable: the rest of
+     * the batch is stored and the listing stops asking. Split rather than
+     * stored one at a time here, as MessageSyncer does for IMAP, because each
+     * of these is a whole fetch-and-build with its own retries; one message's
+     * second refusal should cost one message.
+     *
+     * A refusal that may pass — a lost connection, a deadlock, or anything
+     * that left the manager open and so was no refused write — is rethrown for
+     * the retry ladder, as before. Writing a message off for a hiccup would
+     * lose it until someone ran `app:gmail:skipped --forget`.
+     *
+     * @param array<array-key, array<string,mixed>> $payloads  as GmailApiClient::getMessages() returns them
+     */
+    private function refused(\Throwable $refused, SyncGmailMessageBatchMessage $message, Account $account, array $payloads): void
+    {
+        if (true === $this->em->isOpen()
+            || $refused instanceof RetryableException
+            || $refused instanceof ConnectionException
+        ) {
+            throw $refused;
+        }
+
+        $this->registry->resetManager();
+
+        $gmailIds = array_values(array_filter(
+            array_map(static fn (array $payload): string => (string) ($payload['id'] ?? ''), $payloads),
+            static fn (string $id): bool => '' !== $id,
+        ));
+
+        if (count($gmailIds) > 1) {
+            $this->logger->notice('SyncGmailMessageBatch: the database refused the batch; putting it back one message at a time', [
+                'accountId' => $account->id,
+                'count'     => count($gmailIds),
+                'error'     => $refused->getMessage(),
+            ]);
+
+            $stamps = true === $account->needsBackfill()
+                ? [new TransportNamesStamp([GmailApiSyncer::IMPORT_QUEUE])]
+                : [];
+
+            foreach ($gmailIds as $gmailId) {
+                $this->bus->dispatch(
+                    new SyncGmailMessageBatchMessage((int) $account->id, [$gmailId], $this->origin->current(), $message->onlyMissing ?? false),
+                    $stamps,
+                );
+            }
+
+            return;
+        }
+
+        // The account as the fresh manager knows it: the one in hand belonged
+        // to the manager the refusal closed.
+        $account = $this->accountRepository->find($message->accountId);
+        $gmailId = $gmailIds[0] ?? '';
+
+        if (null === $account || '' === $gmailId) {
+            throw $refused;
+        }
+
+        $this->logger->error('SyncGmailMessageBatch: the database refused a message; recording it as skipped', [
+            'accountId' => $account->id,
+            'gmailId'   => $gmailId,
+            'error'     => $refused->getMessage(),
+            'exception' => $refused,
+        ]);
+
+        if ([] === $this->skipped->findGmailIdsAmong($account, [$gmailId])) {
+            $this->em->persist(new GmailSkippedMessage($account, $gmailId, GmailSkipReason::Unstorable));
+            $this->em->flush();
+        }
+    }
+
+    /**
      * Queue these ids to be fetched later: after the account's quota refusal
      * has cleared, if it is under one, and after a short pause otherwise.
      *
@@ -425,10 +616,11 @@ final readonly class SyncGmailMessageBatchHandler
      *
      * @param list<string> $gmailIds
      */
-    private function putBack(Account $account, array $gmailIds, bool $onlyMissing): void
+    private function putBack(Account $account, array $gmailIds, bool $onlyMissing, int $attempts, int $atLeastSeconds = 0): void
     {
         $wait  = $this->pacer->waitSeconds($account);
         $delay = $wait > 0 ? 1000 * ($wait + random_int(1, 15)) : self::RETRY_DELAY_MS;
+        $delay = max($delay, 1000 * $atLeastSeconds);
 
         $stamps = [new DelayStamp($delay)];
 
@@ -437,7 +629,7 @@ final readonly class SyncGmailMessageBatchHandler
         }
 
         $this->bus->dispatch(
-            new SyncGmailMessageBatchMessage((int) $account->id, $gmailIds, $this->origin->current(), $onlyMissing),
+            new SyncGmailMessageBatchMessage((int) $account->id, $gmailIds, $this->origin->current(), $onlyMissing, $attempts),
             $stamps,
         );
 
@@ -447,6 +639,91 @@ final readonly class SyncGmailMessageBatchHandler
             'delaySeconds' => intdiv($delay, 1000),
             'quota'        => $wait > 0,
         ]);
+    }
+
+    /**
+     * Whether a re-read must leave the row's labels as they are (#810).
+     *
+     * Yes while a local label change is on its way to Gmail and Gmail does not
+     * show it yet: the re-read was asked for before the change landed — the
+     * push that opening a conversation sends, say, with the conversation
+     * trashed a second later — so its answer is the state the user just left,
+     * and writing it back is the conversation reappearing in the Inbox until
+     * the next push takes it away again. That next push brings a re-read of
+     * its own, which settles it.
+     *
+     * The guard goes once Gmail agrees, whichever job got it there, and once
+     * the grace window has passed: a change that never arrived must not keep
+     * the row from Gmail for good. ApplyGmailLabelsHandler clears it too, the
+     * moment batchModify succeeds.
+     *
+     * @param list<string> $labelIds
+     */
+    private function keepsLocalLabels(Message $existing, array $labelIds, Account $carrier, bool $placementIsLocal): bool
+    {
+        $pending = $existing->labelsTouchedAt;
+
+        if (null === $pending) {
+            return false;
+        }
+
+        $cutoff = new DateTimeImmutable('-' . ThreadStatusUpdater::PENDING_GRACE_MINUTES . ' minutes');
+
+        if ($pending > $cutoff && false === $this->messageBuilder->translatedLabelsAgree($existing, $labelIds, $carrier, $placementIsLocal)) {
+            $this->logger->info('SyncGmailMessageBatch: kept a label change Gmail has not confirmed yet', [
+                'messageId' => $existing->id,
+                'touchedAt' => $pending->format(DATE_ATOM),
+            ]);
+
+            return true;
+        }
+
+        $existing->labelsTouchedAt = null;
+
+        return false;
+    }
+
+    /**
+     * Gmail's labels onto the row, and the inbox category they decide.
+     *
+     * @param list<string> $labelIds
+     */
+    private function applyGmailLabels(Message $existing, array $labelIds, Account $target, Account $carrier, bool $placementIsLocal): void
+    {
+        $existing->gmailLabelIds = $labelIds;
+
+        // A sibling's IMAP copy keeps its placement: the folder it is in decides
+        // Inbox, Trash and Spam, not what Gmail did with its own copy.
+        $this->messageBuilder->applyTranslatedLabels($existing, $labelIds, $target, $carrier, $placementIsLocal);
+
+        // ## Recategorise, because the line above changed the only signal
+        //
+        // On a Gmail row the categorizer reads nothing but the CATEGORY_*
+        // labels, and those have just been overwritten with Gmail's current
+        // answer. Without this, category keeps whatever ingest computed —
+        // and Gmail re-classifies after delivery, as well as every time the
+        // user moves mail between tabs, so that answer goes stale on exactly
+        // the mail this re-fetch exists to keep current.
+        //
+        // The drift was visible: the message view explains the category live
+        // from the labels, while the inbox tabs filter on the thread's stored
+        // column. A relabelled promotion said "Gmail said so: CATEGORY_
+        // PROMOTIONS" in the reading pane and sat in Primary in the list,
+        // until the next `app:backfill category` run.
+        //
+        // Empty correspondent map on purpose: gmailLabelIds is non-null by the
+        // line above, so the categorizer takes its Gmail branch and never
+        // reaches the correspondence override that map feeds.
+        // The reader's own preference, which is what decides whether Gmail's
+        // labels are authoritative here at all. Without it this path would
+        // re-derive the category from the shipped default and quietly undo the
+        // choice of anybody who asked plMail to overrule Google — on the very
+        // account where they asked for it.
+        $existing->category = $this->categorizer->categorize(
+            $existing,
+            [],
+            $existing->account->usr?->categorySorting,
+        );
     }
 
     /**
@@ -509,40 +786,13 @@ final readonly class SyncGmailMessageBatchHandler
             $existing->gmailCarrierAccount = $carrier;
         }
 
-        $existing->gmailLabelIds = $labelIds;
-
-        // A sibling's IMAP copy keeps its placement: the folder it is in decides
-        // Inbox, Trash and Spam, not what Gmail did with its own copy.
-        $this->messageBuilder->applyTranslatedLabels($existing, $labelIds, $target, $carrier, false === $ownsFlags);
-
-        // ## Recategorise, because the line above changed the only signal
-        //
-        // On a Gmail row the categorizer reads nothing but the CATEGORY_*
-        // labels, and those have just been overwritten with Gmail's current
-        // answer. Without this, category keeps whatever ingest computed —
-        // and Gmail re-classifies after delivery, as well as every time the
-        // user moves mail between tabs, so that answer goes stale on exactly
-        // the mail this re-fetch exists to keep current.
-        //
-        // The drift was visible: the message view explains the category live
-        // from the labels, while the inbox tabs filter on the thread's stored
-        // column. A relabelled promotion said "Gmail said so: CATEGORY_
-        // PROMOTIONS" in the reading pane and sat in Primary in the list,
-        // until the next `app:backfill category` run.
-        //
-        // Empty correspondent map on purpose: gmailLabelIds is non-null by the
-        // line above, so the categorizer takes its Gmail branch and never
-        // reaches the correspondence override that map feeds.
-        // The reader's own preference, which is what decides whether Gmail's
-        // labels are authoritative here at all. Without it this path would
-        // re-derive the category from the shipped default and quietly undo the
-        // choice of anybody who asked plMail to overrule Google — on the very
-        // account where they asked for it.
-        $existing->category = $this->categorizer->categorize(
-            $existing,
-            [],
-            $existing->account->usr?->categorySorting,
-        );
+        // A local label change Gmail has not confirmed yet (#810): this answer
+        // predates it, so the row keeps its own labels — and the category they
+        // decide — until the re-read that follows the change. See
+        // keepsLocalLabels().
+        if (false === $this->keepsLocalLabels($existing, $labelIds, $carrier, false === $ownsFlags)) {
+            $this->applyGmailLabels($existing, $labelIds, $target, $carrier, false === $ownsFlags);
+        }
 
         if (true === $ownsFlags) {
             // A stored draft whose message now carries SENT and no longer
@@ -659,7 +909,10 @@ final readonly class SyncGmailMessageBatchHandler
      *
      * The message is in THIS account's Gmail mailbox, so it is this account's
      * unless another connected account has a better claim to it. That is the
-     * rule; everything below is the "better claim".
+     * rule; everything below is the "better claim". Only an account whose
+     * owner said this Gmail account collects its mail can have one
+     * (Account::$gmailCollectedBy). With none, everything is stored here, and
+     * an account holding the same mail lists it as well: twice, and both true.
      *
      * It used to be the other way round: a message was stored only when its
      * headers named this account, and anything else was dropped. Measured on
@@ -671,23 +924,14 @@ final readonly class SyncGmailMessageBatchHandler
      * it in, and none of it belongs to any other account.
      *
      * Received mail (no SENT, no DRAFT label):
-     *   - With Gmailify attribution, GmailAddressFilter::resolveReceivedAccount
-     *     picks a sibling when one is named; the carrier otherwise.
-     *   - Without it, mail genuinely addressed to this account only. Switching
-     *     Gmailify attribution off is a deliberate "only what was sent to this
-     *     address", and it stays that.
-     *
-     *     Read with the same rule as with it on, and declined when the rule
-     *     names another account. Asking only "does Delivered-To name this
-     *     account" took in mail Gmail was still collecting for the other
-     *     address: Gmail writes its OWN address into Delivered-To when it
-     *     collects, and a server that adds no stamp of its own leaves that as
-     *     the only one. Such mail was stored here and again on the other
-     *     account by its own IMAP sync (#205). Mail Bcc'd to the other address
-     *     keeps no trace of it, so that still lands here; the handbook says so.
+     *   - GmailAddressFilter::resolveReceivedAccount picks a sibling when one
+     *     is named; this account otherwise. Mail is never declined for naming
+     *     another address: while the old switch was off it was (#205), and an
+     *     account sharing the Gmail address made this mailbox decline its own
+     *     mail (#842).
      *
      * Sent mail and drafts (SENT or DRAFT):
-     *   - From a Gmailify sibling, with attribution on → the sibling.
+     *   - From a Gmailify sibling → the sibling.
      *   - Otherwise → this account. A message in this account's Sent was sent
      *     by its owner, whichever of their addresses it went out as.
      *
@@ -707,18 +951,13 @@ final readonly class SyncGmailMessageBatchHandler
             return null;
         }
 
-        $written          = true === in_array('SENT', $labelIds, true) || true === in_array('DRAFT', $labelIds, true);
-        $gmailifyEnabled  = $account->gmailifyEnabled;
+        $written = true === in_array('SENT', $labelIds, true) || true === in_array('DRAFT', $labelIds, true);
 
         if (false === $written) {
-            if (false === $gmailifyEnabled) {
-                return $this->addressFilter->resolveReceivedAccount($headers, $account, $siblingAccounts) === $account ? $account : null;
-            }
-
             return $this->addressFilter->resolveReceivedAccount($headers, $account, $siblingAccounts) ?? $account;
         }
 
-        if (true === $this->addressFilter->isSentByAccount($headers, $account) || false === $gmailifyEnabled) {
+        if (true === $this->addressFilter->isSentByAccount($headers, $account, $siblingAccounts)) {
             return $account;
         }
 
@@ -739,21 +978,33 @@ final readonly class SyncGmailMessageBatchHandler
      * Whether the headers themselves tie the message to this account, as
      * opposed to its having landed here because nobody else claimed it.
      *
-     * @param list<string>         $labelIds
-     * @param array<string,string> $headers
+     * By any of the account's own addresses, not only the one it was
+     * connected as (#823): a Google account whose primary address changed
+     * receives at the new one, and mail to it named nobody.
+     *
+     * @param list<string>          $labelIds
+     * @param array<string,string>  $headers
+     * @param array<string,Account> $siblingAccounts normalisedEmail → Account
      */
-    private function namesCarrier(array $labelIds, array $headers, Account $account): bool
+    private function namesCarrier(array $labelIds, array $headers, Account $account, array $siblingAccounts): bool
     {
         $written = true === in_array('SENT', $labelIds, true) || true === in_array('DRAFT', $labelIds, true);
 
         return true === $written
-            ? $this->addressFilter->isSentByAccount($headers, $account)
-            : $this->addressFilter->isAddressedToAccount($headers, $account);
+            ? $this->addressFilter->isSentByAccount($headers, $account, $siblingAccounts)
+            : $this->addressFilter->isAddressedToAccount($headers, $account, $siblingAccounts);
     }
 
     /**
      * The same message already stored on another of the user's accounts, by
      * RFC Message-ID, or null.
+     *
+     * Not that account's own sent copy (#823). This is asked about mail in
+     * this mailbox that names nobody — Bcc'd mail, most often — and when
+     * the other account is the one that WROTE it, its row is what it sent,
+     * not a copy of what this mailbox received. Taken for one, a message
+     * one of the user's accounts Bcc'd to another was left on the sender
+     * and never reached the recipient's inbox.
      *
      * @param array<string,string>  $headers
      * @param array<string,Account> $siblingAccounts normalisedEmail → Account; one account can appear under several keys
@@ -775,9 +1026,9 @@ final readonly class SyncGmailMessageBatchHandler
 
             $asked[(int) $sibling->id] = true;
 
-            $existing = $this->messageRepository->findOneForAccountByMessageId($sibling, $rfcMessageId);
+            $existing = $this->messageThreadingRepository->findOneForAccountByMessageId($sibling, $rfcMessageId);
 
-            if (null !== $existing) {
+            if (null !== $existing && false === $this->isOwnSend($existing, $sibling)) {
                 return $existing;
             }
         }
@@ -785,33 +1036,31 @@ final readonly class SyncGmailMessageBatchHandler
         return null;
     }
 
+    /** Whether $owner wrote this row: its From is one of $owner's own addresses. */
+    private function isOwnSend(Message $row, Account $owner): bool
+    {
+        $from = (string) $row->fromAddress;
+
+        if ('' === $from) {
+            return false;
+        }
+
+        return true === in_array($this->addressFilter->normalise($from), $this->addressFilter->ownAddresses($owner), true);
+    }
+
     /**
-     * Build a map of normalised email address → Account for all active
-     * accounts belonging to the same user as $account, excluding $account itself.
+     * Normalised address → Account for the active accounts whose owner said
+     * this Gmail account collects their mail. Every address that is theirs,
+     * not only the one each was connected as: see
+     * GmailAddressFilter::siblingMap().
      *
      * @return array<string, Account>
      */
     private function buildSiblingAccountMap(Account $account): array
     {
-        $user     = $account->usr;
-        $siblings = $this->accountRepository->findBy(['usr' => $user, 'isActive' => true]);
-        $map      = [];
+        $siblings = $this->accountRepository->findBy(['usr' => $account->usr, 'mailEnabled' => true, 'gmailCollectedBy' => $account]);
 
-        foreach ($siblings as $sibling) {
-            if ($sibling->id === $account->id) {
-                continue;
-            }
-
-            $email = (string) $sibling->email;
-
-            if ('' === $email) {
-                continue;
-            }
-
-            $map[$this->addressFilter->normalise($email)] = $sibling;
-        }
-
-        return $map;
+        return $this->addressFilter->siblingMap($account, $siblings);
     }
 
     /**

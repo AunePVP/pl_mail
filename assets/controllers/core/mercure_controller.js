@@ -401,6 +401,14 @@ export default class extends Controller {
             // not a feature's job to remember it. Carries the change sequence;
             // the sidebar ignores one it has already counted.
             this.dispatch("mail-changed", {detail: data});
+        } else if (data.type === "tasks.changed") {
+            // The user's tasks or lists changed, by any route: a phone over
+            // JMAP, a Microsoft To Do or CalDAV sync, another tab. Published
+            // by App\Service\Task\TaskNotifier from the same drain that tells
+            // the phones, and kept off `mail.changed` because its number counts
+            // task changes, not mail ones. tasks--live reloads the pane for a
+            // sequence it has not drawn.
+            this.dispatch("tasks-changed", {detail: data});
         } else if (data.type === "calendar.sync-finished") {
             // Published by App\Service\Calendar\CalendarNotifier on both the
             // success and the failure path. The account-health card is the
@@ -421,6 +429,16 @@ export default class extends Controller {
             // indicator re-reads it — so a nudge that is missed costs one stale
             // render rather than a wrong number.
             this.dispatch("jobs-changed", {detail: data});
+        } else if (data.type === "job.outcome") {
+            // How a background job ended, as a toast the server rendered —
+            // the same shape as mail.send-outcome below, for the same reason.
+            // Published by App\Service\Job\JobNotifier::outcome() for the
+            // jobs whose result is a sentence (an import's counts, #672): a
+            // finished job leaves the indicator at once, so this is the only
+            // place that sentence can go.
+            if ("string" === typeof data.stream && "" !== data.stream) {
+                Turbo.renderStreamMessage(data.stream);
+            }
         } else if (data.type === "mail.send-outcome") {
             // The one branch here that renders rather than dispatches, and it
             // is deliberate: the payload carries a turbo-stream the SERVER
@@ -497,6 +515,13 @@ export default class extends Controller {
             // more, so a missed message costs a strip that is one sync stale
             // rather than a wrong one.
             this.dispatch("insights-changed", {detail: data});
+        } else if (data.type === "sender-picture.found") {
+            // Published by App\Service\Mail\SenderPicture\SenderPictureNotifier
+            // when a background lookup found a sender's picture (#639). Carries
+            // the answer — a key naming the rows and the picture's URL — because
+            // it is one string, and re-asking for it per tab would cost more
+            // than the message. mail--sender-pictures puts it on screen.
+            this.dispatch("sender-picture-found", {detail: data});
         }
     }
 }

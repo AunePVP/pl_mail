@@ -8,7 +8,7 @@ use App\Domain\Enum\Integration\Provider;
 use App\Domain\Exception\IntegrationException;
 use App\Entity\Integration\Integration;
 use App\Entity\Integration\IntegrationProviderConfig;
-use App\Repository\Integration\IntegrationProviderConfigRepository;
+use App\Repository\Integration\IntegrationProviderConfig\IntegrationProviderConfigRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -81,6 +81,35 @@ final readonly class IntegrationConnector
         if ('' !== $secret) {
             $integration->secret = $secret;
         }
+
+        $error = $this->probe($integration);
+
+        $this->entityManager->flush();
+
+        return $error;
+    }
+
+    /**
+     * Save a credential the service handed over itself — a browser approval
+     * (#235) — and try it, exactly as save() does for a typed one.
+     *
+     * A second entry point rather than save() reshaped to work without a form:
+     * save()'s "blank keeps the stored secret" rule is about a form field that
+     * never renders its value, and has no meaning here, where there is always
+     * a secret. Keeping save() untouched means the manual path cannot regress
+     * because of this one.
+     *
+     * The caller has already set the address and username on the entity.
+     *
+     * @return string|null the failure message, or null when the service answered
+     */
+    public function saveObtained(Integration $integration, #[\SensitiveParameter] string $secret): ?string
+    {
+        if (null === $integration->id) {
+            $this->entityManager->persist($integration);
+        }
+
+        $integration->secret = $secret;
 
         $error = $this->probe($integration);
 

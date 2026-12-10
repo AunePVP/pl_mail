@@ -17,23 +17,17 @@ git grep -n "FORK (FORK.md)"
 
 ## Abweichungen
 
-### 1. IMAP-Befehls-Timeout 240 s statt 30 s
+### 1. IMAP-Befehls-Timeout 240 s statt 30 s (entfallen mit v0.4.3)
 
-`src/Infrastructure/ImapClient/ImapConnection.php`: neue Konstante `COMMAND_TIMEOUT_SECONDS = 240.0`;
-`command()` wartet nach dem Login `max(timeoutSeconds, 240)` s auf die Antwort, wenn der Aufrufer
-nicht weniger als 30 s verlangt hat. Verbinden, TLS, `CAPABILITY` und Login (auch XOAUTH2) behalten
-den Timeout des Aufrufers. Test: `tests/Infrastructure/ImapClient/ForkCommandDeadlineTest.php`.
+Das Original hat denselben Fehler in v0.4.3 selbst behoben
+([karatektus/pl_mail#565](https://github.com/karatektus/pl_mail/issues/565)), und besser: Die 30 s
+sind dort wieder die Zeit, die der Server **still sein** darf, nicht die Frist für die ganze Antwort.
+Jedes Stück, das ankommt, schiebt die Frist weiter; ein toter Server fällt nach 30 s auf statt nach
+240 s. Für den ganzen Importschritt gilt weiter die Grenze von 300 s (`ImapDeadline`), deshalb bleibt
+`IMPORT_PAGE_BYTES` (Abweichung 3) sinnvoll.
 
-Bis 2026-11-02 galten die 240 s für jeden Befehl, auch `CAPABILITY`/`LOGIN`/`AUTHENTICATE` vor dem
-Login, und überschrieben kürzere Timeouts: Ein Server, der grüßt und dann hängt, hielt einen Sync
-4 min fest, und der 10-s-Verbindungstest im Browser lief in PHPs 30-s-Grenze (Fatal Error statt
-Meldung).
-
-**Grund:** Im Original ist der 30-s-Timeout die Frist für die *ganze* Antwort eines Befehls. Eine
-Import-Seite (50 Mails mit vollem Inhalt in einem `UID FETCH`) war auf einem Firmen-Postfach bis
-569 MB groß, der Server liefert ~3,5 MB/s. 608 von 1 797 INBOX-Seiten brauchten länger als 30 s;
-der Erstimport brach jede Viertelstunde an derselben Seite ab, nur neue Mails kamen an.
-**Kandidat fürs Original:** ja (nächstes Issue dort: #95).
+Beim Update auf v0.5.0 ist `ImapConnection.php` deshalb wieder die Datei des Originals;
+`COMMAND_TIMEOUT_SECONDS` und `ForkCommandDeadlineTest` sind entfernt.
 
 ### 2. Erstimport nur ab einem Datum (`IMPORT_SINCE`)
 
@@ -90,6 +84,13 @@ Lauf in der CI, etwa bei einem größeren Update vom Original: Actions → E2E �
 `CLAUDE.md` (Regeln, Arbeitsweise, Betrieb, Debuggen), `AGENTS.md` (Verweis darauf für Codex,
 Cursor, Gemini CLI u. a.) und der Eintrag `CLAUDE.local.md` in `.gitignore`.
 
+Seit v0.5.0 hat das Original eine eigene `CLAUDE.md` („Notes for coding agents“, für die Arbeit am
+Original: Milestone-Branches, Issue zuerst, `bin/agent-test`). Im Fork gilt weiter unsere; bei einem
+Update gibt es an der Datei deshalb einen Konflikt, der mit unserer Fassung gelöst wird
+(`git checkout --ours CLAUDE.md`). Was davon auch hier gilt, steht in unserer CLAUDE.md unter
+„Arbeitsweise“. `.gitignore` folgt dem Original (`/.claude/*` bleibt draußen, `/.claude/skills/` ist
+Teil des Repos), dazu unsere Zeile für `CLAUDE.local.md`.
+
 Die iOS-App ist ein eigener Fork (AunePVP/pl_mail_ios, lokal `ios/`, nur über `.git/info/exclude`
 ignoriert, keine Dateiänderung); CLAUDE.md → „iOS-App“ regelt, wann ein Web-Feature dort ein Issue bekommt.
 
@@ -112,29 +113,17 @@ Zwei Funde aus einer Sicherheitsprüfung (2026-11-01), beide nicht im Original b
 
 **Kandidat fürs Original:** ja, beide (dort erst Issue, nur nach Freigabe).
 
-### 8. Absenderprüfung bei iCloud-Konten
+### 8. Absenderprüfung bei iCloud-Konten (entfallen mit v0.4.2)
 
-`src/Service/Mail/SenderAuthentication.php`: `KNOWN_RECEIVERS` bekommt `'me.com' => 'icloud.com'`;
-`verdict()` liest die Authentication-Results-Zeilen neu (neue Methoden `isOneReport()`,
-`reportPasses()`, `results()`). Test: neue Fälle `icloud: …` in
-`tests/Service/Mail/SenderAuthenticationTest.php`.
+Das Original liest Apples Prüfzeilen seit v0.4.2 selbst
+([karatektus/pl_mail#462](https://github.com/karatektus/pl_mail/issues/462), von uns gemeldet):
+`me.com` gehört zu `icloud.com`, BIMI- und ARC-Zeilen zählen nicht als Fehlschlag, mehrere
+`dkim-verifier`-Zeilen sind erlaubt. Beim Update auf v0.5.0 sind `SenderAuthentication.php` und sein
+Test deshalb wieder die Dateien des Originals, ohne Fork-Stelle.
 
-- Zeilen ohne dmarc/dkim/spf-Ergebnis (iCloud schreibt BIMI und ARC je in eine eigene Zeile) sind
-  neutral statt ein Fehlschlag; bleibt nichts übrig → `Unknown`.
-- Berichten die geglaubten Zeilen DMARC höchstens einmal, werden sie als *ein* Bericht gelesen wie
-  Gmails eine Zeile. Ein DMARC-Ergebnis außer `pass`/`none` ist dann `Fail`, auch wenn eine andere
-  Zeile ein ausgerichtetes DKIM/SPF-pass hat. Berichten zwei Zeilen DMARC, gilt weiter die Regel
-  des Originals (jede Zeile muss bestehen).
-
-**Grund:** Auf `imap.mail.me.com` war jede Mail `Unknown` (Hostdomain `me.com`, Authserv-IDs
-`*.icloud.com`), mit bloßer Zuordnung `Fail` (BIMI/ARC-Zeilen bestehen nie). Buchungen echter
-Absender wurden so nie direkt in den Kalender geschrieben. Die Regel „jede Zeile muss bestehen“
-pro Methodenzeile hätte nicht gereicht: iCloud schreibt eine `dkim-verifier`-Zeile pro Signatur, im
-iCloud-Konto der Produktion bei 4149 von 13068 Mails mehrere (Absender + Versanddienst), die nicht
-ausgerichtete wäre jedes Mal `Fail` gewesen. `dmarc.icloud.com` und `spf.icloud.com` kamen dort in
-keiner Mail doppelt vor – passt zu RFC 8601 §5 (iCloud entfernt eingehende Zeilen mit seinen IDs),
-ist aber kein Beweis; belegt hat Apple das nirgends.
-**Kandidat fürs Original:** ja (dort erst Issue, nur nach Freigabe).
+Unterschied zu unserer alten Fassung: Ein DMARC-Ergebnis außer `pass` ist dort kein Veto mehr, wenn
+DKIM oder SPF für die Absenderdomain besteht; zwei verschiedene DMARC- oder SPF-Ergebnisse sind ein
+Fehlschlag.
 
 ### 9. Reasoning des Schreib-Modells abschaltbar
 
@@ -170,21 +159,12 @@ Datenbank, der Konfig-Export des Originals kennt sie nicht).
 kostet das viel Zeit und bringt wenig.
 **Kandidat fürs Original:** ja, dort als Feld in `ai_settings` (dort erst Issue, nur nach Freigabe).
 
-### 10. `Cache-Control: immutable` für `/assets`
+### 10. `Cache-Control: immutable` für `/assets` (entfallen mit v0.4.3)
 
-`frankenphp/Caddyfile`: Matcher `@assets` (`path /assets/*` und `file`) mit
-`Cache-Control: public, max-age=31536000, immutable` vor `php_server`.
-
-**Grund:** Die Seite zeigt morgens sofort Mail, reagiert aber 10 s lang auf keinen Klick. Gemessen
-(Caddy-Access-Log, 2026-11-02): nach dem HTML lädt der Browser ~185 einzelne ES-Module (alle
-Stimulus-Controller sind eager; Stimulus startet erst, wenn alle da sind), letztes Modul 9,5–11,7 s
-nach dem HTML, serverseitig jedes < 30 ms. Das Original sendet für `/assets` kein `Cache-Control`,
-nur ETag und Last-Modified; der Browser schätzt die Frische und fragt nach einer Nacht alles neu an.
-Caddys ETag ist mtime+Größe, jedes neue Image gibt allen Dateien eine neue mtime: 184 bedingte
-Requests nach einem Update, 184× die volle Datei. Die Dateinamen tragen den Inhalts-Hash
-(`asset-map:compile`), sind also sicher dauerhaft cachebar. `file` im Matcher, damit ein 404 aus
-`index.php` für einen nicht mehr existierenden Namen nicht ein Jahr gecacht wird.
-**Kandidat fürs Original:** ja (dort erst Issue, nur nach Freigabe).
+Das Original sendet den Header seit v0.4.3 selbst (`frankenphp/Caddyfile`, Matcher `@fingerprinted`):
+ein Jahr, `immutable`, nur bei Status 200 und 304 und nicht für die JSON-Manifeste. Unser eigener
+Block (`@assets` mit `file`) ist beim Update auf v0.5.0 entfernt; das Caddyfile hat keine Fork-Stelle
+mehr.
 
 ### 11. Neue Mail wartet beim Einsortieren nicht mehr 20 s auf sich selbst
 
@@ -204,19 +184,21 @@ Median bei 0,4 s. Ein „Neu fragen“ ohne Warteschlange und echte Hintergrunda
 zur Seite.
 **Kandidat fürs Original:** ja (dort erst Issue, nur nach Freigabe).
 
-### 12. Filterregeln „Archivieren“ und „Als Spam markieren“ legen Mail richtig ab
+### 12. Filterregel „Archivieren“ gibt der Mail ihr Archiv-Label
 
 `src/Service/Rule/RuleActionExecutor.php`: `moveOutOfInbox()` gibt bei „Archivieren“ das
-Archiv-Label (wie `ThreadStatusUpdater::archive()`); „Als Spam markieren“ geht über die neue Methode
-`moveToSpam()` denselben Weg wie das Verschieben-Menü (`attachLabel` + `moveCopies` +
-`detachLabel(Inbox, moveOnImap: false)`), statt auf dem Server zu archivieren. Test:
+Archiv-Label (wie `ThreadStatusUpdater::archive()`). Test:
 `tests/Service/Rule/ForkRuleLeavesInboxTest.php`.
 
-**Grund:** In der Produktion laufen 7 Regeln „Als Spam markieren“. Am 2026-11-02 lagen 66 so
-erfasste Mails eines Kontos auf dem Server in Archivordnern statt im Spam-Ordner – plMail zeigte
-sie als Spam, alle anderen Programme im Archiv, der Spamfilter des Servers lernte nichts. Per Regel archivierte Mail hatte gar kein Label mehr und stand in keiner
-Liste (nicht Posteingang, nicht Archiv). Schon so abgelegte Mail wird nicht nachträglich verschoben.
-**Kandidat fürs Original:** ja (dort erst Issue, nur nach Freigabe).
+**Grund:** Per Regel archivierte Mail hatte gar kein Label mehr und stand in keiner Liste (nicht
+Posteingang, nicht Archiv).
+
+Bis zum Update auf v0.5.0 gehörte hierher auch „Als Spam markieren“ (eigene Methode `moveToSpam()`):
+Die Regel zeigte die Mail in plMail als Spam, archivierte sie aber auf dem Server. Das behebt das
+Original seit v0.4.2 selbst (`markSpam()`), die Fork-Methode ist entfernt. Mail, die vorher so im
+Archiv gelandet ist, verschiebt `php bin/console app:backfill spam-in-archive` nachträglich in den
+Spam-Ordner (bewegt Mail auf dem Server, deshalb nur nach Absprache).
+**Kandidat fürs Original:** ja, der Archiv-Teil (dort erst Issue, nur nach Freigabe).
 
 ### 13. Abmelden-Knopf aus `List-Unsubscribe`
 
@@ -664,8 +646,13 @@ Ungelesen heißt `unreadCount > 0`, derselbe Test wie Zähler und Filter „Unge
 Gespräch wandert also beim nächsten Neuladen der Liste nach unten. Die Suche hat ihre eigene
 Sortierung (`SearchSortOrder`) und bleibt unverändert; die iOS-App sortiert selbst über JMAP.
 
-Geändert (markiert): `src/Domain/Enum/Mail/ListSortOrder.php` (neuer Fall `UnreadFirst`,
-Sortierung über ein `HIDDEN`-Select, weil die Listenabfragen `DISTINCT` sind),
+Seit v0.4.4 stellt das Original angeheftete Unterhaltungen in jeder Liste nach oben. Die Reihenfolge
+ist deshalb: angeheftet, dann ungelesen, dann Datum. Dasselbe gilt für die Liste einzelner Mails
+(Unterhaltungsansicht aus, ebenfalls seit v0.4.4): dort zählt `seenAt IS NULL` der einzelnen Mail.
+
+Geändert (markiert): `src/Domain/Enum/Mail/ListSortOrder.php` (neuer Fall `UnreadFirst`; in
+`applyTo()` und `applyToEmails()` je ein Rang nach den Pins, über ein `HIDDEN`-Select, weil die
+Listenabfragen `DISTINCT` sind),
 `translations/messages.*.yaml` (je eine Zeile `list.sort.unread`; das Sortiermenü übersetzt in der
 Domäne `messages`). Test `tests/Repository/Mail/Fork/UnreadFirstSortTest.php`.
 
@@ -926,9 +913,15 @@ eine Zeile, die nach Stern oder Gelesen-Markieren in „Gesendet“ neu gezeichn
 Neu: `src/Service/Fork/ForkSentView.php` (wann „Gesendet“ angesehen wird, welche Mails Gesendet
 tragen), `src/Repository/Fork/ForkSentOrder.php` (Sortierung), `src/Twig/Fork/ForkSentViewExtension.php`
 (`fork_sent_view()`). Geändert (markiert): `src/Service/Mail/ThreadRows.php` (`side()` filtert in
-„Gesendet“ zusätzlich auf Gesendet), `src/Repository/Mail/MessageThreadRepository.php`
-(`findForRole()`, `findForLabel()`: bei Rolle Sent `ForkSentOrder`), `templates/_partials/_thread_row.html.twig`
+„Gesendet“ zusätzlich auf Gesendet), `src/Repository/Mail/MessageThread/MailListQuery.php`
+(`sortConversations()`: bei Rolle Sent `ForkSentOrder`; bis v0.4.3 stand das in
+`MessageThreadRepository::findForRole()` und `findForLabel()`, die seit v0.4.4 beide dorthin
+weiterreichen), `templates/_partials/_thread_row.html.twig`
 (`sent_scope` fällt auf `fork_sent_view()` zurück). Test `tests/Controller/Fork/ForkSentRowsTest.php`.
+
+Angeheftete Unterhaltungen stehen auch in „Gesendet“ oben (`ListSortOrder::pinnedFirst()`), wie in
+jeder Liste seit v0.4.4. Die Liste einzelner Mails (Unterhaltungsansicht aus) braucht die
+Abweichung nicht: dort ist jede Zeile ohnehin eine eigene Mail mit ihrem eigenen Datum.
 
 Kosten: Die Sortierung braucht eine korrelierte Unterabfrage je Unterhaltung. Bei 14.500
 Unterhaltungen in „Gesendet“ ~170 ms statt ~45 ms für die Seite; die anderen Listen sind unberührt.
@@ -1035,10 +1028,38 @@ Tabellen des Originals.
 was ein Mensch einem Projekt zugeordnet hat.
 **Kandidat fürs Original:** nein (hängt an Projektakte).
 
+### 31. Ältere Fork-Dateien sind von der Repository-Regel des Originals ausgenommen
+
+Seit v0.5.0 prüft das Original mit einem Test, was vorher nur in CODESTYLE.md §5.3 stand: **Jede
+Datenbankabfrage steht in `src/Repository/`**, nicht in Services, Controllern, Befehlen, Listenern oder
+JMAP-Methoden (`tests/Repository/QueriesLiveInRepositoriesTest.php`). Neun Fork-Dateien von vorher
+fragen die Datenbank noch selbst (zusammen 21 Stellen):
+
+`ForkLlmEventsCommand`, `ForkSearchChatMethod`, `ForkLlmTravelExtractor`, `ForkSentView`,
+`ForkProjektakteCourier`, `ForkProjektakteErasureListener`, `ForkProjektakteOutboxStore`,
+`ForkSearchCandidates`, `ForkTripFinder`.
+
+Geändert (markiert): `tests/Repository/QueriesLiveInRepositoriesTest.php` – eine Liste
+`FORK_GRANDFATHERED` mit genau diesen neun Dateien, die der Test überspringt.
+
+**Die Liste wird nur kürzer.** Neuer Fork-Code hält die Regel ein (Abfragen nach
+`src/Repository/Fork/`, wie `ForkMessageProjectRepository` und `ForkSentOrder`). Wer eine der neun
+Dateien anfasst, zieht ihre Abfragen dabei um und streicht sie aus der Liste; ist die Liste leer,
+fällt diese Abweichung weg.
+
+**Grund:** Das Umziehen ist ein Umbau von Suche, Projektakte-Push und Reiseerkennung. Der gehört nicht
+in das Update auf v0.5.0, das sonst nur anpasst, was das Original verlangt.
+**Kandidat fürs Original:** nein.
+
 ## Update vom Original
 
+**Stand:** Der Fork steht auf **v0.5.0** (Update am 2026-12-10 von v0.4.1 über v0.4.2, v0.4.3, v0.4.4
+und v0.4.5). Dabei entfallen: Abweichung 1, 8, 10 und der Spam-Teil von 12.
+
 Das Original veröffentlicht etwa alle 2–4 Tage ein Release (`vX.Y.Z`). Eingespielt wird ein Release-Tag,
-nicht der laufende `main` des Originals.
+nicht der laufende `main` des Originals. Liegen mehrere Releases dazwischen, **eines nach dem anderen**
+mergen (`git merge v0.4.2`, testen, committen, `git merge v0.4.3`, …): Die Konflikte kommen dann in
+kleinen Portionen, und wenn ein Test bricht, steht fest, welches Release es war.
 
 ```bash
 git fetch upstream --tags
@@ -1057,3 +1078,26 @@ git merge vX.Y.Z
    nächsten Update nicht wieder. Der Merge baut das Image.
 4. Auf dem Server das neue Image ziehen. Migrationen laufen beim Start automatisch; vorher ein
    Datenbank-Backup machen (docs/install/backup-restore.md).
+
+Was beim Update auf v0.5.0 jedes Mal wiederkam:
+
+- **`CONTRIBUTING.md`:** Unsere zwei Zeilen in der Befehlstabelle stehen direkt vor `app:backfill`,
+  und das Original formuliert diese Zeile fast in jedem Release um. Lösung immer gleich: unsere zwei
+  Zeilen behalten, die `app:backfill`-Zeile des Originals nehmen.
+- **`docs/de/features/integrations.md`:** Die erste Zeile trägt den SHA-1 der englischen Seite. Nach
+  dem Merge ist die englische Seite eine Mischung aus beiden, also weder unser noch deren Hash:
+  `sha1sum docs/features/integrations.md` eintragen, sonst schlägt `DocumentationCoverageTest` fehl.
+- **`Capability.php`, `SessionBuilder.php`:** Beide Seiten hängen Capabilities ans Ende. Erst die des
+  Originals, dann unsere `PROJEKTAKTE`.
+- **Verschobene Klassen:** Git meldet nur Konflikte in Dateien, die beide Seiten geändert haben.
+  Eigene Dateien, die eine verschobene oder geteilte Klasse des Originals benutzen, brechen still.
+  PHPStan findet sie alle (`Class … not found`, `Call to an undefined method`); in v0.4.3 waren es
+  alle Repositories (`App\Repository\Mail\MessageRepository` → `…\Mail\Message\MessageRepository`,
+  mit abgespaltenen Klassen wie `MessageJmapRepository` und `MessageThreadSearchRepository`).
+- **Eigene Tests, die Klassen des Originals von Hand bauen** (`new LabelChangePropagator(…)`): brechen,
+  sobald das Original einen Konstruktorparameter ergänzt. Wie das Original sie in seinen eigenen
+  Tests baut, nachsehen und übernehmen.
+- **`composer.lock` geändert:** Der Test-Stack installiert nur, wenn `vendor/` fehlt. Nach dem Merge
+  von Hand `composer install` im Container (v0.4.5 tauschte die MIME-Bibliothek, v0.5.0 hob Symfony).
+- **Ist eine Abweichung überholt?** Den zugehörigen Fork-Test gegen die Datei des Originals laufen
+  lassen (`git show vX.Y.Z:pfad > pfad`, Test, zurück). Besteht er, kann die Fork-Stelle weg.

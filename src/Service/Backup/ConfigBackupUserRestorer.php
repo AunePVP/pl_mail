@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service\Backup;
 
+use App\Domain\Enum\Account\AccountService;
 use App\Domain\Enum\Account\EmailAliasSource;
 use App\Domain\Enum\Crypto\AddressKeyOrigin;
 use App\Domain\Enum\Crypto\AddressKeyStatus;
@@ -22,6 +23,7 @@ use App\Domain\Enum\Calendar\ShareWindow;
 use App\Domain\Enum\Integration\Provider;
 use App\Domain\Enum\Mail\LabelRole;
 use App\Entity\Calendar\BookingPage;
+use App\Entity\Embeddable\MessageList;
 use App\Entity\Crypto\AddressKey;
 use App\Entity\Crypto\ContactCertificate;
 use App\Entity\Crypto\ContactKey;
@@ -36,11 +38,15 @@ use App\Entity\Label\Label;
 use App\Entity\Mail\Account;
 use App\Entity\Mail\EmailAlias;
 use App\Entity\Mail\InboxCategory;
+use App\Entity\Mail\UnifiedInbox;
+use App\Entity\Mail\UnifiedInboxAccount;
+use App\Domain\Enum\Mail\UnifiedInboxIcon;
 use App\Entity\Rule\MailRule;
 use App\Entity\User\ApiToken;
 use App\Entity\User\User;
-use App\Repository\User\UserRepository;
+use App\Repository\User\User\UserRepository;
 use App\Service\Mail\AccountCreator;
+use App\Service\Mail\DefaultBccProvider;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Throwable;
@@ -161,22 +167,8 @@ final readonly class ConfigBackupUserRestorer
         // Expressing that preference inside one query means ordering by
         // deletedAt and depending on where the engine puts NULLs, which in
         // PostgreSQL is last for ASC — the wrong end, and wrong quietly.
-        return $this->idWhere('user.email = :email', $email)
-            ?? $this->idWhere('user.emailAtDeletion = :email', $email);
-    }
-
-    /** One indexed lookup answering with an id and nothing else. */
-    private function idWhere(string $predicate, string $email): ?int
-    {
-        $id = $this->users->createQueryBuilder('user')
-            ->select('user.id')
-            ->andWhere($predicate)
-            ->setParameter('email', $email)
-            ->setMaxResults(1)
-            ->getQuery()
-            ->getOneOrNullResult();
-
-        return is_array($id) && is_int($id['id'] ?? null) ? $id['id'] : null;
+        return $this->users->findIdByEmail($email)
+            ?? $this->users->findIdByEmailAtDeletion($email);
     }
 
     /**
@@ -199,6 +191,8 @@ final readonly class ConfigBackupUserRestorer
         $integrations = $this->createIntegrations($user, $this->rows($document, 'integrations'));
         $labels       = $this->createLabels($user, $this->rows($document, 'labels'));
         $categories   = $this->createInboxCategories($user, $this->rows($document, 'inboxCategories'));
+
+        $groups       = $this->createUnifiedInboxes($user, $this->rows($document, 'unifiedInboxes'), $accounts);
         $calendars    = $this->createCalendars($user, $this->rows($document, 'calendars'), $accounts, $integrations);
 
         $this->createAppPasswords($user, $this->rows($document, 'appPasswords'));
@@ -217,10 +211,124 @@ final readonly class ConfigBackupUserRestorer
         $this->applyAliasOverrides($accounts, $this->rows($document, 'accounts'));
         $this->createRules($user, $this->rows($document, 'rules'), $accounts, $labels, $integrations, $categories);
         $this->retargetTabOrder($user, $categories);
+        $this->retargetWorkspaces($user, $groups);
+        $this->retargetTabIconInbox($user, $groups);
+        $this->retargetSidebars($user, $accounts, $labels, $groups, $calendars);
 
         $this->entityManager->flush();
 
         return $user;
+    }
+
+    /**
+     * A workspace names its account groups by id (#783), rows in the source
+     * database. Each is rewritten to the group it became; one the file did
+     * not carry is dropped, and a workspace left with none shows every
+     * account, as it does when its groups are deleted. A backup written
+     * before groups had ids in the file restores every workspace that way.
+     *
+     * @param array<int, UnifiedInbox> $groups keyed by the id in the file
+     */
+    private function retargetWorkspaces(User $user, array $groups): void
+    {
+        $document = $user->getSetting(User::SETTING_WORKSPACES);
+
+        if (false === is_array($document) || false === is_array($document['workspaces'] ?? null)) {
+            return;
+        }
+
+        foreach ($document['workspaces'] as $index => $workspace) {
+            if (false === is_array($workspace) || false === is_array($workspace['groups'] ?? null)) {
+                continue;
+            }
+
+            $ids = [];
+
+            foreach ($workspace['groups'] as $id) {
+                $group = is_int($id) ? ($groups[$id] ?? null) : null;
+
+                if (null !== $group?->id) {
+                    $ids[] = (int) $group->id;
+                }
+            }
+
+            $document['workspaces'][$index]['groups'] = [] === $ids ? null : $ids;
+        }
+
+        $user->setSetting(User::SETTING_WORKSPACES, $document);
+    }
+
+    /**
+     * The account group the tab icon counts (#662), by its id in the source
+     * database: rewritten to the group it became, or dropped when the file
+     * did not carry it, which counts every group, the default.
+     *
+     * @param array<int, UnifiedInbox> $groups keyed by the id in the file
+     */
+    private function retargetTabIconInbox(User $user, array $groups): void
+    {
+        $id = $user->tabIconCountInbox;
+
+        if (null !== $id) {
+            $group                   = $groups[$id] ?? null;
+            $user->tabIconCountInbox = null === $group?->id ? null : (int) $group->id;
+        }
+    }
+
+    /**
+     * The user's own sidebars (#783) point at accounts, labels, account
+     * groups and calendars by id. Each is rewritten to the row it became and
+     * dropped when the file did not carry it; a task list never travels, so
+     * its rows go. Headings, the clock, system rows and live blocks hold no id
+     * and come over as they were.
+     *
+     * @param array<int, Account>      $accounts
+     * @param array<int, Label>        $labels
+     * @param array<int, UnifiedInbox> $groups
+     * @param array<int, Calendar>     $calendars
+     */
+    private function retargetSidebars(User $user, array $accounts, array $labels, array $groups, array $calendars): void
+    {
+        $stored = $user->getSetting(User::SETTING_SIDEBARS);
+
+        if (false === is_array($stored)) {
+            return;
+        }
+
+        $maps = ['acc' => ['acc', $accounts], 'label' => ['label', $labels], 'inbox' => ['inbox', $groups], 'cal' => ['cal', $calendars]];
+
+        foreach ($stored as $index => $sidebar) {
+            if (false === is_array($sidebar) || false === is_array($sidebar['entries'] ?? null)) {
+                continue;
+            }
+
+            $entries = [];
+
+            foreach ($sidebar['entries'] as $entry) {
+                $type = is_array($entry) ? ($entry['t'] ?? null) : null;
+
+                if ('tasks' === $type) {
+                    continue;
+                }
+
+                if (is_string($type) && isset($maps[$type])) {
+                    [$key, $map] = $maps[$type];
+                    $row         = is_int($entry[$key] ?? null) ? ($map[$entry[$key]] ?? null) : null;
+
+                    if (null === $row?->id) {
+                        continue;
+                    }
+
+                    $entry[$key] = (int) $row->id;
+                }
+
+                $entries[] = $entry;
+            }
+
+            $stored[$index]['entries'] = $entries;
+        }
+
+        $user->setSetting(User::SETTING_SIDEBARS, $stored);
     }
 
     /**
@@ -310,6 +418,15 @@ final readonly class ConfigBackupUserRestorer
         // inbox: what such a restore has always produced, so an old file does
         // not start behaving differently.
         $user->categorySorting->applyArray($this->map($document, 'categorySorting'));
+        // A document from before #608 has no `messageList`, and five of its
+        // settings in `appearance` under their old names; they are read from
+        // there first, so such a restore keeps the list it had. A document
+        // that has both is one written since, whose `appearance` no longer
+        // carries them, so the order only matters for the old kind.
+        $user->messageList->applyArray([
+            ...MessageList::fromLegacyAppearance($this->map($document, 'appearance')),
+            ...$this->map($document, 'messageList'),
+        ]);
 
         foreach ($this->map($document, 'settings') as $key => $value) {
             $user->setSetting($key, $value);
@@ -387,6 +504,13 @@ final readonly class ConfigBackupUserRestorer
             // restores the colours that backup's accounts were actually wearing.
             $account->colorIndex        = $this->number($row, 'colorIndex')
                 ?? $account->sortOrder;
+            // Held to the same shape AccountController::colour() accepts, since
+            // templates print it as a CSS colour: a hand-edited file must not
+            // be a way to put anything else there.
+            $customColor                = $this->text($row, 'customColor');
+            $account->customColor       = null !== $customColor && 1 === preg_match(Account::CUSTOM_COLOR_PATTERN, $customColor)
+                ? strtolower($customColor)
+                : null;
             $account->imapHost          = $this->text($row, 'imapHost');
             $account->imapPort          = $this->number($row, 'imapPort');
             $account->imapEncryption    = $this->text($row, 'imapEncryption');
@@ -398,13 +522,29 @@ final readonly class ConfigBackupUserRestorer
             // Absent from a backup made before the field existed, which reads
             // as null: one password for both, as that account had.
             $account->smtpPassword      = $this->text($row, 'smtpPassword');
+            // The same for the sending username (#660): absent is null, the
+            // account's own username.
+            $account->smtpUsername      = $this->text($row, 'smtpUsername');
             $account->authType          = $this->text($row, 'authType');
             $account->oauthProvider     = $this->text($row, 'oauthProvider');
             $account->oauthAccessToken  = $this->text($row, 'oauthAccessToken');
             $account->oauthRefreshToken = $this->text($row, 'oauthRefreshToken');
             $account->oauthTokenExpiry  = $this->moment($row, 'oauthTokenExpiry');
             $account->oauthGrantedScopes = $this->text($row, 'oauthGrantedScopes');
-            $account->isActive          = true === ($row['isActive'] ?? false);
+            // A file made before #575 has only `isActive`, which paused mail
+            // and contacts together and never touched the calendars — read as
+            // exactly that, so a restore lands where the old install was.
+            $legacyActive               = true === ($row['isActive'] ?? false);
+            $account->mailEnabled       = true === ($row['mailEnabled'] ?? $legacyActive);
+            $account->calendarEnabled   = true === ($row['calendarEnabled'] ?? true);
+            $account->contactsEnabled   = true === ($row['contactsEnabled'] ?? $legacyActive);
+            // Off when the backup predates it, as the migration leaves every account.
+            $account->tasksEnabled      = true === ($row['tasksEnabled'] ?? false);
+            // A file made before #628 has no send switch: read as the
+            // migration filled it — on where mail was, unless the account
+            // had no server to send through.
+            $account->sendEnabled       = true === ($row['sendEnabled']
+                ?? (true === $account->mailEnabled && false === $account->lacksServerFor(AccountService::Send)));
             $account->pushEnabled       = true === ($row['pushEnabled'] ?? false);
 
             foreach ($this->map($row, 'settings') as $key => $value) {
@@ -420,6 +560,19 @@ final readonly class ConfigBackupUserRestorer
             $this->createAliases($account, $this->rows($row, 'aliases'));
 
             $created[$this->number($row, 'id') ?? 0] = $account;
+        }
+
+        // A second pass, because the Gmail account may come after the one it
+        // collects for. A backup from before #842 has none, and the accounts
+        // come back unlinked: its one switch per Gmail account does not say
+        // whose mail that account collects.
+        foreach ($rows as $row) {
+            $account = $created[$this->number($row, 'id') ?? 0] ?? null;
+            $carrier = $created[$this->number($row, 'gmailCollectedBy') ?? 0] ?? null;
+
+            if (null !== $account && null !== $carrier && $account !== $carrier && true === $carrier->isGmail()) {
+                $account->gmailCollectedBy = $carrier;
+            }
         }
 
         // A backup written before isPrimary was authoritative can carry none at
@@ -922,6 +1075,75 @@ final readonly class ConfigBackupUserRestorer
     }
 
     /**
+     * The unified inboxes (#265), in the order the file lists them, each with
+     * the accounts it was assigned — named by their ids in the file and
+     * rewritten to the accounts created above. An id the file has no account
+     * for is dropped. An account may be in several (#783: account groups), but
+     * in each once.
+     *
+     * A hand-edited file is not trusted: a name is trimmed and cut to the
+     * column, an empty one is plMail's own word, an icon outside the set is the
+     * inbox tray, and a second Other is restored as an inbox of the person's
+     * own rather than tripping the one-Other index and aborting the restore.
+     * A file without the section — every backup written before #265 — restores
+     * none, and the person gets the starting rows on their first page.
+     *
+     * Returned by the id in the file, for the workspaces and sidebars that
+     * name them (#783); a file written before it carried those ids gives none.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param array<int, Account>        $accounts keyed by the id in the file
+     *
+     * @return array<int, UnifiedInbox> keyed by the id in the file
+     */
+    private function createUnifiedInboxes(User $user, array $rows, array $accounts): array
+    {
+        $position = 0;
+        $hasOther = false;
+        $created  = [];
+
+        foreach ($rows as $row) {
+            $name    = mb_substr(trim((string) ($this->text($row, 'name') ?? '')), 0, UnifiedInbox::NAME_MAX_LENGTH);
+            $isOther = true === ($row['isOther'] ?? false) && false === $hasOther;
+
+            $inbox = new UnifiedInbox(
+                $user,
+                '' === $name ? null : $name,
+                UnifiedInboxIcon::of((string) ($this->text($row, 'icon') ?? ''))->value,
+                $position++,
+                $isOther,
+            );
+
+            $hasOther = $hasOther || $isOther;
+
+            $this->entityManager->persist($inbox);
+
+            $sourceId = $this->number($row, 'id');
+
+            if (null !== $sourceId) {
+                $created[$sourceId] = $inbox;
+            }
+
+            $ids    = $row['accountIds'] ?? [];
+            $placed = [];
+
+            foreach (is_array($ids) ? $ids : [] as $id) {
+                $account = is_int($id) ? ($accounts[$id] ?? null) : null;
+
+                if (null === $account || true === isset($placed[$id])) {
+                    continue;
+                }
+
+                $placed[$id] = true;
+
+                $this->entityManager->persist(new UnifiedInboxAccount($inbox, $account));
+            }
+        }
+
+        return $created;
+    }
+
+    /**
      * Filters, with every id in them rewritten.
      *
      * The three places an id hides are the account the rule is scoped to, the
@@ -1098,7 +1320,7 @@ final readonly class ConfigBackupUserRestorer
     }
 
     /**
-     * Put the per-alias signature and read-receipt overrides back, under the
+     * Put the per-alias signature, read-receipt and Bcc overrides back, under the
      * ids the aliases have on THIS install.
      *
      * The account settings bag keys them by alias row id, so they cannot be
@@ -1156,6 +1378,14 @@ final readonly class ConfigBackupUserRestorer
 
                 if (array_key_exists('readReceiptDefault', $aliasRow) && null !== $aliasRow['readReceiptDefault']) {
                     $account->setSetting(Account::readReceiptAliasSetting($id), $aliasRow['readReceiptDefault']);
+                }
+
+                // An empty list is "this address Bccs nobody", as an empty
+                // signature is "signs with nothing" — presence again. Read
+                // through normalize() because a file is not trusted to hold
+                // addresses.
+                if (array_key_exists('defaultBcc', $aliasRow) && null !== $aliasRow['defaultBcc']) {
+                    $account->setSetting(Account::defaultBccAliasSetting($id), DefaultBccProvider::normalize($aliasRow['defaultBcc']));
                 }
             }
         }

@@ -10,7 +10,7 @@ use App\Service\Oidc\OidcIdentity;
 use App\Service\Oidc\OidcLoginFailed;
 use App\Service\Oidc\OidcSettings;
 use App\Service\Oidc\OidcUserResolver;
-use DateTime;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -124,13 +124,14 @@ final class OidcAuthenticator extends AbstractAuthenticator
         $user = $token->getUser();
 
         if ($user instanceof User) {
-            $user->lastLogin = new DateTime();
+            $user->lastLogin = new DateTimeImmutable();
             $this->entityManager->flush();
         }
 
         $target = $this->getTargetPath($request->getSession(), $firewallName);
 
-        return new RedirectResponse($target ?? $this->urlGenerator->generate('app_default_index'));
+        // A path, never the saved URL with its host — see LocalRedirect (#669).
+        return new RedirectResponse(LocalRedirect::path($target, $this->urlGenerator->generate('app_default_index')));
     }
 
     /**

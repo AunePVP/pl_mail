@@ -11,8 +11,9 @@ use App\Entity\Mail\Account;
 use App\Entity\Mail\Message;
 use App\Entity\User\User;
 use App\Infrastructure\ImapClient\ImapLoop;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\User\UserRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Mail\Message\MessageLabelRepository;
+use App\Repository\User\User\UserRepository;
 use App\Service\Label\LabelResolver;
 use App\Tests\Service\Imap\FakeFolderServer;
 use Doctrine\DBAL\Connection;
@@ -115,6 +116,70 @@ final class LabelMakeFolderTest extends WebTestCase
         self::assertSame('Make Parent.Make Child', $this->folderOn($child, $account));
     }
 
+    /**
+     * The dialog asks where the folder goes, starts on the place chosen last
+     * time on the account, makes it there and remembers the choice (#221).
+     */
+    public function testTheFolderGoesWhereThePersonPicksAndThePlaceIsRemembered(): void
+    {
+        $account = $this->imap('make-placed');
+        $inbox   = $this->folderAt($account, 'INBOX');
+        $clients = $this->folderAt($account, 'INBOX.Clients');
+        $label   = $this->label('Make Placed');
+
+        $account->newFolderParentPath = 'INBOX.Clients';
+        $this->em->flush();
+
+        $this->server = new FakeFolderServer(static::getContainer()->get(ImapLoop::class));
+        $this->server->pointAt($account);
+        $this->em->flush();
+
+        $url     = '/labels/' . $label->id . '/folder-on/' . $account->id;
+        $crawler = $this->client->request('GET', $url);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame((string) $clients->id, $crawler->filter('select[data-folder-place] option[selected]')->attr('value'), 'the last choice');
+
+        $token = (string) $crawler->filter('form input[name=_token]')->attr('value');
+        $this->client->request('POST', $url, ['_token' => $token, 'parent' => (string) $inbox->id]);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame('INBOX.Make Placed', $this->folderOn($label, $account));
+        self::assertSame('INBOX', $this->em->getRepository(Account::class)->find($account->id)?->newFolderParentPath);
+    }
+
+    /** No picker where the parent label is a folder already: it goes inside it. */
+    public function testALabelUnderAFolderSaysWhereItGoesInsteadOfAsking(): void
+    {
+        $account = $this->imap('make-inside');
+        $parent  = $this->label('Make Inside Parent');
+        $child   = $this->label('Make Inside Child', $parent);
+        $this->makeFolderOn($parent, $account);
+
+        $crawler = $this->client->request('GET', '/labels/' . $child->id . '/folder-on/' . $account->id);
+
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $crawler->filter('select[data-folder-place]'));
+        self::assertStringContainsString('Make Inside Parent', $crawler->filter('[data-label-make-folder-inside]')->text());
+    }
+
+    public function testAPlaceOnAnotherAccountIsRefused(): void
+    {
+        $account = $this->imap('make-place-mine');
+        $other   = $this->imap('make-place-other');
+        $foreign = $this->folderAt($other, 'INBOX');
+        $label   = $this->label('Make Foreign Place');
+
+        $url     = '/labels/' . $label->id . '/folder-on/' . $account->id;
+        $crawler = $this->client->request('GET', $url);
+        $token   = (string) $crawler->filter('form input[name=_token]')->attr('value');
+
+        $this->client->request('POST', $url, ['_token' => $token, 'parent' => (string) $foreign->id]);
+
+        self::assertResponseStatusCodeSame(404);
+        self::assertNull($this->folderOn($label, $account));
+    }
+
     public function testARefusalStaysInTheDialogWithTheReason(): void
     {
         $account = $this->imap('make-refused');
@@ -177,8 +242,10 @@ final class LabelMakeFolderTest extends WebTestCase
 
         $repository = static::getContainer()->get(MessageRepository::class);
 
-        self::assertSame(1, $repository->countToFileIntoFolder((int) $account->id, (int) $label->id));
-        self::assertSame([$inInbox->id], $repository->findIdsToFileIntoFolder((int) $account->id, (int) $label->id));
+        $messageLabelRepository = static::getContainer()->get(MessageLabelRepository::class);
+
+        self::assertSame(1, $messageLabelRepository->countToFileIntoFolder((int) $account->id, (int) $label->id));
+        self::assertSame([$inInbox->id], $messageLabelRepository->findIdsToFileIntoFolder((int) $account->id, (int) $label->id));
 
         $this->post($label, $account);
 
@@ -281,6 +348,20 @@ final class LabelMakeFolderTest extends WebTestCase
         $this->em->flush();
     }
 
+    private function folderAt(Account $account, string $path): \App\Entity\Mail\Mailbox
+    {
+        $mailbox = new \App\Entity\Mail\Mailbox();
+        $mailbox->account       = $account;
+        $mailbox->name          = $path;
+        $mailbox->fullPath      = $path;
+        $mailbox->delimiter     = '.';
+        $mailbox->isSyncEnabled = true;
+        $this->em->persist($mailbox);
+        $this->em->flush();
+
+        return $mailbox;
+    }
+
     private function labelResolver(): LabelResolver
     {
         return static::getContainer()->get(LabelResolver::class);
@@ -324,7 +405,7 @@ final class LabelMakeFolderTest extends WebTestCase
         $account->smtpEncryption = 'starttls';
         $account->password       = 'x';
         $account->authType       = 'password';
-        $account->isActive       = true;
+        $account->mailEnabled    = true;
         $this->em->persist($account);
         $this->em->flush();
 

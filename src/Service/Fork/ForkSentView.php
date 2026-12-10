@@ -7,7 +7,7 @@ namespace App\Service\Fork;
 use App\Domain\DTO\Mail\ThreadRowMessage;
 use App\Domain\Enum\Mail\LabelRole;
 use App\Entity\Mail\Message;
-use App\Repository\Label\LabelRepository;
+use App\Repository\Label\Label\LabelRepository;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Symfony\Component\HttpFoundation\Exception\JsonException;

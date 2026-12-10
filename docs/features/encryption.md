@@ -236,6 +236,14 @@ start, with the original quoted as you read it.
 The lock in the toolbar, and **Encrypt** and **Sign** under *More options*, decide for this one
 message instead.
 
+The lock also opens a small panel listing the recipients plMail has a key for, each with **On**,
+**Off** and **Auto**: whether mail to that address is encrypted from now on, not just this time.
+Leave it alone and nothing changes; click or tab anywhere else, or press Escape, and it goes away.
+Choosing **Off** for one of your own addresses is how mail to an account you also read in the
+provider's own app, such as Gmail, stays readable there. **Auto** follows the keys, as above; **On**
+also refuses to send the message unencrypted to that person because somebody else on it has no
+key. A contact's choice is the same as their **Preferences for this recipient**.
+
 An encrypted message never reaches the server readable, not even as a draft: your browser encrypts
 the draft to your own key before every save, encrypts attachments before they are uploaded, and
 builds and encrypts the whole message — to every recipient and to you, so the copy in *Sent* stays
@@ -520,7 +528,7 @@ the next save replaced it. Add the recipients first, or press the lock before yo
 **While your keys are locked in this browser, a message that is to be encrypted is neither saved nor
 sent.** Saving it would leave it readable on the server. The compose window asks to unlock them the
 first time it needs to; after **Not now** it says so and stops asking on every save, but sending
-asks again. Or switch encryption off for that message.
+asks again, and so does **Unlock them** next to the note. Or switch encryption off for that message.
 
 **The subject is encrypted; the sender, the recipients and the date are not.** Mail needs those on
 the outside to be delivered. An encrypted message's subject travels inside the encryption, and the

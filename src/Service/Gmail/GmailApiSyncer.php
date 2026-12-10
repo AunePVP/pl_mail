@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Service\Gmail;
 
-use App\Repository\Mail\GmailSkippedMessageRepository;
+use App\Repository\Mail\GmailSkippedMessage\GmailSkippedMessageRepository;
 use App\Domain\Exception\GmailApiException;
 use App\Entity\Mail\Account;
 use App\Infrastructure\Messaging\Message\SyncGmailMessageBatchMessage;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Mail\Message\MessageProviderIdRepository;
 use App\Service\Mail\GmailApiClient;
 use App\Service\Mail\MessageEraser;
 use App\Service\Mail\SyncOrigin;
@@ -62,6 +63,7 @@ final class GmailApiSyncer
     public function __construct(
         private readonly GmailApiClient         $apiClient,
         private readonly MessageRepository      $messageRepository,
+        private readonly MessageProviderIdRepository $messageProviderIdRepository,
         private readonly EntityManagerInterface $em,
         private readonly MessageBusInterface    $bus,
         private readonly LoggerInterface        $logger,
@@ -376,9 +378,7 @@ final class GmailApiSyncer
                 // run. It is bounded: newGmailIds() fetches only the ids not
                 // already stored, so a mailbox that lost nothing costs one
                 // listing and dispatches nothing.
-                $account->backfillTarget   = null;
-                $account->backfillRanAt    = null;
-                $account->backfillAttempts = 0;
+                $account->reopenBackfill();
 
                 // Counted, because once is housekeeping and repeatedly is a
                 // fault: a cursor that keeps expiring means this account is not
@@ -587,7 +587,7 @@ final class GmailApiSyncer
             return;
         }
 
-        $rows = $this->messageRepository->findByGmailIdsForUser($account->usr, $gmailIds);
+        $rows = $this->messageProviderIdRepository->findByGmailIdsForUser($account->usr, $gmailIds);
 
         if (0 === count($rows)) {
             return;
@@ -597,7 +597,7 @@ final class GmailApiSyncer
         $detached = 0;
 
         foreach ($rows as $row) {
-            if (true === GmailifyLinks::isImapCopy($row)) {
+            if (true === GmailifyLinks::isOwnCopy($row)) {
                 $this->links->detach($row);
                 ++$detached;
 
@@ -683,7 +683,7 @@ final class GmailApiSyncer
         // import waits out its whole attempt ceiling on mail that is not
         // coming. See GmailSkippedMessage.
         $known = array_flip([
-            ...$this->messageRepository->findStoredGmailIdsForUser($account->usr, $ids),
+            ...$this->messageProviderIdRepository->findStoredGmailIdsForUser($account->usr, $ids),
             ...$this->skipped->findGmailIdsAmong($account, $ids),
         ]);
 

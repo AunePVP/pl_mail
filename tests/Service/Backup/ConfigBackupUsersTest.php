@@ -30,14 +30,14 @@ use App\Entity\User\ApiToken;
 use App\Entity\User\User;
 use App\Infrastructure\Doctrine\Type\EncryptedStringType;
 use App\Infrastructure\Encryption\Encryptor;
-use App\Repository\Calendar\CalendarRepository;
-use App\Repository\Calendar\CalendarShareLinkRepository;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Rule\MailRuleRepository;
-use App\Repository\User\ApiTokenRepository;
-use App\Repository\User\UserRepository;
+use App\Repository\Calendar\Calendar\CalendarRepository;
+use App\Repository\Calendar\CalendarShareLink\CalendarShareLinkRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Rule\MailRule\MailRuleRepository;
+use App\Repository\User\ApiToken\ApiTokenRepository;
+use App\Repository\User\User\UserRepository;
 use App\Service\Backup\ConfigBackupExporter;
 use App\Service\Backup\ConfigBackupImporter;
 use Doctrine\DBAL\Connection;
@@ -198,6 +198,8 @@ final class ConfigBackupUsersTest extends KernelTestCase
         // forgotten in applyArray()'s hard-coded list.
         self::assertTrue($user->aiPreferences->summaryOff);
         self::assertTrue($user->aiPreferences->contactHelpOff);
+        self::assertTrue($user->aiPreferences->translationOff);
+        self::assertSame('he', $user->aiPreferences->translateInto);
         self::assertSame('Ich repariere Fahrräder in Leipzig.', $user->aiPreferences->aboutMe);
         self::assertSame('Halte dich kurz.', $user->aiPreferences->systemPrompt);
         self::assertSame(ReplyContext::Thread, $user->aiPreferences->replyContext);
@@ -731,6 +733,8 @@ final class ConfigBackupUsersTest extends KernelTestCase
         $user->aiPreferences->writingHelpOff = true;
         $user->aiPreferences->summaryOff     = true;
         $user->aiPreferences->contactHelpOff = true;
+        $user->aiPreferences->translationOff = true;
+        $user->aiPreferences->translateInto  = 'he';
         $user->aiPreferences->aboutMe        = 'Ich repariere Fahrräder in Leipzig.';
         $user->aiPreferences->systemPrompt   = 'Halte dich kurz.';
         $user->aiPreferences->replyContext   = ReplyContext::Thread;
@@ -762,7 +766,7 @@ final class ConfigBackupUsersTest extends KernelTestCase
         $account->smtpHost       = 'smtp.example.test';
         $account->smtpPort       = 587;
         $account->authType       = 'password';
-        $account->isActive       = true;
+        $account->mailEnabled    = true;
         $account->isPrimary      = true;
         // The retired sync cap, written as a raw key: an install upgraded from
         // a version that still had the setting carries it, and neither export

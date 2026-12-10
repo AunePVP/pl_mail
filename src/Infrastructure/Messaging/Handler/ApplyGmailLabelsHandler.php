@@ -6,14 +6,16 @@ namespace App\Infrastructure\Messaging\Handler;
 
 use App\Entity\Mail\Account;
 use App\Entity\Label\Label;
+use App\Entity\Mail\Message;
 use App\Infrastructure\Messaging\Message\ApplyGmailLabelsMessage;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\Message\MessageRepository;
 use App\Domain\Enum\Mail\LabelColor;
 use App\Domain\Exception\GmailPermanentException;
 use App\Domain\Exception\GmailThrottledException;
 use App\Service\Gmail\GmailLabelColorMapper;
+use App\Service\Label\LabelChangePropagator;
 use App\Service\Label\LabelResolver;
 use App\Service\Mail\GmailApiClient;
 use Doctrine\ORM\EntityManagerInterface;
@@ -48,7 +50,7 @@ final class ApplyGmailLabelsHandler
 {
     public function __construct(
         private readonly AccountRepository      $accountRepository,
-        private GmailLabelColorMapper  $colorMapper,
+        private readonly GmailLabelColorMapper $colorMapper,
         private readonly MessageRepository      $messageRepository,
         private readonly LabelRepository        $labelRepository,
         private readonly GmailApiClient         $apiClient,
@@ -69,7 +71,15 @@ final class ApplyGmailLabelsHandler
             return;
         }
 
-        $gmailIds = $this->collectGmailIds($message->messageIds);
+        // Mail switched off (#575): the change stays here and nothing goes to
+        // the server. The next sync after switching back on reads the server's
+        // state over it — see AccountService.
+        if (false === $account->mailEnabled) {
+            return;
+        }
+
+        $rows     = $this->messageRepository->findBy(['id' => $message->messageIds]);
+        $gmailIds = $this->collectGmailIds($rows);
 
         if (count($gmailIds) === 0) {
             return;
@@ -90,8 +100,11 @@ final class ApplyGmailLabelsHandler
             // has to describe the present.
             if (null !== $account->exportRefusedReason) {
                 $account->exportRefusedReason = null;
-                $this->em->flush();
             }
+
+            $this->confirm($rows, $message);
+
+            $this->em->flush();
         } catch (GmailPermanentException $e) {
             // Deliberately the only failure that stops here. Anything else —
             // a quota rejection, a 5xx, a dropped connection — leaves the
@@ -127,12 +140,50 @@ final class ApplyGmailLabelsHandler
     // ── Private ───────────────────────────────────────────────────────────────
 
     /**
-     * @param int[] $messageIds
+     * Gmail has the change now, so the rows stop distrusting it (#810).
+     *
+     * The echo guards were written where this job was queued and kept every
+     * re-read in between from writing Gmail's older answer back. Cleared here
+     * rather than left to the grace window: for the flags that window is an
+     * hour, and it was the only thing that ever cleared them on Gmail — so a
+     * message read here and marked unread on a phone stayed read here for up
+     * to an hour.
+     *
+     * Each guard only by the job that carries its kind of change, and only
+     * where it is no newer than this job: a star pressed while this archive
+     * was on its way is a change this job knows nothing about.
+     *
+     * @param list<Message> $rows
+     */
+    private function confirm(array $rows, ApplyGmailLabelsMessage $message): void
+    {
+        $queuedAt = $message->queuedAt;
+
+        if (null === $queuedAt) {
+            return;
+        }
+
+        $entries = [...$message->add, ...$message->remove];
+        $flags   = [] !== array_intersect($entries, LabelChangePropagator::GMAIL_FLAG_LABELS);
+        $labels  = [] !== array_diff($entries, LabelChangePropagator::GMAIL_FLAG_LABELS);
+
+        foreach ($rows as $row) {
+            if (true === $flags && null !== $row->flagsTouchedAt && $row->flagsTouchedAt <= $queuedAt) {
+                $row->flagsTouchedAt = null;
+            }
+
+            if (true === $labels && null !== $row->labelsTouchedAt && $row->labelsTouchedAt <= $queuedAt) {
+                $row->labelsTouchedAt = null;
+            }
+        }
+    }
+
+    /**
+     * @param list<Message> $messages
      * @return list<string>
      */
-    private function collectGmailIds(array $messageIds): array
+    private function collectGmailIds(array $messages): array
     {
-        $messages = $this->messageRepository->findBy(['id' => $messageIds]);
         $gmailIds = [];
 
         foreach ($messages as $msg) {

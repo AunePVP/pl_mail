@@ -11,9 +11,30 @@ import { test, expect } from "./support/test";
  * shared modal's frame, the footer's checkbox submitting without closing it,
  * and Done closing it.
  */
+type Locator = import("@playwright/test").Locator;
+
+/**
+ * The newest release's notes, drawn by a click in the history. Marked first, so
+ * the wait is for the frame this click draws: the newest may already be the
+ * release on show, and a thumbnail clicked before the new frame lands is
+ * replaced along with everything else.
+ */
+async function showNewestRelease(dialog: Locator): Promise<void> {
+    await dialog.locator("[data-whats-new-notes]").evaluate((notes) => { notes.dataset.stale = ""; });
+    await dialog.locator("[data-whats-new-history] summary").click();
+
+    const newest = dialog.locator("[data-whats-new-history] [data-whats-new-release]").first();
+    const tag = (await newest.getAttribute("data-whats-new-release")) ?? "";
+    expect(tag, "the history lists no release").not.toBe("");
+
+    await newest.click();
+    await expect(dialog.locator(`[data-whats-new-notes="${tag}"]:not([data-stale])`)).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Open the screenshot full size" }).first(), `${tag} has no highlight with a picture`).toBeVisible();
+}
+
 test.describe("What's new", () => {
     test("opens from the ? and moves between releases inside the dialog", async ({ page }) => {
-        await page.goto("/settings?section=general");
+        await page.goto("/settings/whats-new");
 
         await page.locator("[data-whats-new-menu] > button").click();
         await page.getByRole("menuitem", { name: "What's new" }).click();
@@ -40,7 +61,7 @@ test.describe("What's new", () => {
     });
 
     test("the footer's checkbox keeps the dialog open, and Done closes it", async ({ page }) => {
-        await page.goto("/settings?section=general");
+        await page.goto("/settings/whats-new");
 
         await page.locator("[data-whats-new-menu] > button").click();
         await page.getByRole("menuitem", { name: "What's new" }).click();
@@ -67,11 +88,12 @@ test.describe("What's new", () => {
      * A highlight's screenshot grows to fill the dialog rather than opening a
      * new tab (#179), and the X, Escape and Back each put it back and nothing
      * else: the shared modal's Escape is on document, and Turbo and the mail
-     * pane both answer a popstate. v0.3.5 is a release whose highlights carry
-     * screenshots.
+     * pane both answer a popstate. The newest release is used: every highlight
+     * has a picture until it is ten releases old (CONTRIBUTING.md → Release
+     * notes), so a fixed older release loses them.
      */
     test("a screenshot fills the dialog, and X, Escape and Back put it back", async ({ page, context }) => {
-        await page.goto("/settings?section=general");
+        await page.goto("/settings/whats-new");
 
         await page.locator("[data-whats-new-menu] > button").click();
         await page.getByRole("menuitem", { name: "What's new" }).click();
@@ -80,13 +102,7 @@ test.describe("What's new", () => {
         const body = dialog.locator("[data-whats-new]");
         await expect(dialog.locator("[data-whats-new-notes]")).toBeVisible();
 
-        // Marked first, so the wait below is for the frame drawn by this click:
-        // v0.3.5 may already be the release on show, and a thumbnail clicked
-        // before the new frame lands is replaced along with everything else.
-        await dialog.locator("[data-whats-new-notes]").evaluate((notes) => { notes.dataset.stale = ""; });
-        await dialog.locator("[data-whats-new-history] summary").click();
-        await dialog.locator('[data-whats-new-release="v0.3.5"]').first().click();
-        await expect(dialog.locator('[data-whats-new-notes="v0.3.5"]:not([data-stale])')).toBeVisible();
+        await showNewestRelease(dialog);
 
         const pages = context.pages().length;
         const url = page.url();
@@ -149,7 +165,7 @@ test.describe("What's new", () => {
      * What's new (#187).
      */
     test("the modal's X puts a screenshot back first, then closes What's new", async ({ page }) => {
-        await page.goto("/settings?section=general");
+        await page.goto("/settings/whats-new");
 
         await page.locator("[data-whats-new-menu] > button").click();
         await page.getByRole("menuitem", { name: "What's new" }).click();
@@ -157,10 +173,7 @@ test.describe("What's new", () => {
         const dialog = page.locator("#modal-backdrop");
         await expect(dialog.locator("[data-whats-new-notes]")).toBeVisible();
 
-        await dialog.locator("[data-whats-new-notes]").evaluate((notes) => { notes.dataset.stale = ""; });
-        await dialog.locator("[data-whats-new-history] summary").click();
-        await dialog.locator('[data-whats-new-release="v0.3.5"]').first().click();
-        await expect(dialog.locator('[data-whats-new-notes="v0.3.5"]:not([data-stale])')).toBeVisible();
+        await showNewestRelease(dialog);
 
         const shot = dialog.locator("[data-whats-new-screenshot]");
 
@@ -215,7 +228,7 @@ test.describe("What's new", () => {
             body: "<html><body><h1>413 Request Entity Too Large</h1></body></html>",
         }));
 
-        await page.goto("/settings?section=general");
+        await page.goto("/settings/whats-new");
         await page.locator("[data-whats-new-menu] > button").click();
 
         const feedback = page.getByRole("menuitem", { name: "Send feedback" });

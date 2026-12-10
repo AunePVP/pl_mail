@@ -37,6 +37,15 @@ test.describe("compose window", () => {
         ).toBeVisible();
     });
 
+    test("opens with the caret in To", async ({ page }) => {
+        // #688: a new message started in the body, under an empty To. Nobody
+        // is addressed yet, so the first thing to type is the recipient.
+        await page.goto("/mail/inbox");
+        await page.getByRole("link", { name: "Compose" }).click();
+
+        await expect(page.locator(dock).locator(".ts-control input").first()).toBeFocused();
+    });
+
     test("reveals the Cc field on demand", async ({ page }) => {
         await page.goto("/mail/inbox");
         await page.getByRole("link", { name: "Compose" }).click();
@@ -144,7 +153,9 @@ test.describe("compose window", () => {
         });
 
         await expect(dockEl.getByRole("link", { name: "e2e-big.bin" })).toBeVisible();
-        await expect(dockEl.getByText("3.0 MB")).toBeVisible();
+        // On the chip: the strip's folded summary line (hidden here) carries
+        // the same size.
+        await expect(dockEl.locator("[data-attachments-chips]").getByText("3.0 MB")).toBeVisible();
     });
 
     // `allow_options_create => true` never reached Tom Select — this version of

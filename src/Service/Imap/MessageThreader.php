@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Service\Imap;
 
 use App\Domain\Enum\Mail\MessageCategory;
@@ -9,8 +11,10 @@ use App\Domain\Helper\MessageIdHelper;
 use App\Entity\Mail\Account;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Mail\Message\MessageThreadingRepository;
+use App\Repository\Mail\MessageThread\MessageThreadRebuildRepository;
+use App\Service\Label\ThreadLabelSynchronizer;
 use Doctrine\ORM\EntityManagerInterface;
 
 final class MessageThreader
@@ -43,8 +47,10 @@ final class MessageThreader
     public function __construct(
         private readonly EntityManagerInterface  $entityManager,
         private readonly MessageRepository       $messageRepository,
-        private readonly MessageThreadRepository $messageThreadRepository,
+        private readonly MessageThreadingRepository $messageThreadingRepository,
+        private readonly MessageThreadRebuildRepository $messageThreadRebuildRepository,
         private readonly ThreadMerger            $threadMerger,
+        private readonly ThreadLabelSynchronizer $threadLabels
     )
     {
     }
@@ -55,8 +61,13 @@ final class MessageThreader
      * thread_references, subject, and addresses populated, but the entity
      * does not need to be persisted yet — this method will associate it
      * with a thread and the caller is responsible for the final flush.
+     *
+     * $recordArrival false leaves the arrival half — the sort key, the
+     * category, the new-mail marker — to a later recordArrival() call. The
+     * ingest pipeline asks for that so the user's rules have filed the message
+     * before it is allowed to move its conversation. See recordArrival().
      */
-    public function assignThread(Message $message, Account $account): void
+    public function assignThread(Message $message, Account $account, bool $recordArrival = true): void
     {
         // 1. The provider's own conversation id, when there is one. Gmail and
         //    Graph have already grouped the conversation the way the user sees
@@ -65,16 +76,20 @@ final class MessageThreader
         //    has already put the replies where they belong.
         $providerThreadKey = $message->providerThreadKey;
 
-        if (null !== $providerThreadKey && '' !== $providerThreadKey) {
+        // Except a row plMail placed itself, in a conversation keyed otherwise
+        // than the thread the provider filed its copy in: its headers put it
+        // where it was written, as they did then. See Message::$placedByHeaders.
+        if (null !== $providerThreadKey && '' !== $providerThreadKey && false === $message->placedByHeaders) {
             $this->attachMessageToThread(
                 $message,
                 $this->providerThread($providerThreadKey, $account, $message),
+                $recordArrival,
             );
 
             return;
         }
 
-        $this->assignThreadByHeaders($message, $account);
+        $this->assignThreadByHeaders($message, $account, $recordArrival);
 
         // 4. The other direction: mail that already answers this message.
         $this->adoptReplies($message, $account);
@@ -84,25 +99,31 @@ final class MessageThreader
      * Steps 2 and 3 of assignThread(): what the message's own headers, and
      * failing them its subject, say it belongs to.
      */
-    private function assignThreadByHeaders(Message $message, Account $account): void
+    private function assignThreadByHeaders(Message $message, Account $account, bool $recordArrival): void
     {
-        // 2. RFC 5322 References / In-Reply-To.
+        // 2. RFC 5322 References / In-Reply-To: the thread of a message it names.
         $referenceIds = $this->collectReferenceIds($message);
 
         if (count($referenceIds) > 0) {
-            $parentMessage = $this->messageRepository->findOneByMessageIdsForAccount($referenceIds, $account);
+            $parentMessage = $this->messageThreadingRepository->findOneByMessageIdsForAccount($referenceIds, $account);
 
-            if ($parentMessage !== null && $parentMessage->thread !== null) {
+            if (null !== $parentMessage && null !== $parentMessage->thread) {
                 $thread = $parentMessage->thread;
-                $this->attachMessageToThread($message, $thread);
+                $this->attachMessageToThread($message, $thread, $recordArrival);
 
+                return;
+            }
+
+            // 2b. Nothing it names is here, but other mail may name the same
+            //     conversation start. See joinSiblings().
+            if (true === $this->joinSiblings($message, $account, $recordArrival)) {
                 return;
             }
 
             // Headers are valid even though no parent has been synced yet —
             // method is about what the message provides, not whether a match occurred.
             $thread = $this->createThread($message, $account, ThreadingMethod::References);
-            $this->attachMessageToThread($message, $thread);
+            $this->attachMessageToThread($message, $thread, $recordArrival);
 
             return;
         }
@@ -117,14 +138,14 @@ final class MessageThreader
             $normalizedSubject = $this->normalizeSubject($message->subject);
 
             if ($normalizedSubject !== '') {
-                $candidateThread = $this->messageThreadRepository->findMatchingNormalizedSubjectThreadForAccount(
+                $candidateThread = $this->messageThreadRebuildRepository->findMatchingNormalizedSubjectThreadForAccount(
                     $normalizedSubject,
                     $account,
                     new \DateTimeImmutable(self::SUBJECT_FALLBACK_WINDOW),
                 );
 
-                if ($candidateThread !== null && $this->participantsOverlap($message, $candidateThread)) {
-                    $this->attachMessageToThread($message, $candidateThread);
+                if (null !== $candidateThread && $this->participantsOverlap($message, $candidateThread)) {
+                    $this->attachMessageToThread($message, $candidateThread, $recordArrival);
 
                     return;
                 }
@@ -132,7 +153,7 @@ final class MessageThreader
         }
 
         $thread = $this->createThread($message, $account, ThreadingMethod::SubjectFallback);
-        $this->attachMessageToThread($message, $thread);
+        $this->attachMessageToThread($message, $thread, $recordArrival);
     }
 
     /**
@@ -168,7 +189,7 @@ final class MessageThreader
             return;
         }
 
-        foreach ($this->messageRepository->findRepliesToForAccount($messageId, $account) as $reply) {
+        foreach ($this->messageThreadingRepository->findRepliesToForAccount($messageId, $account) as $reply) {
             $thread      = $message->thread;
             $replyThread = $reply->thread;
 
@@ -188,6 +209,142 @@ final class MessageThreader
     }
 
     /**
+     * Join the conversation of other mail that starts from the same message,
+     * when that message itself was never received (#377).
+     *
+     * GitHub mails every comment on an issue with References naming the post
+     * that opened it, and does not mail that post to the person who wrote it.
+     * Step 2 looks for a parent by Message-ID, finds none, and every comment
+     * used to open a thread of its own; adoptReplies() cannot help either,
+     * because the siblings name the missing message, never each other. The
+     * same happens to any conversation whose first message the account never
+     * got: a mailing list joined halfway, or a first message deleted on the
+     * server before it was synced.
+     *
+     * Other clients group these, and so does the JWZ algorithm everybody's
+     * threading descends from: a missing parent becomes an empty placeholder,
+     * and what hangs off it is one conversation.
+     *
+     * ONLY THE ROOT
+     * ─────────────
+     * The id asked about is the first entry of References, the conversation's
+     * start, and not every id the message names. A later id two messages
+     * share means they share that id's ancestors too, the root among them, so
+     * nothing is lost by it; what it avoids is two replies being merged on an
+     * intermediate id alone, when a client that rewrites References put one
+     * there that the rest of the conversation does not carry. Mail without
+     * References falls back to In-Reply-To, which then is all there is.
+     *
+     * Every other conversation found from that root is folded into the one
+     * joined. That repairs a split left by earlier syncs as soon as one more
+     * message of it arrives, and it is the same merge adoptReplies() makes.
+     *
+     * Message rows are flushed before they are threaded, so the lookup sees
+     * siblings from the same batch too; one not threaded yet has no thread in
+     * memory either and is skipped, because it will find this one in turn.
+     *
+     * @return bool whether the message joined an existing thread
+     */
+    private function joinSiblings(Message $message, Account $account, bool $recordArrival): bool
+    {
+        $rootId = $this->rootReferenceId($message);
+
+        if (null === $rootId) {
+            return false;
+        }
+
+        $joined = null;
+
+        foreach ($this->messageThreadingRepository->findRepliesToForAccount($rootId, $account) as $sibling) {
+            $siblingThread = $sibling->thread;
+
+            if ($sibling === $message || null === $siblingThread || $siblingThread === $joined) {
+                continue;
+            }
+
+            // Same guard as adoptReplies(): never two people's mail in one thread.
+            if ($siblingThread->account !== $account) {
+                continue;
+            }
+
+            if (null === $joined) {
+                $this->attachMessageToThread($message, $siblingThread, $recordArrival);
+                $joined = $siblingThread;
+
+                continue;
+            }
+
+            $joined          = $this->threadMerger->merge($joined, $siblingThread);
+            $message->thread = $joined;
+        }
+
+        return null !== $joined;
+    }
+
+    /**
+     * The Message-ID the conversation started from, as far as this message
+     * says: the first entry of References, else the first of In-Reply-To.
+     */
+    private function rootReferenceId(Message $message): ?string
+    {
+        $references = MessageIdHelper::normaliseList($message->references);
+
+        if (count($references) > 0) {
+            return $references[0];
+        }
+
+        return MessageIdHelper::normaliseList($message->inReplyTo)[0] ?? null;
+    }
+
+    /**
+     * Give a message's thread the provider's conversation id, once the
+     * provider has told us which conversation the message is in (#676).
+     *
+     * For mail plMail sent itself. Its row was threaded when it was written,
+     * by its headers, into a thread that has no provider key when it is the
+     * start of a conversation, or one written before Gmail had a copy. When
+     * Gmail's copy of the Sent mail is synced it is merged onto that row
+     * rather than stored again, so the thread never got the key assignThread()
+     * would have given a new one, and the first answer, threaded by that key
+     * and nothing else, started a conversation of its own.
+     *
+     * Only into a thread that has no key yet: one that has a different key is
+     * a conversation the provider already knows by that name, and renaming it
+     * would take it away from the mail already filed under it. And only while
+     * no other thread of the account has this key, which the database refuses
+     * (uniq_message_thread_provider_key_account) — that conversation is already
+     * here, and the answer will join it there.
+     */
+    public function adoptProviderThreadKey(Message $message, string $providerThreadKey): void
+    {
+        $thread = $message->thread;
+
+        if ('' === $providerThreadKey || null === $thread || null !== $thread->providerThreadKey) {
+            return;
+        }
+
+        $account = $thread->account;
+
+        if (null === $account) {
+            return;
+        }
+
+        $cacheKey = $account->id . '|' . $providerThreadKey;
+        $cached   = $this->providerThreads[$cacheKey] ?? null;
+
+        if (null !== $cached && true === $this->entityManager->contains($cached)) {
+            return;
+        }
+
+        if (null !== $this->messageThreadRebuildRepository->findOneByProviderThreadKeyForAccount($providerThreadKey, $account)) {
+            return;
+        }
+
+        $thread->providerThreadKey        = $providerThreadKey;
+        $this->providerThreads[$cacheKey] = $thread;
+    }
+
+    /**
      * The thread for a provider conversation id, created on first sight.
      *
      * The repository only sees what has been flushed, and a sync batch threads
@@ -197,6 +354,18 @@ final class MessageThreader
      * uniq_message_thread_provider_key_account — taking the whole batch with
      * it. Threads handed out here are remembered for exactly as long as the
      * unit of work still holds them.
+     *
+     * A conversation can be known by a second provider id, which it does not
+     * take as its own key (#676). Gmail puts mail it is given over SMTP into a
+     * conversation only when the subject matches, and an encrypted reply goes
+     * out as "..." (header protection, RFC 9788). So Gmail starts a new thread
+     * for it, and the answers, encrypted too, follow it there. The sync merges
+     * Gmail's copy onto the row plMail sent, in the conversation it was written
+     * in, and that row keeps the id of the thread Gmail filed it in. Mail in
+     * that thread finds the conversation through the row: Gmail shows two
+     * conversations, plMail one. Only that row: every other message carries
+     * the key of the thread it is in, so this lookup finds nothing new for
+     * them.
      */
     private function providerThread(string $providerThreadKey, Account $account, Message $message): MessageThread
     {
@@ -209,7 +378,8 @@ final class MessageThreader
             return $pending;
         }
 
-        $thread = $this->messageThreadRepository->findOneByProviderThreadKeyForAccount($providerThreadKey, $account);
+        $thread = $this->messageThreadRebuildRepository->findOneByProviderThreadKeyForAccount($providerThreadKey, $account)
+            ?? $this->messageThreadingRepository->findThreadHoldingProviderThreadKey($providerThreadKey, $account);
 
         if (null === $thread) {
             $thread = $this->createThread($message, $account, ThreadingMethod::Provider);
@@ -265,7 +435,7 @@ final class MessageThreader
 
     public function normalizeSubject(?string $subject): string
     {
-        if ($subject === null) {
+        if (null === $subject) {
             return '';
         }
 
@@ -275,7 +445,7 @@ final class MessageThreader
         // variants like "RE :", "Fwd:Fwd:" and "Re[2]:".
         $normalized = preg_replace(self::REPLY_PREFIX_PATTERN, '', $normalized);
 
-        if ($normalized === null) {
+        if (null === $normalized) {
             $normalized = trim($subject);
         }
 
@@ -377,7 +547,7 @@ final class MessageThreader
 
         return $thread;
     }
-    private function attachMessageToThread(Message $message, MessageThread $thread): void
+    private function attachMessageToThread(Message $message, MessageThread $thread, bool $recordArrival): void
     {
         $message->thread = $thread;
 
@@ -387,9 +557,57 @@ final class MessageThreader
             $thread->addLabel($label);
         }
 
-        if (null === $message->seenAt) {
+        // Counted on only while nothing in the conversation is in Spam or the
+        // bin, which is nearly always. Otherwise which messages count depends
+        // on all of them (MessageThread::unreadAmong()), and the synchronizer
+        // recounts from the conversation as a whole — loading it, which is
+        // why that is not the way for every reply.
+        if (true === $thread->holdsSetAsideMail()) {
+            $this->threadLabels->sync($thread);
+        } elseif (null === $message->seenAt) {
             $thread->unreadCount = $thread->unreadCount + 1;
+        }
 
+        if (true === $message->hasAttachments) {
+            $thread->attachmentCount = $thread->attachmentCount + 1;
+        }
+
+        if (true === $recordArrival) {
+            $this->recordArrival($message);
+        }
+    }
+
+    /**
+     * What a message arriving in its conversation does to where that
+     * conversation is shown: the sort key and the category move to it, and
+     * unread mail makes the conversation new again.
+     *
+     * Not for mail that arrives set aside — in Spam or in the bin — into a
+     * conversation that has mail outside them. A reply a filter files as spam
+     * brought its conversation back to the top of the Inbox, unread-new and in
+     * the spam's tab, although the only thing that had happened to it was
+     * spam (#470). A conversation made of set-aside mail only still moves, so
+     * that Spam and Trash keep their own order.
+     *
+     * Its own step so that the ingest pipeline can run it after the user's
+     * rules: a filter is what decides that a message is spam, and it decides
+     * after threading, because its actions reach the thread. assignThread()
+     * still does both at once for everybody else.
+     */
+    public function recordArrival(Message $message): void
+    {
+        $thread = $message->thread;
+
+        if (null === $thread) {
+            return;
+        }
+
+        if (true === $message->isSetAside()
+            && true === $this->messageRepository->existsNotSetAsideInThread($thread, $message)) {
+            return;
+        }
+
+        if (null === $message->seenAt) {
             // Unread mail joining a conversation makes it new AGAIN.
             //
             // listedAt was only ever written when a thread was created, so a
@@ -409,10 +627,6 @@ final class MessageThreader
             $thread->listedAt = null;
         }
 
-        if (true === $message->hasAttachments) {
-            $thread->attachmentCount = $thread->attachmentCount + 1;
-        }
-
         $this->recordActivity($message, $thread);
     }
 
@@ -422,7 +636,7 @@ final class MessageThreader
      *
      * Every thread list in the app orders on lastMessageAt, so this is what
      * decides where a conversation sits. Two callers, deliberately: the ingest
-     * path via attachMessageToThread() above, and MessageSendService the moment
+     * path via recordArrival() above, and MessageSendService the moment
      * a reply leaves. The send half is the newer one — before it, only incoming
      * mail could move a thread, so answering a conversation left it exactly
      * where it had been, which is not what any mail client has done for fifteen

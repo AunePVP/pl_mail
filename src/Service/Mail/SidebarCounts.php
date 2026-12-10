@@ -4,18 +4,24 @@ declare(strict_types=1);
 
 namespace App\Service\Mail;
 
-use App\Jmap\State\ChangeLogRepository;
+use App\Service\Layout\WorkspaceScope;
+
+use App\Repository\Jmap\ChangeLog\ChangeLogRepository;
 use App\Domain\Enum\Mail\LabelRole;
 use App\Domain\Enum\Mail\SidebarRow;
 use App\Entity\Label\Label;
 use App\Entity\Mail\Account;
+use App\Entity\Mail\UnifiedInbox;
 use App\Entity\Mail\Mailbox;
 use App\Entity\User\User;
-use App\Repository\Label\LabelBindingRepository;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Label\LabelBinding\LabelBindingRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\Message\MessageSendRepository;
+use App\Repository\Mail\MessageThread\MessageThreadSnoozeRepository;
+use App\Repository\Mail\Message\MessageListBadgeRepository;
+use App\Repository\Mail\MessageThread\MessageThreadBadgeRepository;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -38,6 +44,8 @@ class SidebarCounts implements ResetInterface
     private ?int $snoozedCount = null;
     private ?int $unsentDrafts = null;
     private ?int $labelsUnread = null;
+    /** @var array<int, int> label id => unread in it and the labels under it */
+    private array $treeUnread = [];
     private ?array $userLabelTree = null;
     private ?array $visibleLabels = null;
     /** @var array<int, list<Label>> account id => its visible labels */
@@ -83,6 +91,12 @@ class SidebarCounts implements ResetInterface
     /** @var array<int, array<int, true>> label id => (account id => it is a folder there, IMAP or Outlook) */
     private array $folderOn = [];
 
+    /** @var array<int, array<int, true>> label id => (account id => it has a binding there that is not a folder) */
+    private array $tagInUseOn = [];
+
+    /** @var array<int, array<int, Account>> label id => (account id => the account, for every binding it has) */
+    private array $boundOn = [];
+
     /**
      * Worker-mode hygiene - see LogAlertGlobal::reset(), the sibling whose
      * staleness was actually caught in the wild.
@@ -97,6 +111,7 @@ class SidebarCounts implements ResetInterface
         $this->snoozedCount       = null;
         $this->unsentDrafts       = null;
         $this->labelsUnread       = null;
+        $this->treeUnread         = [];
         $this->userLabelTree      = null;
         $this->visibleLabels      = null;
         $this->accountLabels      = [];
@@ -109,16 +124,156 @@ class SidebarCounts implements ResetInterface
         $this->folderAccounts     = null;
         $this->folders            = [];
         $this->folderOn           = [];
+        $this->tagInUseOn         = [];
+        $this->boundOn            = [];
+        $this->inboxUnread        = null;
     }
 
     public function __construct(
-        private readonly MessageThreadRepository $threadRepository,
+        private readonly MessageThreadBadgeRepository $messageThreadBadgeRepository,
+        private readonly MessageThreadSnoozeRepository $messageThreadSnoozeRepository,
         private readonly LabelRepository         $labelRepository,
         private readonly Security                $security,
         private readonly ChangeLogRepository     $changeLog,
-        private readonly MessageRepository       $messages,
+        private readonly MessageSendRepository $messageSendRepository,
         private readonly LabelBindingRepository  $bindings,
+        private readonly UnifiedInboxes          $inboxes,
+        private readonly MailLists               $lists,
+        private readonly MessageListBadgeRepository $emailBadges,
+        private readonly WorkspaceScope          $workspaceScope,
     ) {}
+
+    /**
+     * The workspace's accounts (#783): every count that spans accounts is
+     * narrowed to them, so a badge agrees with the list it opens.
+     *
+     * @return list<int>|null
+     */
+    private function scope(UserInterface $user): ?array
+    {
+        return $user instanceof User ? $this->workspaceScope->accountIds($user) : null;
+    }
+
+    /**
+     * Where the unread badges are counted: in conversations, or in emails
+     * for somebody with conversation view off (#615) — the unit of the list
+     * each badge opens.
+     */
+    private function badgeCounts(UserInterface $user): MessageThreadBadgeRepository|MessageListBadgeRepository
+    {
+        return $user instanceof User && false === $user->conversationView ? $this->emailBadges : $this->messageThreadBadgeRepository;
+    }
+
+    /** @var array<int, int>|null account id => conversations holding unread mail in its Inbox */
+    private ?array $inboxUnread = null;
+
+    /**
+     * The unified inboxes the sidebar draws, in the reader's order (#265) —
+     * where the one Inbox row used to be.
+     *
+     * @return list<UnifiedInbox>
+     */
+    public function inboxes(): array
+    {
+        $user = $this->security->getUser();
+
+        if (false === $user instanceof User) {
+            return [];
+        }
+
+        // In a workspace of some groups (#783), those groups' rows only.
+        $groups = $this->workspaceScope->groupIds($user);
+
+        return array_values(array_filter(
+            $this->inboxes->shown($user),
+            static fn (UnifiedInbox $inbox): bool => null === $groups || in_array((int) $inbox->id, $groups, true),
+        ));
+    }
+
+    /**
+     * Whether the workspace shows exactly one account group (#783): then the
+     * group IS the inbox, and the sidebar draws one plain Inbox row rather
+     * than a row named after the group.
+     */
+    public function isSingleGroup(): bool
+    {
+        $user = $this->security->getUser();
+
+        return $user instanceof User && 1 === \count($this->workspaceScope->groupIds($user) ?? []);
+    }
+
+    /**
+     * The inbox the bare /mail/inbox opens — the reader's first that is not
+     * Other, which is not always the first row drawn: Other can be moved to
+     * the top.
+     */
+    public function firstInboxId(): ?int
+    {
+        $user = $this->security->getUser();
+
+        return $user instanceof User ? $this->inboxes->first($user)->id : null;
+    }
+
+    /**
+     * The badge on one unified inbox: conversations holding unread mail in
+     * its accounts' Inbox. The badges of every inbox add up to forRole(Inbox),
+     * the number the one Inbox row showed, since a conversation belongs to
+     * one account and an account to one inbox.
+     */
+    public function forInbox(UnifiedInbox $inbox): int
+    {
+        $user = $this->security->getUser();
+
+        if (false === $user instanceof User) {
+            return 0;
+        }
+
+        // Every account in it — one inbox over everything, as before #265:
+        // the Inbox badge's own number, from the grouped read the other rows'
+        // badges come from anyway.
+        if (null === $this->inboxes->scopeOf($user, $inbox) && null === $this->scope($user)) {
+            return $this->forRole(LabelRole::Inbox);
+        }
+
+        $this->inboxUnread ??= $this->badgeCounts($user)->countUnreadInboxPerAccount($user);
+
+        $count = 0;
+
+        $scope = $this->scope($user);
+
+        foreach ($this->inboxes->accountIdsOf($user, $inbox) as $accountId) {
+            if (null !== $scope && false === in_array($accountId, $scope, true)) {
+                continue;
+            }
+
+            $count += $this->inboxUnread[$accountId] ?? 0;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Conversations holding unread mail in the Inbox of the given accounts,
+     * null for every account — NOT narrowed to the workspace on screen. For
+     * the tab icon (#662, TabIconCount), which decides its own scope; the
+     * per-account read forInbox() makes, so a page asking both reads once.
+     *
+     * @param list<int>|null $accountIds
+     */
+    public function unreadInInboxOf(?array $accountIds): int
+    {
+        $user = $this->security->getUser();
+
+        if (false === $user instanceof User) {
+            return 0;
+        }
+
+        $this->inboxUnread ??= $this->badgeCounts($user)->countUnreadInboxPerAccount($user);
+
+        return null === $accountIds
+            ? array_sum($this->inboxUnread)
+            : array_sum(array_intersect_key($this->inboxUnread, array_flip($accountIds)));
+    }
 
     /**
      * How far along this user's mail was when these counts were read: the
@@ -156,7 +311,7 @@ class SidebarCounts implements ResetInterface
 
     /**
      * The visible labels materialised on one account, for the folder list the
-     * sidebar renders inline when that account is the expanded one.
+     * sidebar renders inline when that account is expanded.
      *
      * The same read MailController::accountFolders does, which still serves
      * the list when another account is expanded by hand. This exists so the
@@ -216,6 +371,63 @@ class SidebarCounts implements ResetInterface
         return isset($this->folderOn[(int) $label->id][(int) $account->id]);
     }
 
+    /**
+     * Whether this label is a folder on at least one of the user's accounts.
+     */
+    public function isFolderAnywhere(Label $label): bool
+    {
+        $this->loadFolders();
+
+        return isset($this->folderOn[(int) $label->id]);
+    }
+
+    /**
+     * Whether this label has been put on this account's mail as a tag: it has
+     * a binding there that is not a folder (LabelResolver::usedAsTagOn(), a
+     * Gmail label, an Outlook category, a JMAP mailbox).
+     *
+     * Not the same as LabelKinds::isTagOn(), which answers whether the label
+     * COULD be used as a tag there and is what the pickers offer. This is
+     * whether it IS, which is what LABELS lists for a label that is a folder
+     * somewhere else (#221).
+     */
+    public function isTagInUseOn(Label $label, Account $account): bool
+    {
+        $this->loadFolders();
+
+        return isset($this->tagInUseOn[(int) $label->id][(int) $account->id]);
+    }
+
+    /**
+     * Every account this label is on — has a binding on, folder or tag — in
+     * the order the bindings were read.
+     *
+     * For labels listed by account (#690): a label on more than one account is
+     * marked as shared under each of them, because renaming or deleting it
+     * there reaches the others too unless it is renamed for that account
+     * alone. Out of the same one read as the folder marks.
+     *
+     * @return list<Account>
+     */
+    public function accountsOf(Label $label): array
+    {
+        $this->loadFolders();
+
+        return array_values($this->boundOn[(int) $label->id] ?? []);
+    }
+
+    /**
+     * Whether this label is on any account at all. A label made in plMail and
+     * never used is on none, and with labels listed by account the LABELS
+     * section keeps those, or they would be nowhere (LabelKinds::inLabels()).
+     */
+    public function isOnAnyAccount(Label $label): bool
+    {
+        $this->loadFolders();
+
+        return isset($this->boundOn[(int) $label->id]);
+    }
+
     private function loadFolders(): void
     {
         if (null !== $this->folderAccounts) {
@@ -225,13 +437,23 @@ class SidebarCounts implements ResetInterface
         $this->folderAccounts = [];
         $this->folders        = [];
         $this->folderOn       = [];
+        $this->tagInUseOn     = [];
+        $this->boundOn        = [];
         $user                 = $this->security->getUser();
 
-        foreach (null === $user ? [] : $this->bindings->findFolderBindingsForUser($user) as $binding) {
+        foreach (null === $user ? [] : $this->bindings->findForUser($user) as $binding) {
             $account = $binding->account;
             $label   = $binding->label;
 
             if (null === $account || null === $label) {
+                continue;
+            }
+
+            $this->boundOn[(int) $label->id][(int) $account->id] = $account;
+
+            if (null === $binding->mailbox && null === $binding->graphFolderId) {
+                $this->tagInUseOn[(int) $label->id][(int) $account->id] = true;
+
                 continue;
             }
 
@@ -264,7 +486,7 @@ class SidebarCounts implements ResetInterface
 
             $this->accountLabelCounts[$accountId] = null === $user
                 ? []
-                : $this->threadRepository->countUnreadPerUserLabel($user, $account);
+                : $this->badgeCounts($user)->countUnreadPerUserLabel($user, $account);
         }
 
         return $this->accountLabelCounts[$accountId][(int) $label->id] ?? 0;
@@ -362,7 +584,7 @@ class SidebarCounts implements ResetInterface
 
             $this->roleTotals[$key] = null === $user
                 ? 0
-                : $this->threadRepository->countForRole($user, $role);
+                : $this->lists->for($user, $this->scope($user))->countForRole($user, $role);
         }
 
         return $this->roleTotals[$key];
@@ -376,7 +598,7 @@ class SidebarCounts implements ResetInterface
             if (null === $user) {
                 $this->roleCounts = [];
             } else {
-                $this->roleCounts = $this->threadRepository->countUnreadPerRole($user);
+                $this->roleCounts = $this->badgeCounts($user)->countUnreadPerRole($user, $this->scope($user));
             }
         }
 
@@ -388,6 +610,35 @@ class SidebarCounts implements ResetInterface
         $this->loadLabelCounts();
 
         return $this->labelCounts[(int) $label->id] ?? 0;
+    }
+
+    /**
+     * A parent label's number while its tree is collapsed (#807): its own
+     * unread mail and that of every label under it, each conversation once.
+     *
+     * Which labels are "under it" is the caller's to say — LabelKinds::treeIds(),
+     * the same children the sidebar draws under it — because which of them
+     * are listed in LABELS depends on LabelKinds, and LabelKinds depends on
+     * this class.
+     *
+     * One query per parent label, and only for parents: a label with nothing
+     * under it has no tree to collapse and keeps forLabel().
+     *
+     * @param non-empty-list<int> $labelIds the label and its descendants
+     */
+    public function forLabelTree(Label $label, array $labelIds): int
+    {
+        $id = (int) $label->id;
+
+        if (false === array_key_exists($id, $this->treeUnread)) {
+            $user = $this->security->getUser();
+
+            $this->treeUnread[$id] = null === $user
+                ? 0
+                : $this->badgeCounts($user)->countUnreadInLabels($user, $labelIds, $this->scope($user));
+        }
+
+        return $this->treeUnread[$id];
     }
 
     /**
@@ -407,17 +658,25 @@ class SidebarCounts implements ResetInterface
 
     /**
      * The LABELS heading's own number, shown only while that section is
-     * collapsed — see MessageThreadRepository::countUnreadInUserLabels() for
+     * collapsed — see MessageThreadBadgeRepository::countUnreadInUserLabels() for
      * why it is not the sum of the rows it stands in for.
+     *
+     * Zero, without asking, while labels are listed by account (#690). LABELS
+     * then holds only labels that are on no account, and no mail carries one
+     * of those: putting a label on mail binds it to that mail's account
+     * (LabelResolver::usedAsTagOn()), and Version20261105170000 wrote the
+     * bindings for mail tagged before that. Counted as before, the collapsed
+     * heading showed every labelled unread conversation of every account
+     * while the section under it held none of them.
      */
     public function unreadInLabels(): int
     {
         if (null === $this->labelsUnread) {
             $user = $this->security->getUser();
 
-            $this->labelsUnread = null === $user
+            $this->labelsUnread = null === $user || ($user instanceof User && true === $user->labelsByAccount)
                 ? 0
-                : $this->threadRepository->countUnreadInUserLabels($user);
+                : $this->badgeCounts($user)->countUnreadInUserLabels($user, $this->scope($user));
         }
 
         return $this->labelsUnread;
@@ -434,7 +693,7 @@ class SidebarCounts implements ResetInterface
             $user = $this->security->getUser();
 
             $this->unsentDrafts = $user instanceof User
-                ? $this->messages->countUnsentDraftsForUser($user)
+                ? $this->messageSendRepository->countUnsentDraftsForUser($user)
                 : 0;
         }
 
@@ -449,7 +708,7 @@ class SidebarCounts implements ResetInterface
             if (null === $user) {
                 $this->starredCount = 0;
             } else {
-                $this->starredCount = $this->threadRepository->countUnreadForStarred($user);
+                $this->starredCount = $this->badgeCounts($user)->countUnreadForStarred($user, $this->scope($user));
             }
         }
 
@@ -467,7 +726,7 @@ class SidebarCounts implements ResetInterface
 
             $this->unreadCount = null === $user
                 ? 0
-                : $this->threadRepository->countForUnread($user);
+                : $this->lists->for($user, $this->scope($user))->countForUnread($user);
         }
 
         return $this->unreadCount;
@@ -550,7 +809,7 @@ class SidebarCounts implements ResetInterface
 
             $this->snoozedCount = null === $user
                 ? 0
-                : $this->threadRepository->countSnoozedForUser($user);
+                : $this->messageThreadSnoozeRepository->countSnoozedForUser($user);
         }
 
         return $this->snoozedCount > 0;
@@ -789,7 +1048,7 @@ class SidebarCounts implements ResetInterface
         if (null === $user) {
             $this->labelCounts = [];
         } else {
-            $this->labelCounts = $this->threadRepository->countUnreadPerUserLabel($user);
+            $this->labelCounts = $this->badgeCounts($user)->countUnreadPerUserLabel($user, null, $this->scope($user));
         }
     }
 

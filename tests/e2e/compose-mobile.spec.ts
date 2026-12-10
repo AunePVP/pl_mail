@@ -1,6 +1,7 @@
 import { test, expect, devices, type Page } from "./support/test";
 import { INBOX_SUBJECTS, mailRow, seed } from "./support/config";
 import { lowerKeyboard, raiseKeyboard, raiseKeyboardResizingLayout } from "./support/keyboard";
+import { deleteDraft } from "./support/compose";
 
 /**
  * The compose window on a phone.
@@ -58,6 +59,67 @@ async function openReply(page: Page) {
 const KEYBOARD = 400;
 
 test.describe("mobile compose window", () => {
+    // #854: an address of one particular width left 79px where the input
+    // wanted 80, and the row stood over an empty second line. Swept over
+    // widths, because any single address only meets the edge on one font.
+    test("gives To a second line only when there is something to put on it", async ({ page }) => {
+        await openCompose(page);
+
+        const control = page.locator(`${composeWindow} .ts-control`).first();
+        const to = control.locator("input");
+
+        const measure = () => control.evaluate((element) => {
+            const row = element.getBoundingClientRect();
+            const chip = element.querySelector(".item")!.getBoundingClientRect();
+            const input = element.querySelector("input")!.getBoundingClientRect();
+
+            return { height: row.height, left: row.right - chip.right, below: input.top >= chip.bottom, input: input.width };
+        });
+
+        let narrowest = Infinity;
+
+        for (let length = 4; length <= 22; length += 2) {
+            await to.fill(`${"m".repeat(length / 2)}${"i".repeat(length / 2)}@e2e.test`);
+            await to.press("Enter");
+            await expect(control.locator(".item")).toHaveCount(1);
+
+            const row = await measure();
+
+            // The gap and the caret's own width are what has to be left.
+            if (12 <= row.left) {
+                narrowest = Math.min(narrowest, row.left);
+                expect(row.below, `the input under a chip that leaves ${row.left}px`).toBe(false);
+            }
+
+            await control.locator(".item .remove").click();
+            await expect(control.locator(".item")).toHaveCount(0);
+        }
+
+        // Otherwise no address here came near the edge, and nothing was tested.
+        expect(narrowest).toBeLessThan(80);
+
+        await to.fill("someone@e2e.test");
+        await to.press("Enter");
+
+        const focused = await measure();
+
+        // Leaving the field moves nothing under the pointer that left it.
+        await page.locator(`${composeWindow} [data-compose--compose-target="subject"]`).focus();
+        expect((await measure()).height).toBe(focused.height);
+
+        // And there is still room to type in: it wraps, and takes the line.
+        await to.focus();
+        await to.pressSequentially("somebody-with-a-long-name@example.test");
+
+        const typed = await measure();
+
+        expect(typed.below).toBe(true);
+        expect(typed.input).toBeGreaterThan(150);
+
+        // Emptied, so nothing is committed or left behind as the window goes.
+        await to.fill("");
+    });
+
     test("fills the screen", async ({ page }) => {
         await openCompose(page);
 
@@ -395,15 +457,17 @@ test.describe("mobile compose window", () => {
         expect(scrollers, JSON.stringify(scrollers)).toEqual([]);
     });
 
-    // Every icon reachable without a gesture, because the row wraps. Redo is
-    // the far end of the format bar and Delete draft the far end of the icon
-    // row; if either is off screen, something is scrolling that should wrap.
+    // Every icon reachable without a gesture. Redo is the far end of the
+    // format bar, which wraps, and More options the far end of the icon row,
+    // which does not: what does not fit beside it is folded into it
+    // (compose--action-overflow). If either is off screen, something is
+    // scrolling or overflowing that should wrap or fold.
     test("keeps both ends of both toolbar rows on screen", async ({ page }) => {
         await openCompose(page);
 
         const viewport = page.viewportSize()!;
 
-        for (const name of ["Redo", "Delete draft"]) {
+        for (const name of ["Redo", "More options"]) {
             const button = page.locator(composeWindow).getByRole("button", { name });
 
             await expect(button).toBeVisible();
@@ -485,7 +549,7 @@ test.describe("mobile compose window", () => {
         expect((await send.boundingBox())!.y).toBeCloseTo(sendBefore.y, 0);
 
         // Written into the body, so a draft exists now — take it back out.
-        await page.locator(composeWindow).getByRole("button", { name: "Delete draft" }).click();
+        await deleteDraft(page.locator(composeWindow));
         await expect(page.locator(composeWindow)).toBeHidden();
     });
 

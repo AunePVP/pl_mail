@@ -27,11 +27,13 @@ Variables:
         type="button"
         data-action="click->mail--message-actions#toggle"
         aria-label="{{ 'message.actions.more'|trans }}"
-        class="flex items-center justify-center w-8 h-8 rounded-full
+        title="{{ 'message.actions.more'|trans }}"
+        class="action-btn flex items-center justify-center h-8 rounded-lg
                text-ink-muted hover:text-ink hover:bg-hover
                transition-colors duration-100 cursor-pointer"
     >
         <i class="fa-solid fa-ellipsis-vertical text-sm" aria-hidden="true"></i>
+        <span class="action-btn-label">{{ 'message.actions.more'|trans }}</span>
     </button>
 
     {# The same entrance every menu in the app gets. This one has its own
@@ -118,12 +120,26 @@ Variables:
 
         <div class="border-t border-line my-1"></div>
 
+        {# First in this group, where it is in reach without scrolling, and not
+           with Archive or Delete for the reason given for the report below: it
+           does nothing to the mail. The body answers it; the menu only says
+           which message (#713). #}
+        {% if message_translation_offered(message) %}
+            <button type="button"
+                    data-action="click->mail--message-actions#translate"
+                    data-testid="translate-message"
+                    class="w-full flex items-center gap-2 px-4 py-2 text-left text-ink-soft hover:bg-hover transition-colors cursor-pointer">
+                <i class="fa-solid fa-language w-4 text-ink-faint" aria-hidden="true"></i>
+                {{ 'message.actions.translate'|trans }}
+            </button>
+        {% endif %}
+
         {# FORK (FORK.md): Unsubscribe from List-Unsubscribe. #}
         {% include 'fork/_unsubscribe.html.twig' with { message: message, variant: 'menu' } only %}
 
         {# Opens Settings → Filters with the editor already holding this
            message's sender; the reader chooses what the filter does. #}
-        <a href="{{ path('app_settings_index', { section: 'filters', from_message: message.id }) }}"
+        <a href="{{ path('app_settings_page', { page: 'filters', from_message: message.id }) }}"
            data-turbo-frame="_top"
            data-action="click->mail--message-actions#dismiss"
            class="flex items-center gap-2 px-4 py-2 text-ink-soft hover:bg-hover transition-colors">

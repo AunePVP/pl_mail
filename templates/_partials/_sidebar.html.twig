@@ -121,7 +121,7 @@ tree in one read.
     {% if _folderOn is empty %}
         {{ macros.label_dot(label.color) }}
     {% else %}
-        {% set _where = 'sidebar.labels.folder_on'|trans({ '%accounts%': _folderOn|map(a => a.displayAddress)|join(', ') }) %}
+        {% set _where = 'sidebar.labels.folder_on'|trans({ '%accounts%': _folderOn|map(a => a.label)|join(', ') }) %}
         <i class="fa-solid fa-folder w-2.5 text-[10px] text-center shrink-0
             {{ {
             'gray':   'text-ink-faint',
@@ -238,6 +238,7 @@ account inside ThreadStatusUpdater.
         <details class="group/tree"
                  data-collapse-key="{{ _treeKey }}"
                  data-action="toggle->ui--sidebar#rememberCollapse"
+                 data-collapse-saved="{{ sidebarCounts.isCollapsed(_treeKey) ? 'closed' : 'open' }}"
                  {{ sidebarCounts.isCollapsed(_treeKey) ? '' : 'open' }}>
             <summary class="nav-item group/label flex items-center gap-1 cursor-pointer list-none
                             transition-colors {{ sidebar_row_state(_href) }}"
@@ -268,8 +269,27 @@ account inside ThreadStatusUpdater.
                         {{ macros.label_new_dot(label) }}
                     </span>
                 </a>
-                {{ macros.unread_badge(sidebarCounts.forLabel(label), 'label:' ~ label.id,
-                    path('app_mail_label_path', { path: label.fullName, unread: 1 })) }}
+                {# Two numbers, one shown at a time (#807). Open, the row
+                   counts its own mail, and each label under it shows its own
+                   beside it. Collapsed, the rows under it are gone, so the
+                   number is the whole tree's — otherwise unread mail in a
+                   child is invisible until somebody happens to open the
+                   parent. Each conversation once: see
+                   SidebarCounts::forLabelTree().
+
+                   Keyed on THIS <details> (`details:not([open]) > summary >`),
+                   not the group-open/tree variant: trees nest, and a group
+                   variant matches any open ancestor, so a collapsed child
+                   inside an open parent would have shown both. Both are
+                   rendered and live-patched either way, the same rule as the
+                   LABELS heading's roll-up, so a toggle needs no request. #}
+                <span class="contents [details:not([open])>summary>&]:hidden">
+                    {{ macros.unread_badge(sidebarCounts.forLabel(label), 'label:' ~ label.id,
+                        path('app_mail_label_path', { path: label.fullName, unread: 1 })) }}
+                </span>
+                <span class="hidden [details:not([open])>summary>&]:contents">
+                    {{ macros.unread_badge(label_tree_unread(label), 'labeltree:' ~ label.id) }}
+                </span>
                 {{ macros.label_edit(label) }}
             </summary>
             <div class="nav-rows">
@@ -341,7 +361,9 @@ row, and is in the table below rather than in a branch per row.
   shape  `pill` is a .nav-item DIV around its own link, so that the unread
          badge can be a link of its own — an <a> inside an <a> is not markup a
          browser keeps. `link` is the anchor itself, for the rows whose badge
-         is a plain span.
+         is a plain span. Unread is one: its unread view IS the row, so the
+         number is part of the row's link rather than a dead span beside it
+         that a click on the number fell through.
   mark   a state, not a folder: a drop stars or un-reads the mail and leaves it
          where it is. See mail--dnd.
   dot    which "new mail here" dot rides on the row.
@@ -370,9 +392,36 @@ the row.
 #}
 {% macro system_row(row, nested, drawerClose) %}
     {% import _self as macros %}
+    {# The Inbox slot holds the reader's unified inboxes (#265), each a row of
+       its own, in their order — wherever the reader put the slot. #}
+    {% if row.value == 'inbox' and sidebarCounts.isSingleGroup %}
+        {# A workspace of one account group (#783): the group is the inbox,
+           so one plain Inbox row, which the bare /mail/inbox answers with that
+           group's accounts. Its badge is the Inbox count, narrowed the same. #}
+        {% set _role  = enum('App\\Domain\\Enum\\Mail\\LabelRole').Inbox %}
+        {% set _href  = path('app_mail_inbox') %}
+        {% set _title = 'sidebar.nav.inbox'|trans %}
+        <div class="nav-item flex items-center justify-between gap-2 {{ nested ? 'pl-9 pr-3' : 'px-3' }} rounded-lg transition-colors {{ sidebar_row_state(_href) }}"
+             data-sidebar-row="inbox"
+             {{ macros.drop_target(sidebarCounts.roleLabelId(_role), null, true) }}>
+            <a class="flex-1 min-w-0 flex items-center gap-2" data-nav-tier="row" href="{{ _href }}"
+               {{ macros.list_frame() }} data-ui--sidebar-target="link" data-action="{{ drawerClose }}" title="{{ _title }}">
+                <span class="flex min-w-0 items-center gap-2">
+                    <i class="fa-solid fa-inbox w-4" aria-hidden="true"></i>
+                    <span class="rail-hide truncate">{{ _title }}</span>
+                    {{ macros.role_dot(_role) }}
+                </span>
+            </a>
+            {{ macros.unread_badge(sidebarCounts.forRoleBadge(_role), 'role:inbox', path('app_mail_inbox', { unread: 1 })) }}
+        </div>
+    {% elseif row.value == 'inbox' %}
+        {% for _inbox in sidebarCounts.inboxes %}
+            {{ macros.unified_inbox_row(_inbox, _inbox.id == sidebarCounts.firstInboxId, nested, drawerClose) }}
+        {% endfor %}
+    {% else %}
     {% set _t = {
         inbox:   { shape: 'pill', icon: 'fa-inbox',       dot: 'role',    badge: 'unread', href: true },
-        unread:  { shape: 'pill', icon: 'fa-envelope',    badge: 'unread', mark: 'data-dnd-unread', count: 'unread' },
+        unread:  { shape: 'link', icon: 'fa-envelope',    badge: 'unread', mark: 'data-dnd-unread', count: 'unread' },
         starred: { shape: 'pill', icon: 'fa-star',        dot: 'starred', badge: 'unread', href: true, mark: 'data-dnd-star', count: 'starred' },
         sent:    { shape: 'link', icon: 'fa-paper-plane', dot: 'role',    badge: 'unread' },
         drafts:  { shape: 'link', icon: 'fa-file-lines',  dot: 'role',    badge: 'total', unsent: true },
@@ -426,6 +475,7 @@ the row.
         <a href="{{ _href }}"
            {{ macros.list_frame() }}
            class="{{ _class }}"
+           {{ _t.mark ?? '' }}
            {{ _drop }}
            data-sidebar-row="{{ row.value }}"
            data-nav-tier="row"
@@ -454,7 +504,56 @@ the row.
             {{ _badge }}
         </div>
     {% endif %}
+    {% endif %}
 {% endmacro %}
+
+{#
+One of the reader's unified inboxes (#265), drawn where the single Inbox row
+was and shaped like it: a pill around its own link, the unread badge a link of
+its own beside it, the "new" dot after the name.
+
+What differs from the Inbox row it replaces is what the row counts and opens.
+The badge is this inbox's (`inbox:<id>`, SidebarCounts::forInbox()), the dot is
+too (NewMailMarkers::forInbox()), and the link names the inbox. The first one
+is also what the bare /mail/inbox shows, which `data-also-open-at` tells the
+active-row check on both sides (SidebarRowStateExtension, ui--sidebar).
+
+A drop moves into the Inbox, as it did: a conversation lands in its own
+account's Inbox, and that is in whichever unified inbox the account is.
+#}
+{% macro unified_inbox_row(inbox, isFirst, nested, drawerClose) %}
+    {% import _self as macros %}
+    {% import '_partials/_new_dot.html.twig' as shared %}
+    {% set _role   = enum('App\\Domain\\Enum\\Mail\\LabelRole').Inbox %}
+    {% set _href   = path('app_mail_inbox', { inbox: inbox.id }) %}
+    {% set _bare   = path('app_mail_inbox') %}
+    {% set _title  = unified_inbox_name(inbox) %}
+    {% set _class  = 'nav-item flex items-center justify-between gap-2 ' ~ (nested ? 'pl-9 pr-3' : 'px-3') ~ ' rounded-lg transition-colors ' ~ sidebar_row_state(_href, isFirst ? _bare : null) %}
+    {% set _drop   = _role.acceptsMoves ? macros.drop_target(sidebarCounts.roleLabelId(_role), null, true) : '' %}
+
+    <div class="{{ _class }}"
+         data-sidebar-row="inbox"
+         data-unified-inbox-row="{{ inbox.id }}"
+         {{ _drop }}>
+        <a class="flex-1 min-w-0 flex items-center gap-2"
+           data-nav-tier="row"
+           href="{{ _href }}"
+           {% if isFirst %}data-also-open-at="{{ _bare }}"{% endif %}
+           {{ macros.list_frame() }}
+           data-ui--sidebar-target="link"
+           data-action="{{ drawerClose }}"
+           title="{{ _title }}"
+        >
+            <span class="flex min-w-0 items-center gap-2">
+                <i class="fa-solid {{ inbox.iconCase.cssClass }} w-4" aria-hidden="true"></i>
+                <span class="rail-hide truncate">{{ _title }}</span>
+                {{ shared.new_dot(newMail.forInbox(inbox), 'new:inbox:' ~ inbox.id, _title) }}
+            </span>
+        </a>
+        {{ macros.unread_badge(sidebarCounts.forInbox(inbox), 'inbox:' ~ inbox.id, path('app_mail_inbox', { inbox: inbox.id, unread: 1 })) }}
+    </div>
+{% endmacro %}
+
 
 {#
 What makes a nav row swap the LIST rather than the whole page.
@@ -562,12 +661,28 @@ controller instead — the scroll position and which trees are open.
            unread: 'sidebar.badge.unread'|trans({ '%count%': '%count%' }),
            total:  'sidebar.badge.total'|trans({ '%count%': '%count%' }),
        }|json_encode }}"
-       class="flex flex-col w-56 h-full flex-shrink-0 overflow-hidden pane
-              transition-[width] duration-200
+       {# The peek (#699), the user's half of it: whether a row too long for
+          the sidebar may lean out over the mail. On the aside rather than the
+          boundary around it, so the stream that redraws the sidebar when the
+          switch in Settings moves carries it too. Never on the drawer copy,
+          which is as wide as the drawer and has no mail beside it. The other
+          half — whether anything IS clipped — is measured; see
+          ui--sidebar#_measureTruncation. #}
+       {% if not (_drawerMode is defined and _drawerMode) and app.user and app.user.sidebarPeek %}
+       data-sidebar-peek
+       data-ui--sidebar-peek-max-value="{{ constant('App\\Entity\\User\\User::SIDEBAR_MAX_WIDTH') }}"
+       {% endif %}
+       {# The inline copy fills .sidebar-pane, which carries the width the user
+          dragged (#699) and the rail's transition; see _sidebar_pane.html.twig.
+          The drawer copy keeps the fixed width it always had. #}
+       class="flex flex-col {{ _drawerMode is defined and _drawerMode ? 'w-56' : 'w-full' }} h-full flex-shrink-0 overflow-hidden pane
               {{ _drawerMode is defined and _drawerMode ? '' : 'shell-chrome' }}">
 
-    {# Compose #}
-    <div class="compose-wrap px-3 py-3 border-b border-line">
+    {# Compose. The strip is a pane header's height (pane-header), so the rule
+       under it continues the one under the mail's and the calendar's
+       toolbars rather than sitting eight pixels below them (#678). The
+       button is centred in it, and at its tallest density is 36px of 44. #}
+    <div class="compose-wrap pane-header flex items-center px-3 border-b border-line">
         <a href="{{ path('app_compose_new') }}"
            data-turbo-frame="compose_dock"
            data-shortcut="compose"
@@ -596,7 +711,7 @@ controller instead — the scroll position and which trees are open.
            of them exist for this person at all is SidebarCounts::isRowShown() —
            a role with no label yet counts as shown, so a fresh install keeps
            its Inbox. The rows that are drawn here are the ones the person has
-           not tucked behind "More" (Settings → General → Sidebar); each is
+           not tucked behind "More" (Settings → General → Layout & controls); each is
            written out once, in system_row() above, so a row looks and takes
            drops the same in either place. #}
         {% for _row in sidebarCounts.topRows %}
@@ -713,6 +828,19 @@ controller instead — the scroll position and which trees are open.
                 <span class="rail-hide">{{ 'contacts.nav'|trans }}</span>
             </span>
         </a>
+        {% set _tasksHref = path('app_tasks_index') %}
+        <a href="{{ _tasksHref }}"
+           class="nav-item mb-2 flex items-center justify-between gap-2 px-3 rounded-lg transition-colors {{ sidebar_row_state(_tasksHref) }}"
+           data-nav-tier="row"
+           data-ui--sidebar-target="link"
+           data-action="{{ _drawerClose }}"
+           title="{{ 'tasks.title'|trans }}"
+        >
+            <span class="flex items-center gap-2">
+                <i class="fa-solid fa-list-check w-4" aria-hidden="true"></i>
+                <span class="rail-hide">{{ 'tasks.title'|trans }}</span>
+            </span>
+        </a>
         {% endif %}
 
         {# ── Labels section ────────────────────────────────────────────────
@@ -738,22 +866,28 @@ controller instead — the scroll position and which trees are open.
            flat labels pushing the accounts off the bottom of the nav is the
            case this exists for, and per-label collapse does nothing for it. #}
         {% set _labelsCollapsed = sidebarCounts.isCollapsed(constant('App\\Entity\\User\\User::SIDEBAR_SECTION_LABELS')) %}
-        <details class="rail-hide group/labels"
+        {% set labelTree = sidebarCounts.userLabelTree()|filter(node => in_labels(node)) %}
+
+        {# Listed by account (#690), LABELS holds only labels that are on no
+           account yet, and none is the usual state: the section is left out
+           then rather than drawn as a heading over nothing. Merged, it stays
+           even when empty — its "+" is where a first label is made. A label
+           made in Settings, on no account, brings it back: by account, every
+           label change redraws the sidebar whole (LabelController). #}
+        {% if not (app.user.labelsByAccount and labelTree is empty) %}
+        <details class="rail-hide group/section nav-section-y"
                  data-action="toggle->ui--sidebar#rememberCollapse"
                  data-collapse-key="{{ constant('App\\Entity\\User\\User::SIDEBAR_SECTION_LABELS') }}"
+                 data-collapse-saved="{{ _labelsCollapsed ? 'closed' : 'open' }}"
                  {{ _labelsCollapsed ? '' : 'open' }}>
-            {# Named explicitly, because a summary takes its accessible name
-               from its contents and this one contains a roll-up badge and the
-               "Create label" button — unnamed, it read as "Labels 3 unread
-               Create label". The same string as the visible heading, so a
-               voice user asking for "Labels" still gets this. #}
-            <summary class="group/head nav-section-y pb-1 px-3 flex items-center gap-2 cursor-pointer list-none rounded-lg transition-colors hover:bg-hover"
-                     aria-label="{{ 'sidebar.labels.heading'|trans }}"
-                     aria-expanded="{{ _labelsCollapsed ? 'false' : 'true' }}"
-                     data-ui--sidebar-target="collapseSummary">
-                <i class="fa-solid fa-chevron-right w-3 text-[9px] text-ink-faint transition-transform group-open/labels:rotate-90" aria-hidden="true"></i>
-                <span class="flex-1 text-xs font-semibold text-ink-faint uppercase tracking-wider">{{ 'sidebar.labels.heading'|trans }}</span>
-
+            {# The heading row is shared with ACCOUNTS below; see
+               _sidebar_section_head.html.twig. #}
+            {% embed '_partials/_sidebar_section_head.html.twig' with {
+                heading:   'sidebar.labels.heading'|trans,
+                collapsed: _labelsCollapsed,
+            } %}
+                {% block badge %}
+                {% import '_partials/_sidebar.html.twig' as macros %}
                 {# The section's own number, and ONLY while it is shut. Open,
                    the per-label badges under it say it better and this would
                    be the same mail counted twice on screen — so the disclosure
@@ -767,37 +901,24 @@ controller instead — the scroll position and which trees are open.
                    patches it by data-count-key like every other badge — a
                    collapsed section that stopped being patched would show a
                    number from three syncs ago the moment it was reopened. #}
-                <span class="group-open/labels:hidden">{{ macros.unread_badge(sidebarCounts.unreadInLabels(), 'labels:unread') }}</span>
+                <span class="group-open/section:hidden">{{ macros.unread_badge(sidebarCounts.unreadInLabels(), 'labels:unread') }}</span>
 
-                {# Quiet until its heading row is hovered. A "+" on every
-                   section heading is two controls permanently on screen for
-                   something done a few times a year. The row is the summary
-                   (`group/head`), not the section: a label further down must
-                   not light it up.
-
-                   Two exits from "hidden", and both are needed. Keyboard focus
-                   shows it, or a button reached with Tab would be invisible
-                   while it holds focus. And it is only ever hidden where there
-                   is a hover to reveal it with — `[@media(hover:hover)]` — or
-                   a phone could neither create a label nor add an account.
-
-                   `transition` rather than `transition-colors`, so the fade is
-                   one. The Accounts heading below has the same button. #}
+                {% endblock %}
+                {% block actions %}
                 <button
                     data-controller="ui--modal"
                     data-action="click->ui--modal#open {{ _drawerClose }}"
                     data-ui--modal-title-value="{{ 'sidebar.labels.add'|trans }}"
                     data-ui--modal-src-value="{{ path('app_label_new') }}"
-                    class="p-1 rounded hover:bg-hover text-gray-400 hover:text-ink-soft transition cursor-pointer
-                           [@media(hover:hover)]:opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100"
+                    class="{{ section_action_class }}"
                     aria-label="{{ 'sidebar.labels.add'|trans }}"
                 >
-                    <i class="fa-solid fa-plus w-3.5 h-3.5" aria-hidden="true"></i>
+                    <i class="fa-solid fa-plus text-[11px]" aria-hidden="true"></i>
                 </button>
-            </summary>
+                {% endblock %}
+            {% endembed %}
 
             <div id="{{ _drawerMode is defined and _drawerMode ? 'label-list-drawer' : 'label-list' }}" class="nav-rows">
-                {% set labelTree = sidebarCounts.userLabelTree()|filter(node => in_labels(node)) %}
                 {% if labelTree|length == 0 %}
                     <p class="px-3 text-xs text-ink-faint" data-nav-tier="tree">{{ 'sidebar.labels.none'|trans }}</p>
                 {% else %}
@@ -807,46 +928,65 @@ controller instead — the scroll position and which trees are open.
                 {% endif %}
             </div>
         </details>
+        {% endif %}
 
         {# ── Accounts section ──────────────────────────────────────────────
 
            The same disclosure, for the same reason and out of the same stored
            set. It does NOT replace or duplicate SETTING_SIDEBAR_ACCOUNT, which
-           answers a different question: that one is *which* account is
+           answers a different question: that one is *which* accounts are
            expanded, this one is whether the accounts are on screen at all.
-           Collapsing takes the expanded account's folder list down with it and
-           expanding brings the same account back still open, because neither
+           Collapsing takes the expanded accounts' folder lists down with it and
+           expanding brings the same accounts back still open, because neither
            setting is written when the other changes.
 
            No roll-up badge here, unlike LABELS, and not for symmetry's sake:
            there is no honest single number. Account rows count within one
-           account, and only the expanded one's folders are ever loaded, so a
+           account, and only the expanded ones' folders are ever loaded, so a
            heading total would either be a sum over lists that are not on the
            page or a count that silently means "the one account you happened to
            have open". #}
         {% set _accountsCollapsed = sidebarCounts.isCollapsed(constant('App\\Entity\\User\\User::SIDEBAR_SECTION_ACCOUNTS')) %}
-        <details class="rail-hide group/accounts"
+        <details class="rail-hide group/section nav-section-y"
                  data-action="toggle->ui--sidebar#rememberCollapse"
                  data-collapse-key="{{ constant('App\\Entity\\User\\User::SIDEBAR_SECTION_ACCOUNTS') }}"
+                 data-collapse-saved="{{ _accountsCollapsed ? 'closed' : 'open' }}"
                  {{ _accountsCollapsed ? '' : 'open' }}>
-            <summary class="group/head nav-section-y pb-1 px-3 flex items-center gap-2 cursor-pointer list-none rounded-lg transition-colors hover:bg-hover"
-                     aria-label="{{ 'sidebar.accounts.heading'|trans }}"
-                     aria-expanded="{{ _accountsCollapsed ? 'false' : 'true' }}"
-                     data-ui--sidebar-target="collapseSummary">
-                <i class="fa-solid fa-chevron-right w-3 text-[9px] text-ink-faint transition-transform group-open/accounts:rotate-90" aria-hidden="true"></i>
-                <span class="flex-1 text-xs font-semibold text-ink-faint uppercase tracking-wider">{{ 'sidebar.accounts.heading'|trans }}</span>
+            {% embed '_partials/_sidebar_section_head.html.twig' with {
+                heading:   'sidebar.accounts.heading'|trans,
+                collapsed: _accountsCollapsed,
+            } %}
+                {% block actions %}
+                {# Open all, or Close all once every account is open (#690):
+                   with several accounts open at once, the way to get there
+                   in one press, and back. Quiet until the heading is hovered,
+                   like Add account beside it, and for the same reasons. The
+                   name and icon are rendered for "open all" and corrected on
+                   connect, which knows the rows. #}
+                <button type="button"
+                        data-controller="settings--accounts-expand-all"
+                        data-action="click->settings--accounts-expand-all#toggle"
+                        data-settings--accounts-expand-all-persist-url-value="{{ path('app_mail_sidebar_account_expanded') }}"
+                        data-settings--accounts-expand-all-expand-label-value="{{ 'sidebar.accounts.expand_all'|trans }}"
+                        data-settings--accounts-expand-all-collapse-label-value="{{ 'sidebar.accounts.collapse_all'|trans }}"
+                        data-accounts-expand-all
+                        class="{{ section_action_class }}"
+                        aria-label="{{ 'sidebar.accounts.expand_all'|trans }}"
+                        title="{{ 'sidebar.accounts.expand_all'|trans }}">
+                    <i data-settings--accounts-expand-all-target="icon" class="fa-solid fa-angles-down text-[11px]" aria-hidden="true"></i>
+                </button>
                 <button
                     data-controller="ui--modal"
                     data-action="click->ui--modal#open {{ _drawerClose }}"
                     data-ui--modal-title-value="{{ 'sidebar.accounts.add'|trans }}"
                     data-ui--modal-src-value="{{ path('app_account_new') }}"
-                    class="p-1 rounded hover:bg-hover text-gray-400 hover:text-ink-soft transition cursor-pointer
-                           [@media(hover:hover)]:opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100"
+                    class="{{ section_action_class }}"
                     aria-label="{{ 'sidebar.accounts.add'|trans }}"
                 >
-                    <i class="fa-solid fa-plus w-3.5 h-3.5" aria-hidden="true"></i>
+                    <i class="fa-solid fa-plus text-[11px]" aria-hidden="true"></i>
                 </button>
-            </summary>
+                {% endblock %}
+            {% endembed %}
 
             <div id="{{ _drawerMode is defined and _drawerMode ? 'account-list-drawer' : 'account-list' }}" class="nav-rows">
                 {# The same suffix the list containers either side of this use. Both
@@ -864,51 +1004,10 @@ controller instead — the scroll position and which trees are open.
 
     </nav>
 
-    {# ClockPlacement::Sidebar: the day at a glance, pinned under the nav — the
-       nav is the part that scrolls, so this stays put however long the label
-       list grows. The time, the date, and the next thing coming up, which opens
-       the same Happening Soon panel the topbar button does. Hidden in the rail,
-       which has no width for any of it. #}
-    {% if clock.placement == 'sidebar' %}
-        {% import '_partials/_clock.html.twig' as clockui %}
-        {% set soonest = calendar.soonest %}
-        <div class="rail-hide shrink-0 px-2 pb-2">
-            <div {{ clockui.attrs() }}
-                 data-clock-placement="sidebar"
-                 class="flex flex-col gap-2 rounded-pane border border-line bg-surface/60 px-3.5 py-3">
-                <div class="flex items-baseline gap-1.5 tabular-nums">
-                    <span data-ui--clock-target="bare"
-                          class="text-3xl font-semibold tracking-tight leading-none text-ink">{{ clockui.bare() }}</span>
-                    {% if clock.is12Hour %}
-                        <span data-ui--clock-target="meridiem" class="text-sm text-ink-faint">{{ clockui.meridiem() }}</span>
-                    {% endif %}
-                </div>
-                <div class="-mt-1 text-xs text-ink-muted">{{ clockui.longDate() }}</div>
-
-                {% if soonest %}
-                    <button type="button"
-                            data-controller="ui--modal"
-                            data-action="click->ui--modal#open {{ _drawerClose }}"
-                            data-ui--modal-src-value="{{ path('app_calendar_soon') }}"
-                            data-ui--modal-title-value="{{ 'calendar.soon.title'|trans }}"
-                            data-ui--modal-size-value="wide"
-                            class="flex min-w-0 items-start gap-2 rounded-lg bg-sunken px-2.5 py-1.5 text-left
-                                   hover:bg-hover transition-colors cursor-pointer
-                                   focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                        <i class="{{ soonest.icon }} mt-0.5 text-xs text-ink-faint" aria-hidden="true"></i>
-                        <span class="flex min-w-0 flex-col">
-                            <span class="text-[11px] text-ink-faint">
-                                {{- 'calendar.soon.next'|trans }} ·
-                                {{ soonest.startsAt|intl_date('EEEdMMM', soonest.event.isAllDay ? false : null) }}
-                                {%- if not soonest.event.isAllDay %}, {{ soonest.startsAt|date(clock.time) }}{% endif -%}
-                            </span>
-                            <span class="truncate text-xs font-medium text-ink">
-                                {{- soonest.event.title ?: 'calendar.soon.untitled'|trans -}}
-                            </span>
-                        </span>
-                    </button>
-                {% endif %}
-            </div>
-        </div>
+    {# The Mail sidebar's clock (#783): its own switch in the workspace
+       settings, pinned under the nav, which is the part that scrolls. A
+       sidebar of one's own holds a Clock row instead. #}
+    {% if app.user and app.user.mailSidebarClock %}
+        {% include '_partials/_sidebar_clock.html.twig' with { _drawerClose: _drawerClose } %}
     {% endif %}
 </aside>

@@ -6,9 +6,11 @@ namespace App\Tests\Command\Maintenance;
 
 use App\Command\Maintenance\PruneBlobsCommand;
 use App\Domain\Helper\UploadStorage;
-use App\Repository\Mail\MessagePartRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\UploadedBlobRepository;
+use App\Repository\Mail\MessagePart\MessagePartRepository;
+use App\Repository\Mail\Message\MessageBackfillRepository;
+use App\Repository\Mail\UploadedBlob\UploadedBlobRepository;
+use App\Repository\Task\TaskAttachmentRepository;
+use App\Service\Task\TaskAttachmentStorage;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
@@ -246,7 +248,7 @@ final class PruneBlobsCommandTest extends TestCase
             static fn (array $ids): array => array_fill_keys(array_values(array_intersect($ids, $existingParts)), true),
         );
 
-        $messages = $this->createStub(MessageRepository::class);
+        $messages = $this->createStub(MessageBackfillRepository::class);
         $messages->method('findReferencedRawPaths')->willReturn($raw);
 
         return new CommandTester(new PruneBlobsCommand(
@@ -255,6 +257,7 @@ final class PruneBlobsCommandTest extends TestCase
             $messages,
             new UploadStorage($this->projectDir, $storageDir),
             $this->createStub(EntityManagerInterface::class),
+            new TaskAttachmentStorage($this->projectDir, $storageDir, new Filesystem(), $this->createStub(TaskAttachmentRepository::class)),
             $this->projectDir,
             $storageDir,
         ));

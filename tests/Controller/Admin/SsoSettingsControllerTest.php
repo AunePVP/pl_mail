@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Tests\Controller\Admin;
 
 use App\Entity\User\User;
-use App\Repository\Oidc\OidcConfigRepository;
-use App\Repository\User\UserRepository;
+use App\Repository\Oidc\OidcConfig\OidcConfigRepository;
+use App\Repository\User\User\UserRepository;
 use Doctrine\DBAL\Connection;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -101,6 +101,34 @@ final class SsoSettingsControllerTest extends WebTestCase
         $this->submit($this->provider() + ['passwordLoginDisabled' => '1']);
 
         self::assertTrue(static::getContainer()->get(OidcConfigRepository::class)->current()?->passwordLoginDisabled);
+    }
+
+    /**
+     * Once in force, the web cannot switch it off — not by unticking it, and
+     * not by clearing the provider it depends on. Only the console command
+     * can, as docs/internals/security-model.md says.
+     */
+    public function testSingleSignOnOnlyCannotBeUndoneFromTheWeb(): void
+    {
+        $this->linkAdmin('https://auth.example.com/');
+        $this->submit($this->provider() + ['passwordLoginDisabled' => '1']);
+
+        $form = $this->client->request('GET', '/admin/sso')->filter('turbo-frame#admin-sso form')->form();
+        self::assertTrue($form['oidc_config[passwordLoginDisabled]']->isDisabled(), 'the box is locked');
+
+        // The browser sends nothing for a disabled box; a hand-built request
+        // that sends "off" and clears the provider is refused all the same.
+        $this->client->request('POST', '/admin/sso', ['oidc_config' => [
+            '_token'   => $form['oidc_config[_token]']->getValue(),
+            'issuer'   => '',
+            'clientId' => '',
+        ]]);
+
+        static::getContainer()->get(\Doctrine\ORM\EntityManagerInterface::class)->clear();
+        $config = static::getContainer()->get(OidcConfigRepository::class)->current();
+
+        self::assertTrue($config?->passwordLoginDisabled);
+        self::assertSame('https://auth.example.com/', $config?->issuer);
     }
 
     /**

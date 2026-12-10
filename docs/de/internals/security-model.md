@@ -1,4 +1,4 @@
-<!-- translated-from: internals/security-model.md sha1:c7f393a3d638a6c6b6f693758f682c20dcaf62f0 -->
+<!-- translated-from: internals/security-model.md sha1:d6ebac2ed5faa4b7888842b33fa30fda765b057e -->
 # Sicherheitsmodell
 
 Verschlüsselung ruhender Daten und die Prüfung, die den Start ohne brauchbaren Schlüssel
@@ -141,6 +141,7 @@ Drei verschiedene Antworten, und die Wahl ist jedes Mal bewusst.
 | Cookie für vertrauenswürdige Geräte | SHA-256 | 32 Byte aus dem CSPRNG |
 | Token für Freigabelink / Buchungsseite | SHA-256 | 32 Byte aus dem CSPRNG |
 | Geräte-Kopplungscode | SHA-256, als Cache-Schlüssel | 32 Byte aus dem CSPRNG, nach zwei Minuten tot |
+| Kennung einer Browser-Bestätigung (#235) | SHA-256, als Cache-Schlüssel; das Poll-Token des Dienstes daneben mit dem `Encryptor` verschlüsselt | 24 Byte aus dem CSPRNG, nach 20 Minuten tot, an die Person gebunden, die sie gestartet hat |
 | TOTP-Wiederherstellungscodes | SHA-256-Digests in einer jsonb-Liste | je 64 Bit aus dem CSPRNG |
 | TOTP-Geheimnis | `encrypted_string` — umkehrbar | der Server muss es *verwenden* können |
 
@@ -328,9 +329,8 @@ Drosselung umgehen.
 Phase 3 von Issue #28. `MessageCryptoDetector` ordnet jede Nachricht im Builder des jeweiligen
 Anbieters ein, **bevor die Zeile zum ersten Mal geschrieben wird** — `search_vector` wird beim
 INSERT aus `body_text` erzeugt, ein später geleerter Body wäre also schon im Index. Er liest den
-obersten Content-Type mit seinen Parametern `protocol=` / `smime-type=` (von Hand geparst: die
-Erweiterungsattribute von webklex nimmt der erste Header, der sie setzt, und sie machen aus `-` ein
-`_`), weicht nur für Graph auf die Anhangsliste aus und auf Armor am Zeilenanfang im Body.
+obersten Content-Type mit seinen Parametern `protocol=` / `smime-type=` (von Hand aus dem
+gespeicherten Header geparst, eine Regel für jeden Anbieter), weicht nur für Graph auf die Anhangsliste aus und auf Armor am Zeilenanfang im Body.
 Verschlüsselte Arten bekommen einen leeren Body; Teile, die nur Hülle sind (`signature.asc`,
 `smime.p7s`, das Chiffrat), werden nicht als Anhänge gespeichert.
 
@@ -916,6 +916,18 @@ Deployment.
 `CODE_BYTES` ist 32, und deshalb braucht `/device/pair` keine eigene Sperre: Es gibt nichts
 durchzuprobieren.
 
+Dasselbe Muster läuft für eine Integration in die andere Richtung (#235).
+`App\Service\Integration\BrowserLogin\BrowserLoginService` lässt eine Person Nextcloud verbinden,
+indem sie im eigenen Browser bestätigt, statt ein App-Passwort einzufügen. Das Poll-Token des
+Dienstes ist für den, der es zuerst vorzeigt, so gut wie ein App-Passwort, deshalb erreicht es den
+Browser nie: Der Browser hält eine zufällige Kennung, der Cache hält das Token unter
+`hash('sha256', $id)`, verschlüsselt mit dem Schlüssel der gespeicherten Zugangsdaten, und nur die
+Person, die die Bestätigung gestartet hat, kann sie abfragen. Anmelde- und Poll-Adresse müssen auf
+dem Origin liegen, von dem plMail ausgegangen ist, und die Adresse, die ein Server in seiner Antwort
+nennt, wird nie gespeichert, sodass ein Server weder die Verbindung noch das Token auf einen
+anderen Host verlegen kann. Was zurückkommt, wird über dieselbe Prüfung gespeichert wie
+eingetippte Zugangsdaten.
+
 ## Der SSRF-Schutz
 
 Selbstgehostete Integrationen lassen Nutzer ihren eigenen Server benennen, was heißt, dass eine
@@ -929,13 +941,18 @@ den Workern.
    Angriffsfläche vollständig weg.** `resolve()` ignoriert den Wert der Nutzerin, sobald einer
    festgenagelt ist, sodass auch eine alte Zeile von vor dem Festnageln nicht weiter anderswohin
    greifen kann.
-2. **`http://` wird abgelehnt, sofern `INTEGRATIONS_ALLOW_HTTP` nicht an ist.** Selbsthosting im
-   LAN ist bei Nextcloud, Immich und Paperless-ngx der Normalfall, dieser Schalter wird also oft
-   gesetzt sein —
-   der Punkt ist, dass Klartext-Anmeldedaten auf der Leitung damit zu einer bewussten
-   Admin-Entscheidung werden statt zu einer stillen Voreinstellung.
-3. **Loopback-, Link-Local- und private Bereiche werden abgelehnt**, sofern der Host nicht in
-   `INTEGRATIONS_ALLOWED_HOSTS` steht. Der Host wird **aufgelöst**, und jede Adresse, auf die er
+2. **`http://` wird abgelehnt, sofern eine Admin-Person es für diesen Host nicht erlaubt hat**
+   (Admin → Integrationen → Server in privaten Netzen, eine `TrustedHost`-Zeile) oder dort eine
+   `http://`-Adresse festgenagelt hat. Selbsthosting im LAN ist bei Nextcloud, Immich und
+   Paperless-ngx der Normalfall, der Haken wird für einen Server dort also oft gesetzt sein — der
+   Punkt ist, dass Klartext-Anmeldedaten auf der Leitung eine Admin-Entscheidung über einen Server
+   sind statt einer Voreinstellung für jeden Server im Internet. Bis v0.4.3 war das der
+   installationsweite Schalter `INTEGRATIONS_ALLOW_HTTP`.
+3. **Loopback-, Link-Local- und private Bereiche werden abgelehnt**, sofern eine Admin-Person den
+   Host nicht auf derselben Seite erlaubt hat. Bis v0.4.3 war die Liste `INTEGRATIONS_ALLOWED_HOSTS`,
+   die eine Docker-Compose-Installation nicht setzen konnte, weil `compose.yaml` sie nie in die
+   Container durchreichte (#564); als Zeilen wird sie bei jeder Prüfung gefragt und ändert sich ohne
+   Neustart. Der Host wird **aufgelöst**, und jede Adresse, auf die er
    auflöst, wird gegen `IpUtils::PRIVATE_SUBNETS` geprüft — Loopback, RFC1918, Link-Local
    (einschließlich des Cloud-Metadaten-Endpunkts unter 169.254.169.254), Carrier-Grade-NAT, die
    reservierten Bereiche und IPv4-gemappte IPv6-Adressen wie `::ffff:127.0.0.1`. Eine
@@ -952,8 +969,8 @@ der Symfonys `NoPrivateNetworkHttpClient` umhüllt: Er löst den Host selbst auf
 Adresse mit der Option `resolve` fest und prüft jeden Weiterleitungsschritt neu. Das schließt die
 beiden Lücken, die der Validator allein offen ließ — DNS-Rebinding zwischen Prüfung und Verbindung,
 und Weiterleitungen, denen die Treiber für Nextcloud, Paperless-ngx und Immich bisher zwanzig Stufen
-tief ungeprüft gefolgt sind. Die Ausnahme kommt aus derselben Quelle wie beim Validator: Ein Host in
-`INTEGRATIONS_ALLOWED_HOSTS` oder der Host einer von einer Admin-Person festgenagelten
+tief ungeprüft gefolgt sind. Die Ausnahme kommt aus derselben Quelle wie beim Validator: Ein von einer
+Admin-Person erlaubter Host oder der Host einer von einer Admin-Person festgenagelten
 Serveradresse darf für diese Anfrage auf seinen eigenen Adressen erreicht werden, sonst nichts
 Privates.
 
@@ -1146,9 +1163,12 @@ ist die übliche Tarnung.
 Absolute `http(s)`- und protokollrelative `img`-Quellen sowie externe `url()`-Referenzen in
 Inline-Styles — dort landet durch das CSS-Flatten in `MailBodySanitizer` jede `<style>`-Regel —
 verlieren ihre Referenz an einen transparenten Platzhalter; die Proxy-URL wird für das spätere
-Freigeben auf `data-plmail-src` geparkt. `cid:`-Inline-Bilder wurden beim Ingest auf unsere
-eigene Anhang-Route aufgelöst und bleiben unangetastet, ebenso `data:`-URIs, die keine Anfrage
-stellen.
+Freigeben auf `data-plmail-src` geparkt. Jede externe URL in einem `srcset` — an einem `img` und
+am `<source>` eines `<picture>` — geht denselben Weg und wird auf `data-plmail-srcset` geparkt. Auf
+das `<source>` kommt es an: Wo es passt, zeichnet der Browser es und liest das `src` des `img` gar
+nicht erst, ein unverändert gelassenes `<source>` war also eine Absender-URL im Frame.
+`cid:`-Inline-Bilder wurden beim Ingest auf unsere eigene Anhang-Route aufgelöst und bleiben
+unangetastet, ebenso `data:`-URIs, die keine Anfrage stellen.
 
 **Das läuft zur Renderzeit, nicht beim Ingest**, aus zwei Gründen, die es wert sind, behalten
 zu werden: Jede bereits gespeicherte Nachricht wurde sanitisiert, bevor es dies gab — eine
@@ -1156,6 +1176,16 @@ Blockade beim Ingest schützte also nur künftige Post; und die Antwort hängt d
 fragt*, denn „Bilder dieser Absenderin immer anzeigen“ gilt pro Benutzerin
 (`trusted_image_sender`). Eine gespeicherte Form kann keine Antwort tragen, die je nach
 Lesender anders ausfällt.
+
+**Ein Eintrag ist eine Adresse, ein Muster oder eine Domain** (#807), alle in derselben Spalte
+`address`: `news@example.com`, `invoice+*@stripe.com` (ein `*` vor dem `@` passt auf beliebige
+Zeichen) oder `*@example.com`. Der Domain-Teil ist immer exakt. Er ist der Teil, den eine
+Absenderin nicht frei wählen kann, deshalb wird ein Platzhalter dort (`*.example.com`) abgelehnt,
+statt als „alle Subdomains“ gelesen zu werden. Die Bilderleiste bietet die Domain-Form nur außerhalb
+von `PersonalMailDomains` an, denn allen bei gmail.com mit einem Klick zu vertrauen, höbe die
+Blockade auf. Ein Muster wird als die Adresse geprüft, die es mit ausgefüllten Sternen wäre, und
+der engste passende Eintrag ist der, den die Nachricht nennt; „Nicht mehr anzeigen“ entfernt jeden
+passenden Eintrag, sonst würden die Bilder weiter laden.
 
 **Post, die die Lesende selbst gesendet hat, wird nicht blockiert.** Die Blockade verhindert,
 dass eine Fremde erfährt, dass ihre Nachricht geöffnet wurde — bei der eigenen Post hieße das zu
@@ -1271,7 +1301,7 @@ Label mit der Rolle Spam. Eine vertraute Absenderin bekommt im Spam **keine** Bi
 Positivliste hält eine Überzeugung über eine Absenderin fest, und eine Nachricht im Spam ist der
 Widerspruch der Anbieterin dagegen, dass dies wirklich jene Absenderin ist.
 
-**Einstellungen → Mail → Bilder** kann die Positivliste auf alle Absender ausweiten
+**Einstellungen → Lesen & Schreiben → Lesen** kann die Positivliste auf alle Absender ausweiten
 (`images.always_show` in den Einstellungen der Person, aus, bis es eingeschaltet wird, #124). Es
 wird in `MessageRenderer` neben der Positivliste gelesen und endet, wo sie endet: Spam gewinnt
 weiterhin, und Bilder laufen weiterhin über den Proxy, sodass eine Absenderin erfährt, dass eine
@@ -1337,8 +1367,8 @@ Umweg über den Server, keine eigene Fehlermeldung je Padding-Fehler.
 **Ein Kontakt-Zertifikat wird nicht erneut gegen die Stellen geprüft.** `verified` ist, was beim
 letzten Sehen galt. Eine Stelle, die später aus dem System verschwindet, macht es nicht unbestätigt.
 
-**Eine Krypto-Art, die erst nach dem ersten Flush gesetzt wird, kommt zu spät.** `search_vector`
-ist eine erzeugte Spalte, also hat das INSERT mit dem Chiffrat-Body es schon indexiert.
+**Eine Krypto-Art, die erst nach dem ersten Flush gesetzt wird, kommt zu spät.** Ein Trigger baut
+`search_vector` beim INSERT, also hat das INSERT mit dem Chiffrat-Body es schon indexiert.
 `MessageCryptoDetector::seal()` gehört in die Builder, vor `persist()`.
 
 **Wer `_frame_document.html.twig` ändert, ändert beide Wege, und genau so soll es sein.** Das
@@ -1452,6 +1482,13 @@ arbeitet. `tests/e2e/rendering-security.spec.ts` nutzt ein Prädikat
 **Alles, was `bodyHtmlSafe` darstellt, muss über `message_render()` gehen.** Die Twig-Funktion
 gibt es, damit keine Vorlage eine Sicherheitsfrage stellen muss — denn das Vergessen scheitert
 lautlos: Die Mail wird perfekt dargestellt, und die Zählpixel feuern.
+
+**Das Einzige, was die Darstellung aus `bodyHtml` liest, ist eine Farbe.** Der Sanitizer behält, was
+in `<body>` steht, nicht das Element, also fehlt die Seitenfarbe, die eine Mail dort setzt, in
+`bodyHtmlSafe`. `PageBackground` liest sie beim Anzeigen aus dem rohen Körper, damit auch schon
+gespeicherte Mail sie bekommt, und gibt einen Wert zurück, der eine strenge Farbprüfung besteht, oder
+nichts: kein Markup, keine URL und keine Deklaration des Absenders verlässt die Klasse. Regeln in
+`@media` werden übersprungen, so bleiben die Dunkelmodus-Farben einer Mail vom hellen Blatt fern.
 
 **Erneut prüfen darf nie veröffentlichen.** `KeyPublishing::refresh()` lädt nur einen Schlüssel hoch,
 der auf diesem Server schon Zeilen hat; ein Upload ist die Art, nach dem Stand zu fragen, und ohne

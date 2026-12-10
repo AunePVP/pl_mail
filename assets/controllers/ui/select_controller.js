@@ -2,6 +2,18 @@ import { Controller } from "@hotwired/stimulus"
 import TomSelect from "tom-select"
 
 /**
+ * Whether a Turbo stream is drawing: from its render event until the frame
+ * after it, by which time Stimulus has connected what it drew.
+ */
+let streamDrawing = false
+
+document.addEventListener("turbo:before-stream-render", () => {
+    streamDrawing = true
+
+    requestAnimationFrame(() => requestAnimationFrame(() => { streamDrawing = false }))
+})
+
+/**
  * Replaces a native <select> with a Tom Select the app can actually style.
  *
  * `appearance: none` gets the closed control looking right — that is what the
@@ -68,6 +80,7 @@ export default class extends Controller {
 
     teardown() {
         this.#unbindScroll()
+        this.#unholdOpening()
         this.element.tomselect?.destroy()
     }
 
@@ -152,6 +165,43 @@ export default class extends Controller {
         if (this.bareValue) select.wrapper.classList.add("ts-bare")
 
         this.#carryAccessibleName(select)
+
+        if (streamDrawing) this.#holdOpening(select)
+    }
+
+    /**
+     * Not open on focus until the person does something, for a select a Turbo
+     * stream drew. Only for those: elsewhere a script focusing one opens it, as
+     * it always has.
+     *
+     * Choosing an option that saves redraws the list around the select, and
+     * Turbo then gives the focus back to the new one by its id. Tom Select
+     * opens on focus, so the list just chosen from opened again by itself. The
+     * focus is kept, for the keyboard; only the opening waits for the next
+     * press or key, which comes before any focus a person causes.
+     */
+    #holdOpening(select) {
+        this.#unholdOpening()
+
+        select.settings.openOnFocus = false
+
+        this.release = () => {
+            select.settings.openOnFocus = true
+            this.#unholdOpening()
+        }
+
+        document.addEventListener("pointerdown", this.release, { capture: true })
+        document.addEventListener("mousedown", this.release, { capture: true })
+        document.addEventListener("keydown", this.release, { capture: true })
+    }
+
+    #unholdOpening() {
+        if (!this.release) return
+
+        document.removeEventListener("pointerdown", this.release, { capture: true })
+        document.removeEventListener("mousedown", this.release, { capture: true })
+        document.removeEventListener("keydown", this.release, { capture: true })
+        this.release = null
     }
 
     /**
@@ -226,6 +276,21 @@ export default class extends Controller {
 
         const below = window.innerHeight - rect.bottom - gap - margin
         const above = rect.top - gap - margin
+
+        // A bare control (compose's font pickers) is as wide as the label it
+        // shows, and Tom Select gives the panel the control's width — so with
+        // "Serif" picked the panel was too narrow for "Sans serif" and
+        // "Monospace", and its width changed with every pick. Sized to its
+        // widest option instead, never narrower than the control, and kept on
+        // screen. A framed control keeps the panel at its own width.
+        if (this.bareValue) {
+            panel.style.width = "max-content"
+            panel.style.minWidth = `${Math.round(rect.width)}px`
+
+            const left = Math.min(rect.left, window.innerWidth - panel.offsetWidth - margin)
+
+            panel.style.left = `${Math.max(margin, left) + window.scrollX}px`
+        }
 
         content.style.maxHeight = ""
         const flip = panel.offsetHeight > below && above > below

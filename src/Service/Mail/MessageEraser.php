@@ -118,7 +118,16 @@ readonly class MessageEraser
         }
 
         $thread->removeMessage($message);
+        $this->settleThread($thread, $accountId);
+    }
 
+    /**
+     * A conversation one of whose messages has left it: gone when that was the
+     * last, recounted and relabelled otherwise. Public for a message that is
+     * moved to another account rather than erased (GmailMailReturner).
+     */
+    public function settleThread(MessageThread $thread, ?int $accountId): void
+    {
         if (0 === $thread->messages->count()) {
             $this->removeThread($thread, $accountId);
 
@@ -160,6 +169,8 @@ readonly class MessageEraser
         foreach ($message->messageParts as $part) {
             try {
                 $this->attachments->delete($part->storagePath);
+                // A draft's image sent smaller keeps its original beside it (#502).
+                $this->attachments->delete($part->originalStoragePath);
             } catch (\Throwable $e) {
                 $this->logger->warning('MessageEraser: could not delete an attachment', [
                     'part'      => $part->id,
@@ -203,21 +214,16 @@ readonly class MessageEraser
      */
     private function recount(MessageThread $thread): void
     {
-        $unread          = 0;
         $withAttachments = 0;
 
         foreach ($thread->messages as $remaining) {
-            if (null === $remaining->seenAt) {
-                ++$unread;
-            }
-
             if (true === $remaining->hasAttachments) {
                 ++$withAttachments;
             }
         }
 
         $thread->messageCount    = $thread->messages->count();
-        $thread->unreadCount     = $unread;
+        $thread->unreadCount     = MessageThread::unreadAmong($thread->messages);
         $thread->attachmentCount = $withAttachments;
     }
 }

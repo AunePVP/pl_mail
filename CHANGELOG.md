@@ -10,6 +10,1631 @@ The published image tags: `latest` follows the most recent release below,
 `main` follows the tip of the default branch, `milestone-vX.Y.Z` the work collected for that
 release before it reaches `main`, and `sha-…` pins one commit.
 
+## v0.5.0 — 2026-12-04
+
+plMail for Android has caught up with the web, with calendar, tasks and contacts of its own. On the
+web, the panes can be arranged as you like and saved as workspaces, each with its own accounts and
+sidebar, and tasks sit beside your mail, synced with a CalDAV server or Microsoft To Do. A message
+can be translated, filters can test any header, long conversations fold their middle, and the
+interface is available in Japanese. Gmail imports, Microsoft accounts behind a reverse proxy and a
+good number of mails that did not look right are fixed.
+
+<!-- highlight screenshot=android-apps -->
+**plMail for Android has caught up with the web.** The app has been updated alongside this release
+and now supports everything plMail does in the browser. Calendar, tasks and contacts have views of
+their own in the app, and each can have its own icon on the home screen beside the mail. Attaching
+from and saving to your connections, such as Nextcloud or Paperless, works in the app too, and so do
+the AI features: writing help, summaries and translations. It is a paid app on
+[Google Play](https://play.google.com/store/apps/details?id=de.pluetzner.plmail), for now the main
+way this project supports itself, and stays free on
+[GitHub](https://github.com/karatektus/pl_mail_android/releases/latest).
+
+<!-- highlight screenshot=workspaces -->
+**Arrange the panes yourself.** The mail list, the open message, the calendar, contacts and tasks
+can now sit side by side or above and below each other, in any order. Every pane has a **⋯** menu
+to split it, show something else in its place, move it, put it at full width or close it, and the
+same moves are on the keyboard (⌥ + arrows, ⌥⇧ + arrows to move). Save arrangements as
+**workspaces**, switch between them from the top bar, start one from eight shapes in the **Layout**
+menu, or rearrange one in edit mode by dragging panes. A workspace can show up to four calendars,
+each on its own view. Workspaces follow your account; where you
+dragged the dividers stays with each device. On a phone the panes become tabs. Your first workspace
+is the layout you had, so nothing moves on the day you update. See
+[Workspaces](docs/features/workspaces.md). [#755](https://github.com/karatektus/pl_mail/issues/755).
+
+**The calendar, contacts and tasks buttons in the top bar are gone,** with **Settings → Calendar
+behaviour**, the contacts button's steps and the **Reading pane** setting: the pane menu and your
+workspaces do what they did. The coloured dot on the calendar button for what is still ahead today
+went with it; **Happening soon** in the top bar still shows the next thing. No schema change; the
+old settings are read once to build your first workspace.
+
+<!-- highlight screenshot=tasks -->
+**Tasks, beside your mail.** A checklist icon in the top bar opens your tasks next to the mail, with or
+without the calendar. Add one by typing and pressing Enter, tick it off in the list, and open it for
+notes, a due date, steps, a repeat, a reminder and files. **My Day** fills itself with what
+is due, starts or reminds you today. Lists can also sync two ways with a CalDAV server such as
+Nextcloud Tasks, or with Microsoft To Do on a connected Microsoft account, which gets a **Tasks**
+switch of its own, keeping whatever other apps put on a task. With the To Do apps retiring in June 2027,
+a synced list's tasks can be transferred to a local list in one go, leaving the server untouched. See [Tasks](docs/features/tasks.md).
+[#75](https://github.com/karatektus/pl_mail/issues/75).
+
+**Migration:** adds the tables `task_list`, `task`, `task_alert_delivery` and `task_attachment`, all
+empty, and `account.tasks_enabled`, off for every existing account. Files go in a new folder of the attachments store, on the volume it already has, so nothing
+changes in the deployment. For To Do on Microsoft accounts, add the `Tasks.ReadWrite` delegated
+permission to the app registration — see [Microsoft](docs/providers/microsoft.md). Without it, mail,
+calendars and contacts work as before and To Do is not offered. The permission is asked for only
+when an account's **Tasks** switch is on, and the switch starts off, so the upgrade itself changes no
+sign-in. **In a Microsoft 365 organisation where only administrators approve apps, switching Tasks on
+for an account is refused at sign-in, mail included, until an administrator approves the new
+permission:** Microsoft Entra admin centre → Enterprise applications → plMail → Permissions → Grant
+admin consent. Do it before switching Tasks on for an account there. Personal Microsoft accounts are
+not affected.
+
+<!-- highlight screenshot=japanese -->
+**The interface is available in Japanese.** Choose **日本語** during setup or under Settings →
+General → Language. Every catalogue is translated — sign-in, validation messages and the emoji
+picker's search included — and the language uses a 24-hour clock unless you chose another.
+[#803](https://github.com/karatektus/pl_mail/issues/803), by @imenihs.
+
+<!-- highlight screenshot=translate-message -->
+**A message can be translated into your language.** Where an administrator has switched translation
+on in Admin → AI, **Translate** in a message's ⋮ menu has the writing model translate it into the
+language plMail is in, or the one chosen under Settings → Assistant → **Translate into**, which lists
+far more languages than plMail has an interface in. The translation takes the place of the message
+on a sheet tagged **AI translation**, in the assistant's violet, and a switch under the sender reads
+**Original · German** and **English · AI**; one click on either half shows that one. The model names
+the message's language as it translates, and a message already in the reader's language is left as
+it is, without a translation. It is kept, so the message opens
+translated next time at no cost, and the sheet says when the message has changed since. Only the
+message's own text is sent, without the earlier mail it quotes, and replies and forwards quote the
+original. Off by default, and nothing is translated until somebody asks.
+
+**Migration:** `ai_settings` gains `translation_enabled` (off) and `prompt_translation`, the user
+table `ai_translation_off` and `ai_translate_into`, and a `message_translation` table keeps the
+translations and the language each message was written in. [#713](https://github.com/karatektus/pl_mail/issues/713), by @swell-d.
+
+**Go through unread mail without it disappearing as you open it.** Lists that can be narrowed to
+unread mail have a **Show unread** button in their toolbar, so the filter no longer needs a badge
+to click. And **Settings → Reading & writing → Reading → Marking as read** decides when opening a
+message marks it read: at once, as before, after it has been open for a few seconds, or never.
+No schema change.
+[#901](https://github.com/karatektus/pl_mail/issues/901), requested by @diegothewolf.
+
+**Security hardening, from the reports filed under
+[#264](https://github.com/karatektus/pl_mail/issues/264) and after.**
+- STARTTLS is required for SMTP accounts set to STARTTLS: a server, or someone in between, that does
+  not offer it now fails the send instead of receiving the password in clear text.
+- The connection test and the account form only reuse a stored password for the servers it was
+  saved for. Changing a host, port or encryption asks for the password again.
+- "Single sign-on only" can no longer be switched off from the web, by unticking it, clearing the
+  provider or restoring a backup. `bin/console app:sso:allow-password-login` is the way, as
+  documented.
+- Exporting or applying a configuration backup needs a sign-in in this session, not a remembered
+  one, and each is logged.
+- A sender-written `Authentication-Results` header no longer silences the "name does not match the
+  address" warning; only the account's receiving server's results count.
+- The web server's and hub's state directories are no longer left readable by every user on the
+  host when bind-mounted.
+
+**Move to a folder works on mail in the bin from a search result.** It showed "Moved" and left the
+mail in the bin. [#486](https://github.com/karatektus/pl_mail/issues/486).
+
+**A reply to catch-all mail comes from the address it was sent to, on Purelymail and Soverin
+too.** These providers deliver catch-all mail to the mailbox under its own address and write that
+into `Delivered-To`, so plMail answered from the primary address. A delivery header that names the
+mailbox itself no longer counts as the catch-all address; the original recipient is read from
+`X-Pm-Original-To`, `X-Original-To` or a `Received` hop, and otherwise from To and Cc.
+[#631](https://github.com/karatektus/pl_mail/issues/631).
+
+**iCloud calendars show the events made on iCloud, and iCloud contacts sync.** An iCloud calendar
+connected over CalDAV took events made in plMail, but never showed the ones made on iCloud: it
+looked synced, with no error, and stayed empty. iCloud address books failed with "unexpected
+response (400)". plMail asked iCloud for those events and contacts by their full URLs, and iCloud
+only answers to the path. It now asks by path, and a request that returns none of what it asked
+for shows as a sync error instead of an empty calendar.
+[#637](https://github.com/karatektus/pl_mail/issues/637), reported and diagnosed by @Kawadian.
+
+**Migration:** iCloud calendars and address books forget their sync position, so their next sync
+reads them in full once and brings in the events that were missed.
+
+**A count on plMail's icon in the browser tab.** Switch on **Settings → Notifications → Browser tab
+icon → Show a count** and a number is drawn in the bottom right corner of the tab icon, black
+with a thin white outline, so a pinned tab shows it too, as in Gmail. By default it counts new
+mail in every account group and every workspace; it can count unread mail instead, one account
+group's Inbox, or only the workspace on screen. It keeps up while the tab is in the background,
+and the "(3)" in the tab title now does as well for anybody with it on. Off by default. No schema
+change.
+[#662](https://github.com/karatektus/pl_mail/issues/662), requested by @llaumgui.
+
+**Signing in with a second factor no longer lands on the server's internal address.** Behind a
+reverse proxy that forwards the internal address as the host (Authentik, for one), the code form
+redirected there. Every redirect after signing in is now a path on the address the browser is
+already on. [#669](https://github.com/karatektus/pl_mail/issues/669).
+
+**Accounts can have a nickname, and the sidebar's account dots can be switched off.** Give an
+account a name such as "Alerts" or "Personal" with **Rename** on its row in Settings → Accounts,
+and plMail shows it instead of the address in the sidebar, the account lists, a message row's
+corner, the filter and label forms, and the Android and iOS apps. Settings still shows the address
+under it. This works on every account, Gmail and Outlook ones included. **Account dots** in
+Settings → General → Layout & controls → Sidebar switches off the colour dots beside the accounts
+in the sidebar; the corner on message rows keeps its own switch under Message list. An account's
+address can no longer be changed after it is added: changing it used to rename nothing, since the
+account went on showing and sending as the address it was added with. Suggested by @wbilger in
+[#673](https://github.com/karatektus/pl_mail/issues/673); the address part fixes
+[#666](https://github.com/karatektus/pl_mail/issues/666), reported by @arnovdk.
+
+**A label renamed in Gmail, an Outlook category renamed in Outlook, or a mailbox renamed on a JMAP
+server is renamed in plMail too.** It used to come back as a second label under the new name, with
+the old one left beside it. The sync now finds a label by the id the server gave it, and goes by
+name only for a label the account has never had. A label on several accounts that is renamed on
+one of them is split off for that account, as a rename under that account in plMail does. Labels
+already doubled this way are merged back into one on the next sync.
+[#691](https://github.com/karatektus/pl_mail/issues/691).
+
+**With "Folders in Labels" on, "Label as" offers an IMAP account's folders too, and keeps the mail
+where it is.** Labelling a message with a folder copies it into that folder on the server, so it is
+in both, the way a label works; taking the label off deletes that copy and leaves the others.
+"Move to" still moves. Only for plain IMAP accounts: Gmail and JMAP already keep labels as labels,
+and an Outlook folder is still a move. [#693](https://github.com/karatektus/pl_mail/issues/693).
+
+**The phone app can list labels under each account, as the web does.** The JMAP Session tells an
+app whether labels are listed by account (`labelsByAccount` in `urn:plmail:params:jmap:listview`),
+and `Mailbox/set` renames a label for one account alone with `"plmail:renameScope": "account"`,
+splitting it off or joining the label that already has the name, like the pencil under an account.
+No schema change. [#698](https://github.com/karatektus/pl_mail/issues/698).
+
+**Testing a Gemini model host no longer calls its models missing.** Gemini's OpenAI-compatible model
+list spells each model with a `models/` prefix, which the Test button on Admin → AI compared
+literally, so it warned about models that then worked. That prefix is now ignored. A model that
+really is not on an OpenAI-compatible host's list is reported with a hint to check the name against
+the list, instead of telling you to pull it onto the host, which only applies to Ollama.
+No schema change. [#743](https://github.com/karatektus/pl_mail/issues/743), reported by @llaumgui.
+
+**A tab no longer floods the server after its session has quietly renewed.** Every live redraw of
+the sidebar (after a label change, in any tab) saved the open or collapsed state of each section and
+tree again, twice over for the two sidebar copies, although nobody had clicked anything; a click
+saved it twice. When the tab's form
+token had gone stale (the session ended and "keep me logged in" signed the browser back in), each
+of those saves was refused by sending it to the login page, and the browser followed that to a full
+inbox render: hundreds a minute from one tab, slowing the mailbox for everyone. The sidebar now
+saves only a state somebody changed, a stale token is answered with a plain refusal instead of a
+redirect to the login page, and fetching the label lists no longer redraws them in every other tab.
+No schema change. [#745](https://github.com/karatektus/pl_mail/issues/745), reported by @wbilger.
+
+**A page left open across a restart keeps working.** A page still on screen from
+before the server restarted, signed back in by "keep me logged in", carried a form token from the
+session the restart ended. Its workspace saves were refused, and the "new" counts on the workspace
+tabs, which the page asks for by itself when it reconnects, left an "Invalid CSRF token" error in
+the log. The same went for anything else the page sends by itself or on a click: the sidebar's
+state, summaries and translations, insights, task ticks, browser notifications and the rest. Their
+tokens now outlive the session, as the page's main one already did. No schema change.
+
+**Tables in mail keep whole words on a phone.** A table with fixed-width columns beside a free
+one, such as Bitbucket's commit notifications, squeezed the free column to one letter a line on a
+narrow screen, because the reading frame let words break between any two letters. Long words and
+links still wrap; a table that is wider than the screen now scrolls sideways, as in Gmail. No schema
+change. [#747](https://github.com/karatektus/pl_mail/issues/747), reported by @dzonder.
+
+**A Gmail message deleted before plMail fetched it is no longer logged as a warning.** Every
+autosave of a draft written in Gmail replaces the one before it, and mail a filter or another
+device deletes on arrival goes the same way, so Gmail sometimes names a message that is gone by the
+time it is asked for. That showed in the admin log as "messages permanently unfetchable" about twice
+a day. It is now an info line, "messages deleted in Gmail before they were fetched". Any other
+refusal still warns, and now names the HTTP status Gmail answered for each message.
+[#751](https://github.com/karatektus/pl_mail/issues/751).
+
+**Files attached in Apple Mail show up as attachments.** Apple Mail sends a file it attaches as
+`Content-Disposition: inline` with no `Content-ID`, and plMail stored such a part as an inline
+image. Nothing in the body pointed at it, so it was shown nowhere: no chip under the message and
+no paperclip in the list, while Gmail listed it. A part is now inline only when the message's HTML
+embeds it by its `cid:`, whatever its disposition says. Mail already stored gets its attachments
+back from `app:backfill attachment-unreferenced-inline`, which also runs as an upgrade task;
+calendar invites stay as they are. No schema change.
+[#753](https://github.com/karatektus/pl_mail/issues/753).
+
+**The database comes back after Docker restarts.** The `database` service in `compose.yaml` had no
+restart policy, so when the Docker engine restarted (a package upgrade, a reboot) it stayed stopped
+while `php` and `worker` came back and kept restarting, unable to resolve `database`, until somebody
+started it by hand. It now restarts `unless-stopped`, like the services that depend on it.
+[#757](https://github.com/karatektus/pl_mail/issues/757), by @dzonder.
+
+**Migration:** no schema change. `docker compose pull` does not update `compose.yaml`, so fetch the
+new one first (`git pull` in the clone, or copy it again), then `docker compose up -d --wait`
+recreates `database` with the policy. To fix a running install without recreating it,
+`docker update --restart unless-stopped <database container>` does the same.
+
+**Browser notifications can name the sender and the subject.** Switch on **Settings → Notifications
+→ Show sender and subject** and a notification for new mail says who wrote and the subject instead
+of "New mail", and a click opens that conversation. Mail that came in together is one notification,
+"3 new messages", with the senders. A click on a notification now uses the plMail tab that is open,
+as Gmail does, instead of opening another. The push itself still carries nothing about the mail: the
+browser asks plMail for the words over your own session when it arrives. Off by default, because the
+words then show on a locked screen too. With **Only notify for unread mail** on, a browser now
+checks the mail the push was about and anything newer, so mail you read on your phone during the wait
+is no longer stood in for by an older unread letter. No schema change.
+[#760](https://github.com/karatektus/pl_mail/issues/760), by @swell-d.
+
+**A filter can file mail into a built-in tab.** **File in category** now lists Updates, Promotions,
+Social, Forums and Primary beside your own tabs, so "everything from amazon.fr goes to Updates" is
+one filter. The choice holds when mail is sorted again; a tab you switched off is not offered, and
+mail filed into one lands in Primary. Deleting the filter, or changing it to file somewhere else,
+sorts its mail again. Choosing **Move to folder** for an action no longer leaves
+the editor without its folder list. [#762](https://github.com/karatektus/pl_mail/issues/762), by
+@jo2904.
+
+**Migration:** adds the nullable `message.rule_builtin_category` and `message.rule_builtin_rule_id`
+columns. No deployment change.
+
+**A click on a mail moves the keyboard cursor there.** After `#` or the arrow keys, the outline
+stayed on the old row however many others were clicked.
+[#767](https://github.com/karatektus/pl_mail/issues/767).
+
+**The compose editor shows paragraphs with the spacing the recipient sees (#782).** Pressing Enter
+starts a new paragraph. The editor used to show it as a plain line break, while the sent mail had
+a full blank line between paragraphs. The editor now leaves the same space, in new mails, replies,
+signatures and templates. For a line break without the space, press Shift+Enter.
+
+**Workspaces can keep to some of your accounts, and have a sidebar of their own.** In edit mode,
+**Groups & sidebar** chooses which account groups a workspace shows: the mail list, Starred, Unread
+and the rest, the sidebar's rows and counts, and Compose's first From keep to their accounts.
+**Settings → Inbox → Account groups** (the unified inboxes) now lets an account be in several
+groups; **Other** is the rest, accounts in none of yours, and is no longer filled or renamed by
+hand. A workspace picks the built-in Mail sidebar, none, or one of your own, made of fixed links,
+headings, the clock and rows that grow by themselves, and shared between the workspaces that use
+it. Each workspace tab shows how much arrived since you last looked, and a dot for what starts
+within the hour. The calendar and tasks panes show the workspace's calendars and lists, the others
+faint, or all alike; a calendar or list without an account belongs to one workspace. `space:` and
+**Settings → Search** limit search to a workspace. Switching between workspaces with other accounts
+draws everything in one go. See [Workspaces](docs/features/workspaces.md).
+[#783](https://github.com/karatektus/pl_mail/issues/783).
+
+**The clock is no longer a sidebar placement:** the Mail sidebar has a clock switch of its own, and a
+sidebar of your own a Clock row. Whoever had the clock in the sidebar keeps it there.
+
+**Migration:** two migrations. One lets an account be in several unified inboxes (the unique index
+on `unified_inbox_account.account_id` becomes one on the inbox and account pair); the other adds an
+index on `message (account_id, created_at)` for the new counts, which takes a moment on a large
+mailbox. No data moves.
+
+**Any pane can be minimised, hidden or shown on demand.** A pane's `⋯` menu has **Minimise**, which
+folds it to a bar where it is (`⌥ M`), and **Hide pane** (`⌥ H`), which takes it off the screen and
+puts a button for it in the top bar. **Show on demand** makes that the pane's normal state: the
+calendar, contacts or tasks keep their place in the workspace and come and go with their button, as
+the calendar button did before workspaces. A sidebar of your own can carry the same switch as a row.
+Minimised, Happening soon says what is next on one line, such as *3 coming up · next: Parcel —
+Today · 14:00*, and **Settings → Insights** has **Show again** to take its ✕ back. What is
+minimised or hidden is remembered per device, like the divider positions; on demand is saved with
+the workspace. No schema change.
+[#791](https://github.com/karatektus/pl_mail/issues/791), suggested by @wbilger.
+
+**"All N in this view" now holds for "Label as" and across pages.** Labelling, or taking a label
+off, a whole folder selected that way reaches every conversation in it, as a background job like
+archiving one does; it used to label only the page on screen. The selection also survives "next
+page", whose rows now show ticked, instead of quietly falling back to the ticks on the first page.
+Star and Pin, which work on ticked conversations only, are greyed out while a whole view is
+selected rather than doing nothing. Reported by @mcmikemn in
+[#804](https://github.com/karatektus/pl_mail/issues/804).
+
+**The mail list updates when mail changes elsewhere, not only the counts beside it (#807).** The
+badges in the sidebar and on the inbox tabs already followed every change to your mail, but the
+list only re-read itself after a sync. So when the assistant moved a new mail to another inbox tab
+after it had been shown, or a message was read or archived on your phone or in another tab, a tab
+could say "1" over a list without that mail until you clicked it. The list now follows the same
+changes. Your own clicks in the same tab don't make it reload.
+
+**A message's ⋮ menu closes when you tap or click anywhere else (#807).** A click inside the
+message itself left the menu open, because the message is drawn in a frame of its own. On an
+iPhone, tapping the page next to the menu didn't close it either. Both now close it, and so does
+Escape. The same goes for the other small menus in the app.
+
+**The web app on an iPhone no longer zooms in when you tap a text field (#807, #885).** iOS zooms
+the whole page into any field with text smaller than 16px and doesn't zoom back out. That includes
+the message text in the compose window. On iPhones and iPads the app now tells Safari not to zoom
+on its own, so fields keep their normal text size. Pinch-to-zoom still works.
+
+**A collapsed parent label shows the unread mail in the labels under it (#807).** With the tree
+collapsed, the number counts the label and every label nested under it, each conversation once.
+With the tree open, each label shows its own number as before.
+
+**Enter in the compose editor starts one new line, without a blank line above it (#807).** Enter
+used to start a new paragraph. Mail clients put a blank line's worth of space around every
+paragraph, so each Enter showed up as a gap, in the editor and in the sent mail. Enter now starts a
+plain line, the way Gmail and Outlook do. Paragraphs you paste, and those in templates and
+signatures, keep their spacing.
+
+**An Inbox conversation always shows Archive, Delete and Snooze when you open it (#807).** If an
+earlier message in the conversation had been archived or marked as spam, the reading pane counted
+the whole conversation as archived or spam and hid those buttons, even with the newest mail in the
+Inbox. That happened most often with Gmail, which puts a reply into the old conversation, so it
+seemed to depend on who wrote. A conversation with mail in the Inbox now counts as Inbox. Opened
+from Spam, it still offers what Spam offers.
+
+**Pasting into a mail keeps its formatting and its line spacing (#807).** Formatting that the
+source app set with CSS was lost on paste: a Google Docs paste turned entirely bold and lost its
+italics, and Pages and TextEdit pastes lost bold and italic altogether. Lines that sat directly
+under each other came out with a paragraph's gap between them. Pastes now keep bold, italic,
+underline, colour, highlighting, font and size, and keep the source's line spacing, while the
+source page's layout is still left out. When an app also puts a picture of the copied text on the
+clipboard, the text is pasted, not the picture. A new **Paste as plain text** button in the
+formatting bar pastes only the words, for phones, which have no Shift-paste.
+
+**The compose window opens wider, so its formatting bar fits on one line (#807).** At its old
+standard width the bar broke onto a second line. It now opens 760 pixels wide where the screen has
+room for that. A window you have resized keeps your size.
+
+**A Gmail conversation archived or trashed right after opening it no longer comes back for a few
+seconds.** A re-read Gmail asked for before the change reached it, such as the one that marking
+the conversation read sets off, used to write Gmail's older labels back. Now a label change on its
+way to Gmail is kept until Gmail confirms it. Also, reading or starring a message here no longer
+stops plMail from noticing, for up to an hour, that it was marked unread or unstarred in Gmail.
+Reported, with the timings that pinned it down, by @wbilger in
+[#810](https://github.com/karatektus/pl_mail/issues/810).
+
+**A JMAP client that declares every capability the server advertises is no longer refused.** The
+Session listed `urn:plmail:params:jmap:push`, but a request naming it in `using` was turned down
+whole with "Capability is not supported", so a client that copied the Session's capabilities could
+not make a single call. It is accepted now, and a test holds every advertised capability to the list
+a request may use. No schema change. [#813](https://github.com/karatektus/pl_mail/issues/813).
+
+**Remote images: trust a whole domain or a pattern, and see the whole list (#815).** Some senders
+use a new address for every mail, so "Always show images from" one of them never covered the next.
+The images bar now also offers "Always show images from everyone at" the sender's domain, except at
+providers like gmail.com where anybody can have an address. Settings → Reading & writing → Reading
+lists every trusted sender with a remove button each. Its field adds addresses, whole domains
+(`*@example.com`) and patterns such as `invoice+*@stripe.com`, several at once.
+
+**The insight strip above the mail list keeps up without a reload.** A strip that was empty when the
+page loaded never noticed new insights, so a parcel or a flight found after that stayed hidden until
+the next reload. And once the strip was waved away with ✕, or its last card dismissed, nothing new
+could bring it back until a reload, although a newer insight is meant to. Both now appear as soon
+as the sync finds them, including across workspace switches. No schema change.
+[#821](https://github.com/karatektus/pl_mail/issues/821).
+
+**`app:gmail:skipped <account> --forget` brings the forgotten messages back on an account whose
+import has finished.** It deleted the record of the skipped messages, but a finished Gmail import
+only follows Gmail's history after that and never lists the mailbox again, so nothing asked for
+them. `--forget` now has the account's next sync list the mailbox once more, which fetches only
+what plMail neither has nor has skipped.
+[#823](https://github.com/karatektus/pl_mail/issues/823), reported by @dzonder.
+
+**Mail from one of your Gmail accounts to another reaches the second one's inbox again, even when
+its Google address changed.** A Gmail account matched received mail only by the address it was
+connected as. When that Google account's primary address changed later (a custom domain added, a
+Workspace domain renamed), mail delivered to the new address named nobody. If another of your
+connected accounts had sent it, plMail took that account's Sent copy for the same message and left
+it there, so it never showed up in the recipient's inbox. The same happened to mail Bcc'd between
+your own accounts. An account's own addresses are now all the addresses Gmail lists for it, not only
+the first one, and a copy another of your accounts sent is no longer mistaken for a received one.
+Reconnecting such an account no longer fails with "the authorised mailbox is not this account":
+when the sign-in reports a different address, plMail asks Gmail which mailbox the new grant opens,
+and goes ahead if it is this account's.
+[#823](https://github.com/karatektus/pl_mail/issues/823), reported by @dzonder.
+
+**Migration:** no schema change. Messages set aside before the update stay set aside until asked
+for again: `bin/console app:gmail:skipped <account> --forget` clears the record for that account,
+and the next sync fetches them under the new rule.
+
+**Happening soon is a pane you can put anywhere.** The strip of upcoming parcels, flights and
+tickets that sat above the mail list is now a pane of its own in your workspaces: put it beside the
+list, under the calendar or in a workspace with no mail at all, or close it from its menu. It still
+takes no room on the days it has nothing to say, folding away so the panes beside it fill the
+space, and it comes back at the size you gave it when something turns up. On a phone it is a tab
+with a badge counting its cards. Workspaces you already have get it above their mail list, where
+the strip was, unless you had switched the strip off. No schema change.
+[#824](https://github.com/karatektus/pl_mail/issues/824).
+
+**Happening soon keeps to the workspace's accounts.** In a workspace of some account groups the
+pane shows only their parcels, flights and tickets, like the mail list beside it, and a switch to
+another workspace redraws it with the rest. A workspace that shows every account still shows them
+all. Waving the pane away with ✕ still holds everywhere until something new turns up. No schema
+change.
+[#826](https://github.com/karatektus/pl_mail/issues/826).
+
+**Evening mail is no longer dated tomorrow.** West of UTC, a message that came in late in the
+evening showed the right time beside the next day's date — "Nov 29, 7:04 PM" for mail received at
+7:04 PM on the 28th — and just after midnight east of UTC it showed the day before. Dates and times
+now come from the same clock everywhere: the message list, search suggestions, the open message
+and its details, print, the original source, read receipts, bounces, summaries, invitations and
+insights. Plain dates, such as release dates and calendar days, stay as they are. No schema
+change. [#834](https://github.com/karatektus/pl_mail/issues/834), reported by @wbilger.
+
+**A message the composer cannot encrypt or sign now says why instead of doing nothing.** When the
+encryption step refused a send, for instance because the keys were locked in that browser, the
+composer failed while clearing its status line and never showed the reason: Send did nothing and
+nothing reached the server. The reason is shown again. No schema change.
+[#841](https://github.com/karatektus/pl_mail/issues/841).
+
+**The composer offers to unlock your keys when it needs them.** A send, a save or an encrypted draft
+that could not go on with the keys locked pointed at Settings → Encryption. The note now has an
+**Unlock them** button beside it, says it once instead of twice, and no longer marks the recipient
+as wrong. An encrypted draft opened with the keys locked keeps saying so, and cannot be typed into
+until it is open. What was typed just before a refused send is saved again. No schema change.
+[#841](https://github.com/karatektus/pl_mail/issues/841).
+
+**A second account with your Gmail address no longer takes the Gmail account's mail.** plMail guessed
+from the addresses which accounts Gmail collects mail for. An iCloud account whose Apple ID is the
+Gmail address was taken for one, and the whole Gmail mailbox was filed under it. Now you say so: each
+account asks whether Gmail also receives its mail, when you add or edit it and under
+**Settings → Aliases**, and it starts on No. It replaces the switch on the Gmail account, which
+covered every other account at once. On No, mail that is in both mailboxes is listed twice instead of
+being left out. Two buttons under **Settings → Aliases** put right what is there already, as
+background jobs: **Merge now** for mail listed twice, **Move to Gmail** for Gmail's mail under the
+wrong account. That page also names each account's service, so two accounts at one address can be
+told apart. [#842](https://github.com/karatektus/pl_mail/issues/842), reported by @benwmerritt.
+
+**Deleting mail in Gmail no longer removes a POP3, JMAP or Outlook account's own copy.** When Gmail
+collected such an account's mail, plMail linked the two copies and then took the account's for one
+Gmail had made. Only IMAP copies were kept. Found while fixing
+[#842](https://github.com/karatektus/pl_mail/issues/842).
+
+**Migration:** adds `account.gmail_collected_by_id`. Accounts whose mail a Gmail account already
+files stay linked to it, unless that Gmail account's switch was off. Where several Gmail accounts
+collect for one account, or two collect for each other, only the link with more mail is kept; a
+Gmail account that had collected nothing yet is not linked. Set those under **Settings → Aliases**,
+or their new mail is listed twice. One with the Gmail account's own
+address and no mail on its own server is not linked. No mail is moved by the update; **Move to
+Gmail** does that. A Gmail account whose switch was off now stores mail it collects for other
+addresses, instead of leaving it out. A configuration backup made before the update restores accounts
+unlinked.
+
+**A Gmail import no longer gives up on mail because Google refused the request.** Any answer plMail
+did not know, a rejected sign-in token (401) included, counted as "this message is gone", and the
+message was never asked for again while the import reported itself complete. Only 404 and 410 count
+as gone now. A rejected token is replaced and the mail asked for again; a sign-in that stays refused
+fails the job without recording anything; any other answer is asked for five times over two and a
+half hours first. A message with a broken character in it is stored instead of skipped.
+`app:gmail:skipped` shows what Google answered. Mail skipped before the update stays skipped: if
+`app:gmail:skipped <account>` lists messages Gmail "could not return", run it with `--forget` to
+have the mailbox listed and that mail asked for again. Adds one nullable column. Reported by @benwmerritt
+in [#843](https://github.com/karatektus/pl_mail/issues/843).
+
+**Mail Gmail collects for another account opens its attachments, shows its source, and is deleted
+from Gmail too.** With Gmailify, plMail asked Gmail about such a message as the account it is
+listed under instead of the Gmail account that has it. Attachments failed to open, **Show original**
+showed a reconstruction, and **Delete forever** removed the mail here and left it in Gmail. A
+message listed under one Gmail account and held by another had its archive, star and label changes
+sent to the wrong mailbox as well. Attachments that failed open now; mail that was left in Gmail
+stays there and has to be deleted in Gmail. No schema change.
+[#844](https://github.com/karatektus/pl_mail/issues/844), reported and diagnosed by @benwmerritt.
+
+**A folder emptied or moved from another client is followed, however large it was.** When most of an
+IMAP folder disappeared at once, plMail took it for a server fault and refused the folder's listing
+at every sweep, for good: the folder kept showing mail that had been moved or deleted elsewhere, and
+deletions stopped being noticed in the whole account. Large changes are now believed like small
+ones, in every folder, the bin and spam included. Mail is still only deleted here once every folder
+has been looked in and the server has confirmed each message is gone, and a listing shorter than the
+folder says it is counts as no answer. **Schema:** two columns on `mailbox`, three removed.
+[#845](https://github.com/karatektus/pl_mail/issues/845), reported by @robertobasile84;
+[#756](https://github.com/karatektus/pl_mail/issues/756).
+
+**Mail on an IMAP server that plMail is missing is fetched by itself.** plMail never looked again at
+a message below the point it had read a folder to, so anything it had dropped or failed to store
+stayed missing while the server still had it. Each folder's regular full listing now notices and
+fetches it. Older messages can appear after this update for that reason.
+[#845](https://github.com/karatektus/pl_mail/issues/845).
+
+**An address field takes a second line only when something is on it.** The space kept for typing
+beside the addresses wrapped onto an empty line of its own when they left a little too little room,
+which on a phone made To more than half as tall again with one address in it. No schema change.
+[#854](https://github.com/karatektus/pl_mail/pull/854).
+
+**Pictures a newsletter offers in several sizes show once images are shown.** A mail can give
+the browser a choice of images with `<picture>` and `srcset`, and the browser draws the one that
+fits instead of the plain image. Only the plain image went through the image proxy, so the chosen
+one was refused and drawn as a broken image, even after **Show images**, often a newsletter's
+whole header. Every image in the choice now goes through the proxy, and stays blocked
+until images are shown, like any other remote image.
+
+**A mail is shown on its own page colour.** Most newsletters set a colour for the whole page,
+usually white, and lay their boxes out on it. That colour was lost on the way in, so on a theme
+whose reading sheet is tinted, a mail designed on white showed as white boxes on grey. The colour
+the mail sets for its page is now kept, for mail already received too; a mail that sets none looks
+as before.
+
+**Images whose address carries an encoded slash load again.** Image CDNs that put the original
+image's address inside their own (`…/fetch/https%3A%2F%2F…`) came out as blank space, even after
+"Show images": the proxy received the address with `/` in place of `%2F` and refused it as wrongly
+signed.
+
+**HTML mail written as XHTML keeps its styles.** Many newsletter templates declare the XHTML
+namespace on `<html>`, and such a mail was stored without any of its stylesheet: spacing, link
+styles and image layout were lost, and a tracking pixel could leave an empty band at the top. The
+stylesheet is now applied, and an upgrade task cleans the mail already received the same way.
+
+**A label deleted in Gmail is taken off the mail in plMail too.** plMail kept the Gmail id of a
+label deleted there, so filing mail under it from plMail sent Gmail an id it no longer knew, and
+the mail Gmail had unfiled stayed under the label here. At the next sync the label now loses that
+id and comes off that account's mail, as Gmail did; the empty label stays for you to delete, and
+filing mail under it makes it in Gmail again. No schema change.
+
+**Tasks reach the phone apps.** plMail's JMAP server now serves task lists and tasks under JMAP for Tasks (`urn:ietf:params:jmap:tasks`, draft-ietf-jmap-tasks-07): reading, creating, completing, editing, moving and deleting them, steps and repeats included, with changes pushed to the apps as they happen. A task changed on a phone reaches Microsoft To Do or a CalDAV server the same way one changed in the browser does, and task reminders carry what an app needs to open the task. The apps take it up in their own releases. Because the draft can still change, a later release may change this API with it.
+[#870](https://github.com/karatektus/pl_mail/issues/870).
+
+**Contacts edited from a phone keep their office location, phonetic company and custom fields, and a merge can be undone again.** An edit through JMAP's `ContactCard/set` cleared those three fields, which have no JSContact property. They are now published on the cards as `plmail.org:` vendor properties, so the apps can show and change them. Undoing a contact merge, on the web or through `Contact/mergeUndo`, failed with a server error on every merge.
+[#877](https://github.com/karatektus/pl_mail/issues/877).
+
+**Breaking for JMAP clients: calendars are served under the IETF URN only.** The JMAP server no
+longer advertises `urn:plmail:params:jmap:calendars`. `Calendar/get` and `CalendarEvent/*` answer
+under `urn:ietf:params:jmap:calendars`, always in the draft's shape (`calendarIds`, one
+`recurrenceRule`, `baseEventId`). The Android app already reads it; the iOS app follows later.
+
+**A task changed on the phone or by a sync shows in the open tasks pane straight away.** The pane
+only redrew itself after a change made in that tab, so a task finished in a phone app, or brought in
+from Microsoft To Do or a CalDAV server, stayed on screen until the pane was opened again. Every
+change to a task or a list now tells the user's open tabs, and the pane reloads, keeping its place
+in the list. It waits while the task dialog is open or something is being typed into the pane, and
+does not reload for a change the same tab just made. No schema change, no deployment change.
+[#884](https://github.com/karatektus/pl_mail/issues/884).
+
+**On a phone, a conversation's subject uses the full width again (#886).** The message count and
+"Summarise this conversation" sat beside the subject, which squeezed it into a column a few letters
+wide. Where there isn't room for both, the count and the button now move to a line under the
+subject. A narrow reading pane on a desktop does the same.
+
+**A contact with a long field no longer stops its whole address book syncing.** A card whose street,
+city, name, job title, phone number or other text was longer than plMail's column for it (255
+characters for most) failed its insert, and because a pull's contacts are written in one flush, the
+book's sync died on that card and retried it until the queue gave up. These fields have no length
+limit any more, so the card imports as it is. Cutting the value to fit was not an option: plMail
+would have sent the shortened value back to the server the next time the contact was edited.
+[#892](https://github.com/karatektus/pl_mail/issues/892), reported by @ccarpo.
+
+**Long conversations fold their middle.** A conversation of five or more messages now shows its
+first message, its last two, and every unread message and draft. The rest fold into one card that
+shows who wrote them, how many and when; click it to show them.
+
+**Filters can match with `*`.** Three new conditions take a pattern in which `*` stands for any run
+of characters: **From matches** (`invoice-*@example.com`), **Sender's domain matches**
+(`*.example.com`, every subdomain) and **Subject matches** (`Order * shipped`). A pattern is held
+against the whole value and ignores case. Over JMAP they are `fromAddressPattern`,
+`fromDomainPattern` and `subjectPattern`. No schema change.
+[#899](https://github.com/karatektus/pl_mail/issues/899), requested by @diegothewolf.
+
+**Filters can test any header.** A new **Advanced** part at the end of the condition list holds
+**Mailing list is**, **Header contains** and **Header matches**: name a header such as
+`Delivered-To` or `X-Original-To` and test that it is there, that it contains some text, or that it
+fits a pattern — the way to tell apart mail sent to different aliases of one address. JMAP
+`Email/query` now accepts RFC 8621's `header` condition as well, and `headerPattern` as a plMail
+extension. No schema change.
+[#903](https://github.com/karatektus/pl_mail/issues/903), requested by @diegothewolf.
+
+**Shift-clicking an avatar selects a range in Firefox too.** Firefox does not pass a Shift- or
+Ctrl-click on the avatar on to the row's checkbox, so only the first row was ticked. The avatar
+now handles those clicks itself. [#915](https://github.com/karatektus/pl_mail/issues/915).
+
+**Microsoft accounts no longer stop refreshing behind a reverse proxy.** The worker sent
+`http://localhost` as the redirect address with every token refresh, and Microsoft refused it with
+AADSTS50011 although signing in had worked. Workers and console commands now build addresses from
+the public address chosen during setup, unless `DEFAULT_URI` is set.
+[#916](https://github.com/karatektus/pl_mail/issues/916).
+
+**The phone app shows each calendar, task list and address book once.** Over JMAP, all of a user's
+calendars, lists and books were published under "the first mail account", and which account was
+first depended on the order the database returned them in. The Android app kept what each account
+had told it, so a user with three mail accounts saw every calendar three times. Each calendar, list
+and book is now published under the account it belongs to: a mail account's under that account, a
+connection's (CalDAV, CardDAV) under an account of its own for that connection, and plMail's own
+under one account named "plMail". An event moved to a calendar of another account now reaches
+other clients as a move; before, a move between calendars dropped out of what JMAP clients were
+told had changed. Needs the matching Android update to show calendars from every account
+([pl_mail_android#158](https://github.com/karatektus/pl_mail_android/issues/158)); a plMail that
+mirrors calendars or contacts from another plMail over JMAP now reads all of that server's accounts.
+No schema change. [#923](https://github.com/karatektus/pl_mail/issues/923).
+
+**HTML mail no longer shows its phone layout on a wide screen.** Newsletter templates often write
+their screen-size rules without a space (`@media(max-width:620px)`), and such a mail had those rules
+applied everywhere: phone-only buttons appeared, side-by-side cards stacked at full width and some
+headings ran one letter per line. They now apply to no screen, as in other web mail, and an upgrade
+task cleans the mail already received the same way. No schema change.
+[#928](https://github.com/karatektus/pl_mail/issues/928).
+
+**An address's Always Bcc can be changed from the phone app too.** `Identity/set` now takes `bcc`,
+the default Bcc an address adds, and a plMail `bccInherited` flag for "same as the account", which
+`Identity/get` reports beside it. The rules are the Settings page's: valid addresses, at most ten.
+No schema change. [#931](https://github.com/karatektus/pl_mail/issues/931).
+
+**Senders whose images you always show are the same in the phone app.** The trusted image senders
+and the "Always show images" switch are reachable over JMAP (`urn:plmail:params:jmap:remoteimages`,
+`TrustedImageSender/get` and `/set`), so trusting a sender on the phone loads its images in the
+browser too, and the other way round. No schema change.
+[#934](https://github.com/karatektus/pl_mail/issues/934).
+
+**Save an attachment to Paperless, Nextcloud or any other connection from the phone app.** The
+web's "Save to…" is reachable over JMAP (`urn:plmail:params:jmap:integrations`, `Integration/get`
+and `Integration/upload`): the app names a connection and an attachment, and the server uploads
+it, so the file never travels through the phone. Every provider that can take an upload works. No
+schema change. [#936](https://github.com/karatektus/pl_mail/issues/936).
+
+**Attach a file from Nextcloud, Paperless or any other connection in the phone app.** The web
+composer's "Attach from…" is reachable over JMAP (`Integration/browse` and `Integration/fetch`):
+the app browses a connection's folders, and the server fetches the chosen file into the account,
+so it is never downloaded to the phone first. `Integration/get` now also lists connections that
+can only be attached from, marked with `canAttach` and `canUpload`. No schema change.
+[#938](https://github.com/karatektus/pl_mail/issues/938).
+
+**Changing the sender to another account keeps a draft's attachments in the phone app.** JMAP
+`Blob/copy` (RFC 8620 §6.3) copies attachments and uploads from one of your accounts into another
+on the server, so a draft moved to another account takes its files along without the phone
+downloading and uploading them again. No schema change.
+[#940](https://github.com/karatektus/pl_mail/issues/940).
+
+**The phone app's "Attach from" can show previews and a photo grid, as the web's picker does.**
+`GET /jmap/integrations/{id}/thumbnail` hands an app a file's preview with its usual credential
+(named by `thumbnailUrl` in `urn:plmail:params:jmap:integrations`), `Integration/get` says which
+connections have previews (`canThumbnail`) and which are photo libraries (`isMediaLibrary`), and
+`Integration/browse` carries the date bar's months (`buckets`). No schema change.
+[#943](https://github.com/karatektus/pl_mail/issues/943).
+
+**Writing help, summaries and translations reach the phone app.** The apps can now ask for the same
+AI help the web offers — drafting and rewriting in the composer, summarising a conversation and
+translating a message — over JMAP, under the switches the installation and each person set. The
+server makes every model call and keeps the model settings to itself, and a summary or translation
+made on the phone is the one the web shows, and the other way round. No schema change.
+[#946](https://github.com/karatektus/pl_mail/issues/946).
+
+**The guide to running behind a reverse proxy covers SSO gateways.** With Pangolin, Authentik or
+Authelia in front of the whole host, the Android app, calendar apps and provider push only ever
+reached the gateway's login page.
+[Behind a reverse proxy](docs/install/reverse-proxy.md#behind-an-sso-gateway) now lists the paths
+to let through, what already protects each of them, and the settings for Pangolin, Authentik and
+Authelia. Documentation only. [#949](https://github.com/karatektus/pl_mail/issues/949).
+
+**The Android app colours your accounts the way the web does.** The colour an account wears in the
+sidebar and in the corner of its message rows, a palette one or one of your own, now reaches the
+apps, so an account you made orange here is orange on your phone too, instead of a colour the app
+picked for itself. Needs pl_mail_android with
+[pl_mail_android#132](https://github.com/karatektus/pl_mail_android/issues/132).
+
+**Files added to a message one after another no longer vanish from the attachment strip for a
+moment.** After each upload the strip is drawn again, once for the upload and once more after the
+pictures are brought to the chosen image size, and with files added in quick succession those
+answers could arrive out of order: an older one put back a strip without the file just added, until
+the next one brought it back. The strip's requests now go one after another. No schema change.
+
+**Drafts keep their quote and signature markers over JMAP.** A draft saved on the web or in an app
+now comes back to the apps with its quote and signature still marked, so an app reopening it can
+keep them out of its editor. A draft body sent as an update from an app is now sanitised the same
+way as a new one.
+
+**An all-day event ends on the day the editor says.** An all-day event is stored as ending at the
+midnight after its last day, but the editor showed and wrote that midnight as if it were the last
+day itself, so an event picked as "ends Fri Dec 11" stopped on Thursday in the calendar. The editor
+now shows the last day the event covers and stores the midnight after the day picked. Events saved
+before keep their dates and now show the end the calendar already drew.
+
+**Picking a day in the event editor lands on the day you click, also for events in the past.** For
+an event more than a few days from today, the strip of days re-centred on every click, so the day
+just clicked was drawn where the old one had been and the pick looked ignored. For a day before
+today whose time was not midnight, the pick landed on the day before, and the hour and minute
+buttons were off the same way. The strip now stays put while the chosen day is in it, starts at the
+event's start day when setting an end close to it, and every pick lands where it was clicked.
+
+**What you type into a dialog stays in the field you chose.** For a moment after a dialog opened,
+the keyboard could jump back to its first field, so the start of a task's step was typed into the
+task's title.
+
+## v0.4.5 — 2026-11-24
+
+The sidebar can be dragged wider, labels can be listed under the account they belong to, every mail
+an account sends can be copied to a Bcc address of your choice, and the compose lock remembers per
+recipient whether mail to them is encrypted. Administrators can run repairs from Admin → Backfills
+instead of the console. Mail is now read by a maintained MIME parser, so attachments keep their
+names, and Hebrew mail from Outlook, search results acted on as a whole and drafts reopened with
+encryption switched off work as they should.
+
+<!-- highlight screenshot=thank-you -->
+**Thank you, all of you.** Thank you for every issue, pull request and comment, here on GitHub and
+on Reddit. plMail has had far more feedback than I ever expected, and much of what it can do today
+began as one of your ideas.
+
+Special thanks to my sponsors on GitHub: dz. (@dzonder), Dmitry Rude (@swell-d), Christoph Müller
+(@chris-jp), @tommyfao, and a few more who would rather not be named. You know who you are.
+
+And thank you to everyone who bought the Android app. I know it still needs work, and that work is
+on the roadmap. If you'd rather not buy it from the Play Store, it's free on
+[GitHub](https://github.com/karatektus/pl_mail_android/releases).
+
+<!-- highlight screenshot=sidebar-width -->
+**The sidebar can be made wider.** Drag the edge between the sidebar and the mail, or focus it and use
+the arrow keys; a double-click puts it back. The width is kept per user, on every device, and is the
+same on the mail, the calendar, Settings and the admin panel. It goes from 180 to 480 pixels and never
+squeezes the mail below a phone's width. A sidebar whose names are cut off widens over the mail
+while the pointer is on it, just far enough for the longest one, and the mail beside it does not
+move; **Show long names on hover** in Settings → General → Layout & controls → Sidebar switches that
+off. Only the row you are on is highlighted now: a parent label no longer lights up while one of
+its children is open. No schema change. [#699](https://github.com/karatektus/pl_mail/issues/699), requested by @PhunkyBob.
+
+<!-- highlight screenshot=labels-by-account -->
+**Labels can be listed under their account.** With **Labels by account** switched on in Settings → Labels,
+each account in the sidebar lists all of its labels beside its folders, nested the way the account
+nests them, and LABELS keeps only labels that are on no account yet, and disappears while there are none. Opening a label there shows that
+account's mail, and a label that is on other accounts too is marked, with the others named. Renaming
+it with the pencil there renames it for that account alone: "Sports" on a club account can become
+"Club sports" while a personal account keeps "Sports", and that account's mail, nested labels, the
+filters that only run on it and notifications go with it. Renamed back, it is one label again. **New label…** under an account makes a
+label on that account only. The merged list stays the default. No schema change.
+[#690](https://github.com/karatektus/pl_mail/issues/690), requested by @wbilger.
+
+**Several accounts can be open in the sidebar at once.** Opening an account used to close the one that
+was open; now each stays open until it is closed, and a button in the ACCOUNTS heading opens them all,
+or closes them all. The labels view switches moved from the label list's header into a card of their
+own in Settings → Labels, with the On/Off switches the rest of Settings uses.
+[#690](https://github.com/karatektus/pl_mail/issues/690).
+
+<!-- highlight screenshot=admin-backfills -->
+**Administrators can run backfills from the admin panel.** Admin → Backfills lists every repair
+`app:backfill` runs, newest first, because the newest is nearly always the one an update asks for.
+Choosing one explains in plain words what it does, when it was added, and whether it is safe to
+run twice; many can also count
+beforehand how many messages they would look at, and the ones that re-read mail take a window of a
+day, a week, four weeks or everything. Run queues it for the maintenance worker, and Recent runs
+shows who started what, its output while it goes, and how it ended. On the console, the task list
+`app:backfill` offers is now newest first too.
+[#726](https://github.com/karatektus/pl_mail/issues/726).
+
+**Migration:** adds the `backfill_run` table. No deployment change.
+
+<!-- highlight screenshot=always-bcc -->
+**Always Bcc (#692).** Each account can name addresses that every mail it sends is copied to, such
+as a backup mailbox or proof that a mail left. Any of its sending addresses can use a list of its
+own instead, or none. The addresses are filled into Bcc when the compose window opens (new message,
+reply, reply-all, forward). You can remove one for a single message, and changing From swaps them
+for the new address's. The JMAP identities publish the same list as `bcc`. Set it under **Settings →
+Reading & writing → Compose → Compose defaults**, where addresses are added as chips with contact
+suggestions. That card now folds each account into one summary line and lists only the addresses
+that differ from their account, instead of one row per address.
+
+<!-- highlight screenshot=encrypt-per-recipient -->
+**Remember encryption on or off per recipient.** Clicking the lock in the compose window, or
+*More options → Encrypt*, now also opens a small panel with On / Off / Auto for each recipient
+plMail has a key for: whether mail to that address is encrypted from now on. Leaving it alone
+changes nothing, and it closes on any click, focus or Escape elsewhere. Off for one of your own
+addresses keeps mail to an account you also read in the provider's app (Gmail, say) readable there.
+Own addresses keep the choice in your settings, carried by the config backup; contacts keep it on
+their key, as before. Native apps can set it with the new JMAP method `RecipientPolicy/set`.
+No schema change. [#703](https://github.com/karatektus/pl_mail/issues/703), requested by @wbilger.
+
+**A new message opens with the caret in To.** Compose put the caret in the body, under an empty
+recipient field, so the first thing typed went into the message. A window with nobody to send to
+now starts in To, as a forward already did; a reply, which comes addressed, still starts in the
+body. [#688](https://github.com/karatektus/pl_mail/issues/688), reported by @drdotnet22.
+
+**Mail sent from a Google account is listed once in Sent.** Gmail gives mail sent through its API a
+Message-ID of its own, so the copy it files in Sent did not match the row plMail wrote when it sent
+the mail: every message appeared twice, the second time in a conversation of its own, and answers
+named an id no row had. plMail now reads back the Message-ID Gmail gave the mail and keeps that one,
+so the Sent copy is merged into the row and answers find their conversation. Messages already listed
+twice stay that way. No schema change. [#702](https://github.com/karatektus/pl_mail/issues/702),
+reported by @wbilger.
+
+**Switching Encrypt or Sign off in a draft stays off when the draft is opened again.** A draft that
+was going to be encrypted when it was saved, such as mail to one of your own addresses, is kept
+encrypted on the server. Opened again from Drafts, it came back with Encrypt switched on, whatever
+had been chosen since, and went out encrypted with "..." as its subject. The Encrypt and Sign
+choices are now kept inside the encrypted draft and come back with it, and flipping either one
+saves the draft. No schema change. [#703](https://github.com/karatektus/pl_mail/issues/703),
+reported by @wbilger.
+
+**Compose no longer sends from the wrong account when two accounts share an address.** When two
+accounts could both send as one address under the same sender name, as Gmail's "Send mail as"
+often sets up, their From options read the same and one replaced the other. The window then opened
+with an empty From, and sending used the other account without saying so. Both options are now
+kept, and options that would read the same name the account they send through ("· via …"). A
+window whose From is not among the options no longer falls back to the first one: it asks for an
+address and refuses to send until one is picked. No schema change.
+[#704](https://github.com/karatektus/pl_mail/issues/704), reported by @wbilger.
+
+**"Select all" on search results acts on the results.** Searching, taking **Select all N** and
+pressing the bin (or archive, mark read, label) showed "Started moving to bin — this runs in the
+background" and then did nothing: the search page did not tell the server which list it was, so
+the background job looked for the conversations of no list, found none, and finished without an
+error. It now carries the search, and the job acts on every conversation the search's words found;
+ones listed only for a similar meaning are left out. A list the server cannot act on as a whole,
+such as one account's own inbox, no longer offers **Select all N**, and a request for one is
+refused instead of finishing as a job that did nothing. No schema change.
+[#711](https://github.com/karatektus/pl_mail/issues/711), reported by @qntxdev, cause found by
+@androidwannabe.
+
+**Hebrew mail from Outlook shows its text and its sender's name.** Outlook and Microsoft 365 label
+Hebrew mail ISO-8859-8-I, a name neither of plMail's charset converters knew: the message was stored
+with an empty body, and the sender's name came out as "éùøàì éùøàìé". The label is now read as the
+Hebrew charset it is. The text of mail in the other Hebrew and Arabic labels that name a text
+direction (ISO-8859-8-E, ISO-8859-6-I, ISO-8859-6-E) is read the same way. Mail that arrived before
+the update stays as it was stored. No schema change.
+[#714](https://github.com/karatektus/pl_mail/issues/714), by @swell-d.
+
+**Switching the clock between 12 and 24 hours takes effect at once.** The clock in the topbar, and
+the times written by the page's scripts, kept the old format after the setting was changed in
+Settings → General → Language & region, until plMail was restarted. They now change with it. No
+schema change. [#716](https://github.com/karatektus/pl_mail/issues/716), by @swell-d.
+
+**A mail wrapped in an element plMail does not know is no longer shown blank.** The sanitizer
+dropped any element missing from its allow-list together with everything inside it, and some
+senders wrap their whole letter in a non-standard element such as `<message>`, so the body came
+out empty. Unknown elements are now unwrapped and their content kept, as Gmail does; content that is
+never meant to be read (`<xml>`, `<template>`, `<noscript>`, `<noembed>`, `<noframes>`, `<style>`,
+`<title>`) is still removed. `app:backfill safe-html-unknown-elements` repairs the mail already
+stored: it checks every HTML body and sanitizes again only those with an element the allow-list does
+not name. No schema change.
+[#719](https://github.com/karatektus/pl_mail/issues/719), by @james-e-morrison (written with Claude).
+
+**Mail that arrives as bytes is read by a maintained MIME parser.** IMAP, POP3, JMAP import and
+decryption parsed mail with webklex/php-imap, which is no longer maintained, and most IMAP bugs of
+the last months were its parsing mistakes, each with a correction of its own. They now go through
+zbateson/mail-mime-parser behind plMail's own `MessageParser`, and the corrections are gone with
+the library. What a reader notices: an attachment named only in its `Content-Type` keeps its name
+instead of an eight-character checksum, so it downloads with its extension and a PDF gets its
+preview ([#718](https://github.com/karatektus/pl_mail/issues/718)); an attachment with no name at
+all is called after its type (`attachment.pdf`); and a message the old parser could not read at
+all, such as a multipart message without a boundary, is stored instead of retried. Attachments
+already stored under a checksum get their names back from each message's stored original, by
+`app:backfill attachment-content-type-names`, which also runs as an upgrade task. No schema change.
+[#82](https://github.com/karatektus/pl_mail/issues/82); the backfill after
+[#721](https://github.com/karatektus/pl_mail/pull/721) by @james-e-morrison (written with Claude).
+
+## v0.4.4 — 2026-11-19
+
+Senders have pictures, conversations can be pinned to the top of the list, a snooze can last
+until any date and time you pick, and calendar events can have a colour of their own. Conversation
+view can be switched off for one row per email, the message list has a settings page with a live
+preview, an account can only send or only receive, and plMail can serve your users' pictures as a
+Libravatar server. One mail provider that stops answering no longer holds up the others, and Gmail
+imports, replies and encrypted mail from Google accounts work as they should.
+
+<!-- highlight screenshot=snooze-pick-date -->
+**Snooze until a date and time you pick (#342).** Every snooze menu now ends with **Pick a date
+and time**, in the list row, the list toolbar, an open conversation and the long-press sheet on a
+phone. It opens the same picker that **Send later** uses. It starts at 08:00 tomorrow, so if you
+only need a day, you just choose the day. Times that have already passed cannot be chosen.
+
+<!-- highlight -->
+**Single emails instead of conversations (#615).** Conversation view can be switched off, and back,
+at any time: **Conversation view** in any list's sort menu, `t`, or **Settings → Inbox → Message
+list → Conversation view**. With it off every list has one row per email, filed by that email's own
+folders (your replies are in Sent, not in the Inbox), opening a row shows that email with a link to
+the whole conversation, and every action, pin and snooze acts on that email. Unread badges count
+emails. Pins and snoozes are kept where they were made and each view shows the other's: a pinned
+email pins its conversation, a pinned conversation puts its newest received email on top, and
+taking a pin or snooze off takes off everything that put the row there. The apps learn the choice
+from `urn:plmail:params:jmap:listview`. [#615](https://github.com/karatektus/pl_mail/issues/615).
+
+<!-- highlight screenshot=event-colours -->
+**Events can have a colour of their own (#616).** Every entry used to be drawn in its calendar's
+colour, while the same Radicale or Nextcloud calendar on a phone showed each entry in its own. plMail
+now reads the event colour phones write over CalDAV, draws it in every view, and writes it back. A
+coloured dot in the event editor's title field picks one: your most used colours first, a palette, and
+a search by name. Colours set on Google and Outlook calendars stay in plMail for now.
+
+<!-- highlight screenshot=sender-pictures -->
+**Senders have pictures (#639).** The circle beside a sender shows a picture where plMail has one,
+and the initial where it does not. A colleague on the same server shows their own profile picture,
+and a contact shows the photo on their card. If an administrator allows it under **Admin → Sender
+pictures**, plMail also looks up companies' BIMI logos and website icons and, for anyone who
+switches it on under **Settings → Reading & writing → Reading**, Gravatar and Libravatar. The
+lookups run in the background on the maintenance worker, and your browser never contacts these
+services. A company logo only appears on mail your server confirmed came from that company. Mail in Spam or Trash never starts a lookup. Pictures
+found later replace the initials on screen as they arrive, and the apps get them through JMAP
+(`senderPicture` on `Email/get`).
+
+**Migration:** adds the `sender_picture` and `sender_picture_settings` tables and a nullable
+`message.sender_verified` column, which Postgres adds without rewriting the message table. Lookups
+are off until an administrator turns them on. Pictures are stored under `uploads/sender-pictures`
+in the existing storage volume.
+
+<!-- highlight -->
+**plMail can be its users' Libravatar server (#642).** Turn it on under **Admin → Sender pictures**,
+point your domains' DNS at it, and mail programs, forges and websites that use Libravatar show the
+profile picture your users chose here. The card lists every domain your users have addresses at,
+with the exact SRV record each one needs, and a **Check DNS** button that says which are right. It
+also says what DNS cannot check: an https address with a real certificate, reachable from outside.
+Each user still decides for themselves under **Settings → Profile**; until they do, plMail answers
+as if it did not know their address.
+
+**Migration:** `sender_picture_settings` gains `libravatar_enabled`, off. `/avatar/` is a new public
+route; behind a reverse proxy, let it through if you turn this on.
+
+<!-- highlight screenshot=pin-conversations -->
+**Pin conversations to the top of the list (#654).** One click on the thumbtack beside a row's star,
+the same button in an open conversation, `p`, a swipe or **Pin** above a selection keeps a
+conversation at the top of every folder or label list it is in, above a thin line. The row moves up
+at once and the rest of the list stays where it was. **Settings → Inbox → Message list → Pinned
+conversations** sets when pinning asks "pin anyway?" (20 unless changed; it never refuses), how
+long a pin lasts (forever, or a number of days), and whether moving a conversation keeps its pin.
+The bin and spam always take a pin off. Pins belong to plMail and are not written to the mail
+server; the apps see them as the `$pinned` keyword (`urn:plmail:params:jmap:pins`).
+[#654](https://github.com/karatektus/pl_mail/issues/654).
+
+**A logo of your own survives an upgrade (#600).** On a Docker Compose install the uploaded logo was
+kept inside the container rather than on a volume, so the next upgrade recreated the container and
+the logo went back to the motif underneath. It is now kept with the other uploads, which every
+install keeps. A logo already lost this way has to be uploaded once more; one that is still there
+is moved across on its own.
+
+**A Microsoft outage no longer leaves Outlook sync jobs to be put back by hand.** Graph answering
+500, 502 or 504 is Microsoft's side failing, and is now treated like its throttling: a sync still
+failing on its last attempt is dropped with one warning, since the next scheduled sync resumes
+from the same point, and a batch of messages is put back to wait instead of being parked on the
+failed queue at CRITICAL. [#603](https://github.com/karatektus/pl_mail/issues/603).
+
+**The "keeps failing to sync" card gives advice that fits the account.** It told every account to
+check the host, the port and the password, including Outlook and Gmail accounts, which have none of
+the three. Those now get their own text, and when the provider's servers are the ones failing the
+card says so and that there is nothing to change. [#602](https://github.com/karatektus/pl_mail/issues/602).
+
+**The message list has a settings page of its own, with a preview (#608).** Settings → Inbox →
+Message list decides what each row shows: when a row goes to one line, a preview after the subject
+or on one or two lines below it, attachments as a paperclip or as chips naming the files (a chip
+opens the file from the list), labels before the subject, as coloured dots or on their own line,
+everybody in a conversation or only the latest sender, the date with or without the time, the
+message count, an arrow on answered conversations, and whether the star of an unstarred
+conversation is always there. Four made-up rows at the top of the page change as you pick, at a
+phone's, a narrow or a wide list's width. The account corner, sender discs and unread emphasis
+moved here from Appearance, and the unread count on the inbox tabs moved to Inbox → Categories.
+Your list looks the same after the upgrade; an exported theme no longer carries these settings, and
+the Android and iOS apps keep reading the five they knew.
+
+**A mail provider that stops answering no longer holds up every other account.** All mail
+fetching ran through one worker, one job at a time, so a job stuck on a provider that was down
+held up every account on the installation: during a Microsoft outage, Gmail and IMAP accounts
+stopped syncing too. `worker-ingest` now handles each job in a process of its own, several
+accounts at once. Jobs for the same account still run one after another, and a job that runs past
+six minutes is ended. How many run at once is set on **Admin → Performance** (four by default).
+Calls to Microsoft Graph and the Gmail API also have a time limit now, and an Outlook sync during
+a Microsoft outage waits quietly instead of logging a warning with stack traces on every attempt.
+[#610](https://github.com/karatektus/pl_mail/issues/610).
+
+**Drafts lists the draft you wrote last at the top, with the time you wrote it.** A reply drafted
+just now to a mail from last week was listed a week down the Drafts list and showed that mail's
+date, because Drafts was ordered by the conversation's last message, which a draft does not move.
+Drafts is now ordered and dated by when each draft was last saved; a draft written in another app
+keeps the date that app gave it. Every other list is unchanged. No schema change.
+
+**Editing a Google birthday event no longer gets refused.** Google only lets a write change some
+fields of the events it makes itself, and refused a birthday edit over the visibility plMail sent.
+plMail now keeps the type of those events and sends only what Google accepts: the title and
+reminders of a birthday (always as private), the visibility and reminders of an event Gmail made
+from a mail, and the ordinary edit without visibility for focus time, out of office and working
+location. Events synced before this update pick up their type the next time Google changes them or
+the calendar is read again in full. [#622](https://github.com/karatektus/pl_mail/issues/622).
+
+**A dismissed reminder no longer sends the event back to your calendar provider.** Calendar apps
+connected over CalDAV save an event again when you dismiss its reminder, and plMail pushed every
+such save to Google or Microsoft although nothing had changed. That is what made a Google birthday
+fail on the day itself. Saves over CalDAV and JMAP that change nothing are no longer pushed.
+[#622](https://github.com/karatektus/pl_mail/issues/622).
+
+**One Google event that Google refuses no longer stops the whole calendar syncing.** When Google
+answered an edit with 400 (a request it will never accept, such as a birthday event with the wrong
+visibility), the sync job failed, was retried against the same event, and ended up on the failed
+queue, so nothing else on that calendar synced either. That event is now given up on and logged,
+and the rest of the calendar carries on. [#623](https://github.com/karatektus/pl_mail/issues/623).
+
+**A mail whose header banner is absolutely positioned no longer covers its own text.** Mail laid
+out like a print page, such as the notices some insurers send through Scriptura, puts the banner in
+a `position: absolute` box, so the text started at the top of the message and ran underneath the
+picture. The reading pane now drops `position: absolute` as the composer already did, which is also
+what Gmail does. Mail already in the mailbox is repaired on request:
+`php bin/console app:backfill safe-html-absolute-position` writes the shown copy of every message
+that kept it again from the sender's original. No schema change.
+[#626](https://github.com/karatektus/pl_mail/issues/626), by @phdelodder.
+
+**An account can only send, or only receive (#628).** An SMTP relay such as SMTP2go has no mailbox
+to read, and adding one meant inventing an incoming server that then failed every sync. The account
+form now has a **Receive mail** switch on its Incoming heading and a **Send mail** switch on its
+Outgoing one; switch one off and its fields fold away. A send-only account is offered in **From**,
+keeps what you send under Sent in plMail, and never tries to sync; a receive-only one syncs and is
+not offered as a sender. The same two switches are in an account's settings, beside calendar and
+contacts, and Gmail and Outlook can be connected for either.
+
+**Migration:** the account table gains `send_enabled`. It is switched on wherever mail was, except on
+a password account with no SMTP server that does not use JMAP — those were offered as senders and
+every send from them failed, so they now start out as receive-only.
+
+**Hostinger is in the provider list (#632).** Choosing it on the account form fills in Hostinger's IMAP,
+POP3 and SMTP servers (`imap.hostinger.com`, `pop.hostinger.com`, `smtp.hostinger.com`, all over
+SSL/TLS); the username is the full address.
+
+**Account colours of your own (#638).** The colour menu on an account's row in Settings → Accounts
+has a ninth swatch for a custom colour: pick any colour, or type its hex code. While you choose, the
+menu shows the colour's contrast against your current theme and against plain light and dark ones,
+and says where it is faint. Choosing now previews the colour on the sidebar dot first, and Save keeps
+it. The sidebar dot and the corner mark on message rows wear it; picking a preset again goes back to
+the palette. Requested for colour blindness, where the presets were hard to tell apart.
+
+**Deleting a draft from Drafts no longer deletes the conversation it answers (#649).** Ticking a
+draft in Drafts (or in an account's Drafts folder) and pressing Delete put the whole conversation in
+the bin, the mail you were replying to included. Only the draft goes to the bin now.
+
+**Restoring one message from the bin or Spam no longer pulls the rest of its conversation into the
+inbox (#649).** When one reply of an archived conversation was in the bin or in Spam, Restore and
+Not spam brought back every message of it, including the archived ones and your own sent replies.
+Only what was in the bin or in Spam comes back now.
+
+**Encrypted and signed mail from a Gmail account opens again at the other end (#651).** Gmail's API
+rewrites every message it sends, and turned a PGP/MIME message into an ordinary one with the
+ciphertext as its text: the recipient's program could not open it, while the copy in Sent looked
+fine. plMail now sends signed and encrypted mail from Gmail accounts through Gmail's SMTP server,
+signed in with the same Google sign-in, which delivers the message as it was written. Other mail
+still goes through the API. An installation that may only reach Google over HTTPS needs
+`smtp.gmail.com:465` allowed as well.
+[#651](https://github.com/karatektus/pl_mail/issues/651).
+
+**Text from Help me write counts as your message in a body you have not typed in yet (#657).** In
+a reply you had not clicked into, the accepted text went into the quoted message, so Send asked
+"This message has no text. Send it anyway?" and the words you typed after it went there too. In a
+new message with a signature, it went below the signature and was marked as part of it. It now goes
+where you would have started typing: above the signature and the quote. No schema change.
+[#657](https://github.com/karatektus/pl_mail/issues/657), reported by @knowever.
+
+**Sending can sign in with a username of its own (#660).** An account that sends through a relay or
+smarthost with accounts of its own — a web host's mailbox sent out through a deliverability
+service, a self-hosted server through a smarthost — can now be given the relay's username as well
+as its password: **Use a different username or password for sending** under the SMTP fields shows
+both. Left blank, either is the account's own, so accounts that only had a second password carry
+on as they were.
+
+**Shift-click an avatar to select a run of conversations (#667).** Click one avatar, then
+shift-click another: both, and every conversation between them on the page, are selected. The run
+starts at the avatar you last clicked without Shift, so another shift-click makes it longer or
+shorter, and shift-clicking the same avatar again unticks the run. It works in either direction and
+leaves what you selected on other pages alone.
+
+**A category tab's unread count opens that tab's unread mail (#670).** Clicking the number on a tab,
+like Updates 3, opens Updates with only its unread conversations, as the sidebar's counts do for
+their folders; clicking anywhere else on the tab opens the whole tab as before. An account's own
+inbox, when it shows tabs, now carries that account's unread count on each tab and the same
+shortcut. The count in the sidebar's Unread row is now part of the row's link, so clicking the
+number opens Unread too.
+
+**Removing a large account no longer fails with "something went wrong" (#672).** Removing an
+account deleted all of its mail inside the page request, and on a big mailbox — a Gmail account of
+a few tens of thousands of messages — that took longer than the thirty seconds a request may last,
+so the removal was undone and only a misleading Gmail warning was left in the log. Removing now
+runs in the background: the account stops syncing and sending at once, its row stays greyed out
+with how many messages are gone so far, the same progress shows under Background work in the top
+bar, and the row disappears when the account is gone. Deleting many messages at once, such as
+emptying the bin, is also faster: the database now updates each conversation's bin state once per
+deletion rather than once per message. The migration only replaces a trigger and touches no rows.
+
+**Importing contacts or a calendar file no longer fails on a large file (#672).** Both imports ran
+inside the page request; a thousand contacts took over forty seconds, past the thirty a request may
+last, so a modest address book failed with "something went wrong" and nothing was imported. Both now
+run in the background after the file has been checked, with progress under Background work in the
+top bar and a message with the result when they are done. The contacts import is also much faster,
+because it no longer slows down with every contact already imported. After a contacts import you
+stay on the contacts list; open Duplicates to merge anything imported twice.
+
+**Deleting an inbox tab of your own answers at once, whatever it held (#672).** The tab goes
+straight away, and putting its conversations back into the tabs they belong in runs in the
+background instead of inside the request, where a tab of tens of thousands of conversations could
+run out of time.
+
+**A Gmail import no longer stops for good on one attachment with a long name (#674).** An
+attachment name longer than 255 characters was refused by the database, and the 49 other messages
+fetched with it were lost too. The same batch was then fetched again every hour, so the import
+stayed one batch short of finished. Attachment names, types and content IDs now have no length
+limit. A long name that Gmail passes on in pieces is joined back into one name. If the database
+refuses a batch for any other reason, its messages are retried one at a time. A message that is
+still refused on its own is listed by `app:gmail:skipped`, and the rest are stored.
+
+**A reply sent from a Google account stays in its conversation (#676).** plMail sent mail through
+the Gmail API without saying which conversation it belonged to, so Gmail started a new one for every
+reply, and the other side's answer followed it there. A three-message exchange became three
+conversations, in plMail and in Gmail alike. Each reply was also listed twice: once where it was
+written and once where Gmail filed its copy. Replies now go into the conversation they answer, and
+Gmail's copy of mail sent from plMail is merged onto the message plMail already has. An encrypted
+reply, whose subject goes out hidden as "...", is still filed in a new conversation by Gmail, which
+groups mail by subject; plMail keeps it and the answers that follow it in the conversation it was
+written in, and `app:backfill rethread` keeps it there too. Conversations that were split before stay
+split, as they are in Gmail; a reply listed twice there can be deleted by hand. One migration adds
+`message.placed_by_headers`.
+
+**Every header now lines up, and the calendar and contacts panes match (#678).** The line under the
+sidebar's Compose button now runs straight on under the mail list, the calendar, the address book,
+Settings and Admin, where it used to step down at each one. Every button in those headers is the
+same size and shape. The calendar pane gets the full-width and close buttons the address book
+already had, and at full width both panes show a button that puts them back beside the mail.
+Before, the only way back was the topbar button. Contacts' Import, Export and New are now icons
+like the calendar's, and its search moved to its own row under the header. The mail's round header
+buttons are now rounded squares like the rest. The compose window, dialogs and the insight strip
+use the same buttons too.
+
+**Connecting Google Drive, Google Photos, OneDrive or Dropbox from Settings → Integrations works.**
+The Connect button opened a dialog that tried to load the provider's sign-in page in the
+background, which the browser's security policy blocks, so nothing happened and the console showed
+"Failed to fetch". The button now goes straight to the provider's sign-in page. The setup wizard's
+Connect links go there directly too.
+
+## v0.4.3 — 2026-11-12
+
+Settings is now a tree with a search, `mailto:` links open in plMail's own composer — in a tab or
+in the installed app, which can also do without its title bar — and an account can be used for its
+mail, its calendar or its contacts on their own. WebDAV joins the file services, search answers a
+common word much faster, pages load sooner, and a server on your own network can be allowed from
+the admin page.
+
+<!-- highlight screenshot=settings-search -->
+**Settings is easier to find your way around, and it has a search.** The settings column was 29
+pages in five groups, sixteen of them under "Mail", and General held whatever had no better home.
+It is now a tree of eight areas — Account, General, Mail accounts, Inbox, Reading & writing,
+Calendar & contacts, Assistant & automation, Integrations — with at most five pages each; the
+area of the page you are on is open and the rest fold away. General's cards moved to where they
+belong (Language & region, Layout & controls, Compose, What's new), Reading pane and Images became
+one Reading page, and swipe actions and keyboard shortcuts sit with the sidebar under Layout &
+controls. A field above the tree filters it as you type and finds the cards on every page, by
+heading or by keyword ("dark" finds Theme, "2fa" finds two-factor), ignoring case and accents.
+⌘K or Ctrl+K opens the same search from anywhere in plMail, and a result opens its page with the
+card highlighted. On a phone the tree sits behind one button that names the page you are on.
+Each page has its own address now, `/settings/<page>`; an old `/settings?section=…` bookmark opens
+the first page. No schema change, no deployment change.
+[#569](https://github.com/karatektus/pl_mail/issues/569).
+
+<!-- highlight screenshot=mailto-links -->
+**Email links open in plMail.** A `mailto:` link in a mail you are reading now opens plMail's own
+compose window instead of your computer's mail program, with the recipients, subject and text the
+link carries. Links on other websites can come to plMail too: **Settings → Reading & writing →
+Compose → Email links → Use plMail** asks the browser to send them here (it needs HTTPS, and Safari cannot), and
+plMail installed as an app in Chrome or Edge offers itself on its own. A link cannot set the sender
+or the conversation it answers. Along the way, a draft opened with Cc or Bcc addresses already on it
+shows those rows instead of hiding recipients it will send to. No schema change.
+[#572](https://github.com/karatektus/pl_mail/issues/572).
+
+**Pages are ready sooner after the first visit, and the first visit loads less.** The browser was
+never told it could keep plMail's scripts, so every full page load asked again for each of about
+two hundred modules; on a NAS install the inbox HTML arrived after 0.6 seconds and the page was
+ready after 4.7. Compiled assets now carry a one-year `Cache-Control: immutable`: their file names
+change with their content, so an update still reaches the browser at once. The controllers of
+screens the mail list does not use (admin, calendar, contacts, settings, rules, sign-in, setup,
+onboarding, What's new) now load when such a screen opens rather than on every page. No schema
+change; the header is set by the image's own Caddy, so an install behind a reverse proxy gets it as
+long as the proxy passes it on.
+[#542](https://github.com/karatektus/pl_mail/issues/542).
+
+**Search answers a common word in a fraction of the time.** A search collects matching mail from
+several lookups (the words, word beginnings, the subject and the sender) and used to combine them
+in a way that made the database read every message one by one instead of using its search index,
+and it scored every match for relevance even when the results are sorted by date. Measured on
+200,000 messages, a word in one mail of twelve now takes 0.25 seconds instead of about one, and a
+word in nearly every mail 1.3 seconds instead of five. The results are the same; sorting by
+relevance still scores them. No schema change, no deployment change.
+[#544](https://github.com/karatektus/pl_mail/issues/544).
+
+**A message with megabytes of text is stored and searchable, and no longer stops the search index
+being rebuilt.** Postgres refuses a search index entry over 1 MB, and plMail fed it a message's
+whole body. Since v0.4.2 also indexes mail sent as HTML only, a message with several megabytes of
+HTML stopped the background rebuild after v0.4.2 at the first 500 messages, and such a message
+arriving new could not be stored at all: the sync tried it a few times and then skipped it. Search
+now reads the first 200,000 characters of a body (about 30,000 words; the rest of a body that long
+is not searchable), and a message the index still cannot take is logged and passed over instead of
+holding up the others. Mail the sync skipped this way before the update is fetched now: after the
+update every IMAP folder is looked through once in the background, and what the server holds and
+plMail does not is brought in (mail deleted in plMail is left out). `app:mail:fetch-missing` does
+the same on demand. The migrations replace the search function, including one patched by hand,
+and rewrite no table.
+[#546](https://github.com/karatektus/pl_mail/issues/546).
+
+**Attach from and save to any WebDAV server.** WebDAV joins the file services under Settings →
+Integrations, for a file server that is neither Nextcloud nor OpenCloud: FileBrowser Quantum, a
+Synology NAS, `rclone serve webdav`, Apache mod_dav. You give the full address of the folder to open,
+path included (on FileBrowser Quantum, `/dav/` and the source name), a username if the server wants
+one, and a password or API token. Browse, attach copies, save attachments and make folders; WebDAV
+has no links, previews or search. Administrators: a server on your own network has to be allowed
+under Admin → Integrations → Servers on a private network, as for the other self-hosted services. No
+schema change.
+[#547](https://github.com/karatektus/pl_mail/issues/547), requested by @laserhill.
+
+**On a Proton Mail account, All Mail in the sidebar lists all your mail instead of an old handful.**
+Since v0.4.1 plMail no longer fetches Proton's "All Mail" folder, which repeats every message, but
+the label that folder had filled stayed in the sidebar with the few messages no other folder held.
+It looked like the place to see everything and showed nothing recent, so mail seemed to be
+missing. That label and the one from Proton's "Starred" folder now leave the sidebar (they stay in
+Settings → Labels), and plMail's own All Mail, which lists every conversation from every folder,
+is switched on in their place. No schema change; a data migration has the next folder sync of each
+account do this, and folders you switched back on are left alone.
+[#548](https://github.com/karatektus/pl_mail/issues/548).
+
+**The "Indexing progress" link under a search opens the admin page, styled.** It pointed at the
+AI section's inner frame rather than the admin page, and from inside the mail list, so clicking
+it showed that fragment on its own with no layout or styles. It now opens Admin → AI. No schema
+change, no deployment change.
+[#551](https://github.com/karatektus/pl_mail/issues/551).
+
+**After walking the list with the arrow keys, archiving or moving a conversation no longer sends
+the cursor back to the top.** Only the keyboard shortcuts for archive and delete knew to move the
+cursor on; a conversation that left the list any other way (its own buttons, a swipe, moving,
+snoozing or reporting it as spam) took the cursor with it, and the next ↓ started from the first
+row. The cursor now lands on the conversation after the one that left. No schema change, no
+deployment change.
+[#553](https://github.com/karatektus/pl_mail/issues/553).
+
+**A CalDAV, CardDAV or file server on your own network can be allowed from the admin page.** plMail
+refuses a server address that resolves to a private address, so nobody signed in can aim it at the
+database or anything else on its network, and the way to make an exception was the
+`INTEGRATIONS_ALLOWED_HOSTS` variable. A Docker Compose install could not set it: `compose.yaml` never
+passed it into the containers, so a Baïkal at home stayed refused whatever was in `.env`. Admin →
+Integrations now has **Servers on a private network**, a list of hosts an administrator allows, each
+with its own tick for plain `http://`. The error a user sees names that page, a change applies at
+once, and the list travels in a config backup. Plain http is per host now instead of the
+install-wide `INTEGRATIONS_ALLOW_HTTP`. Neither variable is read any more; a migration creates the
+new table and copies what they held into it, and with `INTEGRATIONS_ALLOW_HTTP` on it also allows
+plain http for the host of every connection already saved with an `http://` address, so those keep
+working.
+[#564](https://github.com/karatektus/pl_mail/issues/564), reported by @sbach89.
+
+**An IMAP import on a slow connection finishes instead of retrying the same messages for ever.**
+Since v0.4.1 every IMAP command had to be over within thirty seconds, however steadily the server
+was answering. An import fetches fifty whole messages at a time, and on a slower line (a NAS at
+home, for example) fifty messages with their attachments take longer than that: the fetch was cut
+with "did not answer UID FETCH in time", nothing of it was stored, and every retry asked for the
+same fifty messages. The import of that folder never moved, and leaving the folder out only moved
+the problem to the next one. The thirty seconds are now how long a server may go quiet, as they
+were before v0.4.1, and the five-minute limit on a whole import step still stops a server that
+keeps a fetch alive by trickling. Large uploads, such as the copy of a sent message with its
+attachments, are measured the same way. An import that stopped this way starts again by itself
+with the account's next sync; the import steps already under Admin → Failed messages can be
+retried or deleted, and neither is needed. No schema change, no deployment change.
+[#565](https://github.com/karatektus/pl_mail/issues/565).
+
+**Settings → Appearance no longer has a preview card.** The sample mail list and message beside the
+controls, and the boundary that resized it, are gone. Since the new settings tree, a 1280-pixel
+window no longer had room for both cards, so the preview sat behind a **Show preview** button on
+most screens. Every control already changes the whole app as you use it, so the app is the preview
+now. The remembered preview width is no longer stored or carried in a backup; an older backup that
+holds one restores without it. No schema change.
+
+**Use an account for its mail, its calendar or its contacts — or any two of them.** Each account
+now has three switches in **Settings → Accounts**, in place of the single on/off toggle, which only
+ever stopped the mail. Switching one off stops plMail talking to the server about it and keeps
+what is already here: mail stays readable from the account's row in the sidebar, and calendar and
+contact edits made meanwhile go out when you switch them back on. When you add a Gmail or Outlook
+account you can tick what it is for, and the consent screen only asks for that — a Google account
+connected for its calendar is never asked for access to its mail. While mail is off, **Remove
+synced mail from plMail** deletes plMail's copy and nothing on the server.
+[#575](https://github.com/karatektus/pl_mail/issues/575).
+
+**Migration:** the account table's `is_active` column is renamed `mail_enabled`, and two columns,
+`calendar_enabled` and `contacts_enabled`, are added and filled from what the old switch did:
+calendars stay on everywhere, contacts follow the old switch. An account that was switched off now
+shows in the sidebar again, dimmed, while it still holds mail. No deployment change.
+
+**An empty IMAP inbox no longer logs an import warning every minute.** A folder whose history
+import had reached its lowest message asked the server for mail below UID 1. Dovecot refuses that
+search, and the refusal was logged as "the folder is not on the server" and asked again every
+minute, without end. Such a folder is now marked imported straight away, and the warning, when a
+server does refuse the search, says so instead of blaming a missing folder. No schema change.
+[#578](https://github.com/karatektus/pl_mail/pull/578).
+
+**The search box keeps a query you have not sent yet.** Typing in the search box, clicking
+elsewhere and letting the mail list refresh used to empty the box again. In Trash or Spam, clicking
+back into it then showed only `in:trash` or `in:spam`. The box now changes only when the address
+does: opening a folder or a conversation still clears it, as before. No schema change.
+[#580](https://github.com/karatektus/pl_mail/pull/580).
+
+**Email links reuse the open plMail app.** With plMail installed as an app in Chrome or Edge, a
+`mailto:` link from another program now opens in the plMail window that is already open, in its
+dock, instead of in a second window. The **Use plMail** button in settings now says to choose
+**Allow** at the address bar, and what to do when Chrome has plMail on its list but not as the
+default (no prompt appears, and links bring Chrome to the front and stop there). In a normal or
+pinned tab a link still opens a new tab: a website cannot bring another tab to the front.
+No schema change. [#585](https://github.com/karatektus/pl_mail/issues/585).
+
+**The installed app shows how to become your mail program.** Inside plMail installed as an app,
+**Settings → Reading & writing → Compose → Email links** now shows the steps for making it the
+system's default mail program on macOS, Windows or Linux, instead of a button that only covered
+links clicked inside the browser. A web app cannot ask the system for this itself.
+No schema change. [#587](https://github.com/karatektus/pl_mail/issues/587).
+
+**The installed app can drop the title bar.** plMail installed as an app in Chrome or Edge can hide
+the browser's title bar (the arrow button in it). plMail's top bar then runs along the window's top
+edge with the window buttons inside it, in its own colour, and moves the window when dragged; the
+margin around the panels goes, and the panels keep their shape. No schema change.
+[#589](https://github.com/karatektus/pl_mail/issues/589).
+
+## v0.4.2 — 2026-11-09
+
+plMail can now keep several unified inboxes, send photos smaller, resize, crop and turn the pictures
+in a message, notify you only for the mail you choose, attach from OpenCloud and connect Nextcloud
+by approving in the browser. The mail list is also quicker to switch and to act on, and a swipe
+can delete a conversation, with Undo. The picture beside each highlight opens large when you click
+it.
+
+<!-- highlight screenshot=unified-inboxes -->
+**Several unified inboxes, each with its own name, icon and accounts.** Settings → **Unified
+inboxes** adds inboxes beside the one you have — "Work" and "Personal", say — lets you name them,
+give each an icon and drag them into order, and under **Accounts** chooses which inbox each
+account's mail is listed in. Every inbox is its own row in the sidebar with its own unread badge,
+"new" dot and tabs, and **Select all** in it stays inside it. An account taken out of all of yours
+goes to **Other**, which appears in the sidebar once it holds one, so nothing becomes harder to
+reach; deleting an inbox moves its accounts there too, and no mail is touched. Until you change
+anything there is one **Inbox** over every account, as before. Phone apps can read the inboxes over
+JMAP (`UnifiedInbox/get`, `urn:plmail:params:jmap:unifiedinboxes`), and a configuration backup
+carries them. Two new tables, made by the migration; nothing to do. [#265](https://github.com/karatektus/pl_mail/issues/265).
+
+<!-- highlight screenshot=image-size -->
+**Send the images in a message smaller.** As soon as a draft holds an image, attached or in the
+body, an Image size row above the attachments offers Original, Large, Medium and Small, with the
+size of the whole message beside it. The size applies to every image in the draft and to ones added
+later, and can be changed or set back to Original until you send, because the original is kept.
+The browser does the scaling, so it works in encrypted drafts too, turns phone photos the right way
+up, and leaves the photo's location data out. [#502](https://github.com/karatektus/pl_mail/issues/502).
+
+**Attachments in the compose window open a preview.** Clicking a picture, video or PDF you attached
+to a draft shows it in the same viewer as in the reading pane, instead of downloading it again, so
+you can check it is the right file and how it looks at the image size you picked. The viewer has its
+own download button. [#502](https://github.com/karatektus/pl_mail/issues/502).
+
+**Set image size and quality apart.** The sliders button beside the image sizes in the compose
+window opens Adjust: a longest side from 640 to 4096 pixels (or each photo's own size, only
+compressed) and a quality from 40 to 100 %, with an estimate of what the photos come to while you
+move them. Anything that is not a preset shows as a Custom choice in the row. The row now also shows
+the message's size before and after once something is smaller. [#502](https://github.com/karatektus/pl_mail/issues/502).
+
+<!-- highlight -->
+**Resize, crop and turn a picture in the message you are writing.** Click a picture in the body
+for a frame with corner handles and a bar. Drag a corner to set how big it is shown; Small, Medium,
+Large or Full size on the bar set how many pixels this picture goes out with, as the Image size row
+does for all of them. A quarter turn either way, and Crop, which opens the whole picture to pick
+the part to keep: the recipient gets only the part you kept. plMail makes every change from the
+picture as you uploaded it, so a crop can be widened again until you send, and Ctrl+Z takes a
+change back. Works in encrypted drafts too. No schema change.
+[#517](https://github.com/karatektus/pl_mail/issues/517).
+
+<!-- highlight screenshot=notify-for -->
+**Choose which mail notifies you, once for every browser and the Android app.** Settings →
+Notifications → **Notify for** has a box for each inbox tab and one for each of your labels, and the
+choice belongs to you rather than to one device: every browser you registered and the Android app
+follow it. Mail notifies when it lands in a tab you ticked or carries a label you ticked, even when a
+filter archived it. **Until you choose, only Primary notifies**, as in Gmail and the Android app:
+browsers used to announce every message that reached the Inbox, so if you want that back, tick the
+other tabs. Mail the assistant is still sorting is announced once it has its tab, a few seconds late
+and only once. A second choice, **Only notify for unread mail**, makes a browser wait twenty seconds
+after a push and show nothing if the new mail has been read or deleted in the meantime, for example
+on your phone. No schema change.
+[#369](https://github.com/karatektus/pl_mail/issues/369), started by @phdelodder.
+
+<!-- highlight screenshot=opencloud -->
+**Attach from and save to OpenCloud.** OpenCloud joins the file services under Settings →
+Integrations: browse your personal space, your project spaces and the files shared with you, search
+all of them by file name, attach a copy or a link, and save attachments into them, with previews in
+the picker. You connect with your OpenCloud username and an app token from your account settings →
+App Tokens; give the token a long expiry. Administrators: OpenCloud must accept app tokens
+(`auth-app` running, `PROXY_ENABLE_APP_AUTH=true`), and links need
+`OC_SHARING_PUBLIC_SHARE_MUST_HAVE_PASSWORD=false`. No schema change.
+[#476](https://github.com/karatektus/pl_mail/issues/476), requested by @SpaceFrags.
+
+<!-- highlight screenshot=nextcloud-approval -->
+**Connect Nextcloud by approving in your browser.** The Nextcloud connect form has **Connect with
+browser approval**: it opens your Nextcloud, you log in there (two-factor sign-in and single sign-on
+work as usual) and approve plMail, and the connection is saved by itself, with no app password to
+create and paste. It works from Settings → Integrations, from the edit form of an existing connection
+to replace a revoked app password, and in the setup wizard. The manual fields stay as they were. No
+schema change. [#235](https://github.com/karatektus/pl_mail/issues/235), designed by @phdelodder.
+
+**Folders stay out of LABELS, and an account's folders are drawn as the server's tree.** With two
+or more accounts, every folder of one account was listed under LABELS too, because it counted as a
+label on the other account, and deleting it there deleted the folder. A folder of one account is
+now listed under LABELS, and offered by **Label as** for a selection, only once it has been put on
+another account's mail as a label. Under each account, a folder inside another, such as one in the
+Inbox, is now inside it in the sidebar as in other mail apps, and a folder with folders in it
+collapses on its own. **Make it a folder** on an IMAP account asks where the folder goes, and both
+it and **New folder** start on the place chosen last time on that account, so a server whose
+folders live under the inbox is answered once. Adding an IMAP account asks whether labels stay in
+plMail or are stored on the server as IMAP keywords. **Migration:** quick: one row in `label_binding` for each account whose mail
+carries a label it had none for. [#221](https://github.com/karatektus/pl_mail/issues/221),
+reported by @adrianfurgol and phdelodder.
+
+**Rows leave the mail list as soon as you act on them.** Archive, Delete, Delete forever (once
+confirmed), Move to inbox, Move to, a drop on a folder or a category tab, and Snooze take the
+conversation out of the list right away instead of after the server has answered, so a slow
+connection no longer makes the click look like it did nothing. If the request fails, the
+conversation comes back where it was, still ticked if it was, with the usual error message. The
+pager and the empty state are now brought up to date after a single-row action too, and waking a
+conversation in Snoozed takes it out of that list. [#335](https://github.com/karatektus/pl_mail/issues/335).
+
+**One slow IMAP account no longer holds up every other account's new mail.** When an IMAP server
+kept a folder's sync running into the five-minute limit, as Gmail's IMAP did on some installs, the
+folder asked for a new sync every few seconds while each one took five minutes to fail and was then
+tried five more times. The queue grew faster than the worker could empty it, and other accounts'
+new mail waited behind it for hours. A folder now has at most one sync waiting at a time, and a sync
+cut off by the limit is recorded on the account but not retried, because the next IDLE notice or
+poll asks for it again anyway. An account sync cut off this way is no longer recorded as a success,
+and a folder that loses its connection no longer fails every folder after it: the rest get a fresh
+connection. **Settings → Account health** now says when an account is behind on new mail, with
+the times a sync last went through, last started and was last asked for, so an account with no
+error is no longer taken for one that is up to date. No schema change.
+[#418](https://github.com/karatektus/pl_mail/issues/418), reported by @CorrectRoadH.
+
+**Words on the action buttons, if you want them.** Settings → Appearance can now put labels on the
+buttons above a conversation and a selection: icons only as before, icons and text, or text only.
+No schema change. [#459](https://github.com/karatektus/pl_mail/issues/459).
+
+**The arrow keys move through the mail list.** With the keyboard on the list, ↓ and ↑ go from row
+to row the way `j` and `k` do, and Enter opens the row. The row really gets the focus now, so a
+screen reader says which conversation it is on, and `Tab` reaches the list as one stop instead of
+stepping through every row. In an open conversation the arrows still scroll the mail, and in the
+sidebar they are left alone. [#469](https://github.com/karatektus/pl_mail/issues/469).
+
+**A reply a filter sends to Spam no longer brings its conversation back to the Inbox as new mail.**
+When somebody you had filtered as spam answered into a conversation that was still in the Inbox,
+the conversation jumped to the top, turned bold, counted towards the Inbox badge, was marked new and
+could even move to another tab — for a message that was in Spam. The filter now runs before the
+reply is allowed to move its conversation, and mail in Spam or the bin no longer counts as unread
+in a conversation that has other mail. A conversation that is all spam still sorts and counts in
+Spam as before. No schema change. [#470](https://github.com/karatektus/pl_mail/issues/470).
+
+**Mail sent as HTML only is now found by the words in it, and summarised from them.** Messages
+without a plain-text part, such as most mail from shops and newsletters, were searchable only by
+subject and sender. Thread summaries said there was "no message content", and semantic search and
+the mail sorter saw the headers alone. Search, the JMAP `text` and `body` filters, search snippets,
+embeddings, summaries, the sorter and the writing helper now read the words of the HTML body.
+**Migration:** quick: one column on `message`, and the search index is emptied and rebuilt in the
+background, newest mail first, a few thousand messages a minute. Until the rebuild reaches a
+message, full-text search does not find it; only the slower substring match does, when a search
+finds little else. New mail is indexed as it arrives. `php bin/console app:backfill html-body-text`
+finishes the rebuild at once. Messages sent as HTML only get their embeddings made again by the
+next index pass, and summaries made before are shown as out of date.
+[#477](https://github.com/karatektus/pl_mail/issues/477), reported by @pauljhill.
+
+**Phones and other JMAP clients can switch the inbox tabs on and off.** `Appearance/get` and
+`Appearance/set` carry the web's **Inbox tabs** switch as `inboxTabs`, so turning the tabs off in
+an app turns them off on the web too, and the other way round. No schema change.
+[#479](https://github.com/karatektus/pl_mail/issues/479).
+
+**Labels as keywords: a keyword finds your label whatever its capitals, and switching it on reads the keywords mail already has.**
+A keyword another tool sets in lower case — Paperless-ngx's `paperless`, say — now puts your existing
+label **Paperless** on instead of making a second label `paperless`, as IMAP keywords do not care
+about capitals. And switching **Labels as keywords** on now reads, once and in the background, the
+keywords the account's mail already carried; before, mail that had a keyword before the switch went
+on never got its label. A keyword no longer gives a system label such as Archive. No schema change.
+[#487](https://github.com/karatektus/pl_mail/issues/487).
+
+**Mail from a social network is filed under Social, not Promotions.** On accounts sorted by the
+header rules (every non-Gmail account, and Gmail ones with the provider's categories overridden), a
+like, a follow or a "has given you kudos" from LinkedIn, Facebook or Strava went to Promotions: the
+sender's mail platform adds `List-Unsubscribe` to everything, and that rule ran before the social
+domain list, so the list never matched anything that carried it. The domain now wins, after Forums
+and before Promotions, and `strava.com` is on the list. Run `app:backfill category` and answer yes
+to re-file existing mail. A reader who lets the assistant decide is unaffected, as before. No
+schema change. [#488](https://github.com/karatektus/pl_mail/issues/488), by @phdelodder.
+
+**Switching category tabs and folders is faster.** The mail list used to block the page for about
+100 ms on every switch (around 400 ms on a slower phone) while it built the new rows, because each
+row carried its own copy of the snooze and spam menus. The list now has one of each, opened for the
+row whose button you press, and the rows' entrance animation and the tab strip no longer make the
+browser lay the page out several times over. Measured on a 50,000-message mailbox: about 50 ms on a
+fast machine and 155 ms on a slow one. The menus look and work as before; the snooze menu can now be
+walked with the arrow keys, and its times are worked out when you open it.
+[#496](https://github.com/karatektus/pl_mail/issues/496).
+
+**Opening a category tab or folder answers faster.** Most of the time the server spent on each
+click went into three things it redid every time. The preview line under each subject was cut out
+of the message's full HTML again on every visit, which for a newsletter of 30–100 KB is the most
+expensive part of drawing a row. It is now made once, the first time the row is listed, and kept.
+The tab totals, the unread tabs and the page count were three separate passes over the whole inbox
+and are now one. And the 42 KB script map at the top of every page is now built once per server
+process instead of on every request. On a test mailbox with newsletter-sized mail the list went from
+about 150 ms to about 50 ms on a laptop; on slower hardware the saving grows with it. Responses to
+a signed-in user now also carry a `Server-Timing` header, which the browser's developer tools show
+as database and total server time.
+[#499](https://github.com/karatektus/pl_mail/issues/499).
+
+**The compose window's icons stay on one row, and deleting a draft asks first.** The icons under
+the message no longer wrap onto a second line: More options (⋮) is always the last one, and the
+icons that do not fit beside it are listed at the top of its menu instead. The menus of the
+templates, writing assistant and cloud buttons open above the button that opened them. The trash
+can asks before it deletes a draft that has anything in it.
+
+**Resize the compose window.** Drag the docked window's top-left corner to make it bigger or
+smaller; double-click it for the standard size. The size is kept on each device, so a laptop and a
+large screen can each have their own. [#507](https://github.com/karatektus/pl_mail/issues/507).
+
+**Profile pictures no longer slow down every page load.** An uploaded photo, or one picked from a
+connected account, was stored and served at full size, and it was never cached: a phone photo of
+1.7 MB was downloaded again on every page load. Pictures are now scaled to at most 256 px, turned
+the right way up and stored as WebP, with the photo's metadata (such as its location) removed.
+Pictures stored before get a small copy the first time they are shown. The browser now keeps the
+picture instead of asking for it again.
+
+**A "Mark as spam" filter puts the mail in Spam, and in the server's Junk folder.** It labelled
+the mail Spam in plMail but archived it on the server, so after the next sync every message the
+filter had caught sat in the Archive, unread. Mail it already put there is moved to Spam with
+`php bin/console app:backfill spam-in-archive`.
+
+**Replies to a message you never received are one conversation again.** GitHub mails every
+comment on an issue as a reply to the post that opened it, and doesn't send that post to the
+person who wrote it, so each comment showed up as a conversation of its own. Mail that refers to
+the same missing first message is now grouped, and conversations already split this way come
+together when their next message arrives (`app:backfill rethread` regroups them all at once).
+IMAP and POP3 accounts only: Gmail, Outlook and JMAP accounts already took the provider's
+grouping. No schema change. [#377](https://github.com/karatektus/pl_mail/issues/377), reported by
+@phdelodder.
+
+**Bookings from genuine senders reach the calendar on iCloud accounts too.** On an iCloud
+account, plMail never believed Apple's sender check, because Apple checks mail under `icloud.com`
+names while the account reads it from `me.com`. Even when it did believe the check, the separate
+BIMI line Apple adds counted as a failure. So every booking was offered as a card, and every change
+to one was held. Apple's check is now read the same way as Gmail's: the sender is genuine when
+DMARC passes, or DKIM or SPF passes for the From domain. Two different DMARC or SPF results still
+count as a failure. No schema change. See
+[Calendar invitations → Only from a sender your mail server vouches for](docs/features/calendar-invitations.md#only-from-a-sender-your-mail-server-vouches-for).
+[#462](https://github.com/karatektus/pl_mail/issues/462), reported by @AunePVP.
+
+**`SERVER_NAME` can be the machine's IP address.** Set to an address such as `192.168.2.45`, the
+web server issued a certificate for it but then offered a browser a `localhost` certificate it did
+not have, so every visit ended in an SSL protocol error that cannot be clicked through. It now
+offers the address's own self-signed certificate, and the browser shows its usual warning. The
+stock default, a domain, and `:80` behind a reverse proxy are unchanged. See
+[Configuration → `SERVER_NAME`](docs/install/configuration.md).
+[#485](https://github.com/karatektus/pl_mail/issues/485), reported by @ohnese.
+
+**Copies of one email stored before v0.4.1 are folded even when an insight card links to one.**
+Folding the copies Proton's All Mail and similar folders had left as separate messages failed
+whenever the copies were in two conversations and one of them had an insight card, such as a parcel
+or a flight: the fold was rolled back with a Doctrine error on every sweep, and that email stayed
+doubled. It is folded now, and the card links to the message that stays. No schema change.
+[#521](https://github.com/karatektus/pl_mail/issues/521), reported by @sponger544.
+
+**A POP3 account whose server numbers its messages `1`, `2`, `3` deletes them again.** With
+"delete from server" on, a server whose UIDLs are plain numbers, which RFC 1939 allows, made every
+sync fail after storing the new mail and before deleting anything, so the server mailbox filled up
+until it hit its quota. No mail was lost or fetched twice. No schema change.
+[#522](https://github.com/karatektus/pl_mail/issues/522), reported by @mmssix.
+
+**A Google holiday calendar is no longer read from scratch every fifteen minutes.** Google refuses
+every sync token it hands out for its public holiday calendars, so each sweep found the stored
+token refused and read the whole calendar again. A read-only calendar whose token is refused on
+two runs in a row is now read every six hours instead; one accepted token puts it back on the
+fifteen-minute sweep. Adds the `calendar.sync_token_rejections` column (default 0).
+[#523](https://github.com/karatektus/pl_mail/issues/523).
+
+**A rate-limited Outlook mailbox is a warning in the log, not an error, and a sync asks Outlook
+about half as much.** Outlook rate-limits a personal mailbox about once an hour even when it is
+idle, and each time the log got an ERROR with a stack trace and an empty message. It is now one
+warning that says what happened, how long Outlook asked to wait, and Microsoft's request id. A
+sync also used to look up which folder is the Inbox, Sent and so on, thirteen requests, every
+time; the answer is kept now and asked again only when the folder list changes, or once a day.
+And a rate limit during those lookups is no longer taken to mean the folder does not exist, which
+could file the Inbox as a custom folder for one sync or create a second Archive folder. No schema
+change. [#524](https://github.com/karatektus/pl_mail/issues/524)
+
+**A swipe can delete a conversation, and deleting one offers Undo.** Delete is now a choice for
+either direction under **Settings → Mail → Swipe actions**; it moves the conversation to the bin,
+never deletes it for good, and its panel is red. Deleting a single conversation, by swipe, by the
+row's own button or from the action sheet, now shows an **Undo** toast, as archiving does. No
+schema change. [#527](https://github.com/karatektus/pl_mail/issues/527)
+
+**Settings → Accounts shows POP3 and JMAP accounts as what they are.** The badge on an account's
+row said IMAP for every account that signs in with a password, so a POP3 account looked as if the
+protocol choice had not been saved. It now shows the incoming protocol, in the same words as the
+account form. The System page's "How late mail arrives" table made the same mistake and is fixed
+too. Display only: the accounts always synced over the protocol they were set to. No schema
+change. [#528](https://github.com/karatektus/pl_mail/issues/528), reported by @ohnese.
+
+**The rest of the compose window's pop-ups open at the button that opened them.** Insert link
+opens over the link button, and over the link itself when you click one in the message. The
+plain-text question opens over More options (⋮) and the "send anyway?" question over Send. They
+used to open at the far right of the window, wherever the button was.
+
+**A picture from a connected service can go into the text.** The "Attach from" dialog has an
+Attach inline button beside Attach: the chosen pictures are placed in the message where the
+cursor is, like ones picked with the image button, instead of being attached beside it.
+
+**Clicking a file in the "Attach from" picker selects it again.** In the list of a file service
+such as Nextcloud, clicking a file did nothing, so a file could only be sent as a share link with
+its Link button, never attached. A click on the row selects it for attaching, as it was meant to.
+**A picture on its way into a message shows where it will go.** "Attach inline" from a file
+service, and a picture picked from the disk, now put a placeholder at the cursor straight away. Its
+ring turns while the service is being asked for the file and then fills with a percentage as the
+picture comes down and goes up to the draft. As soon as the first bytes arrive the placeholder takes
+the picture's own size and shape, a phone photo taken upright included, so the picture takes its
+place without the text around it moving. Before, nothing showed until the end, which from a slow
+service could be many seconds.
+**Put the compose window's buttons in your own order.** More options (⋮) → Arrange buttons shows
+every button after Send with a dashed outline: drag them where you want them, or move the focused
+one with the arrow keys, then Done. Reset goes back to the order they came in, and Escape leaves it
+as it was. The order is kept with your settings, so every compose window and every device you sign
+in from shows it, and a configuration backup carries it. Buttons that do not fit still fold into ⋮,
+from the right end of your order. No schema change.
+
 ## v0.4.1 — 2026-10-31
 
 plMail now speaks JMAP, keeps folders and labels properly apart, and the compose window and filters
@@ -1369,7 +2994,7 @@ secrets, API tokens and mail-server passwords are now text fields drawn as dots,
 that asks for nothing says `autocomplete="off"`. The sign-in form and the forms that set a login
 password are unchanged.
 
-<!-- highlight screenshot=sso -->
+<!-- highlight -->
 **Sign in with OpenID Connect (Authentik, Keycloak, …).** Enter the provider's
 issuer, client ID and secret under the new **Admin → SSO** and the login page offers a "Sign in with
 …" button above the password form, which stays; the `OIDC_*` variables do the same for an install
@@ -1476,7 +3101,7 @@ the server, one per device, and signing out deletes this device's; other devices
 Everybody who relied on "Keep me signed in" is asked to sign in once more after the update. One
 table is added; the migration is reversible.
 
-<!-- highlight screenshot=sender-names -->
+<!-- highlight -->
 **Sender name per address.** Settings → Aliases has a sender name field under each
 address; left empty, the address sends under the account's name as before. The name was already
 shown in the From selector for an alias that had one (a phone app could set it), but the mail
@@ -1503,7 +3128,7 @@ from an alias no longer comes back from Drafts on the primary address. Apps alre
 unaffected and go on answering from the primary address until they are updated. No
 migration. [#41](https://github.com/karatektus/pl_mail/issues/41), reported by @YoGo9.
 
-<!-- highlight screenshot=html-signature -->
+<!-- highlight -->
 **HTML signatures with images.** The signature editor
 has two views, Rendered and HTML. HTML takes the source; Rendered shows it as it will be stored,
 cleaned by the server, with a line underneath naming what was removed (usually a `<style>` block
@@ -1643,7 +3268,7 @@ only** goes between the mail and the calendar beside it. **All three** is the de
 behaves as before until you change it. Nothing is added to the database.
 [#80](https://github.com/karatektus/pl_mail/pull/80), by @Flouss.
 
-<!-- highlight screenshot=tab-unread-counts -->
+<!-- highlight -->
 **Unread counts on inbox tabs.** The number is the sidebar's
 Inbox badge split by category, so the tabs add up to it, and it appears on every tab, the one you
 are on included, and updates in place on sync. Before, an unread conversation in Promotions made
@@ -1724,7 +3349,7 @@ host without typing a token drops the stored one. No migration.
 percent signs of its own placeholder, so a refusal read "HTTP %403%" and the host's reason sat
 between two stray percent signs.
 
-<!-- highlight screenshot=permanent-delete -->
+<!-- highlight -->
 **Permanent delete is off until you turn it on.** Settings → Mail →
 **Disposal** has one switch, **Delete-now buttons**. It decides whether the **Delete forever**
 buttons exist at all: the flame on a row in Spam and the bin, which was always there, and now the
@@ -1813,7 +3438,7 @@ it is skipped with an error in the log naming the folder and the UID. A folder t
 way catches up by itself on the next poll after upgrading. No migration.
 [#45](https://github.com/karatektus/pl_mail/issues/45).
 
-<!-- highlight screenshot=reading-pane -->
+<!-- highlight -->
 **Reading pane.** Opening a message used to replace the list; Settings →
 Reading pane now offers **Right**, which puts the message beside the list on a screen
 that has room for both. The open row is marked, the back arrow closes the message and leaves the
@@ -1973,7 +3598,7 @@ name, so a filter for `a@x.de` also caught `ba@x.de`, and anybody could match it
 address in their display name. The spam button's filters use the new conditions. Existing filters
 are unchanged. JMAP clients get the same two as `fromAddress` and `fromDomain` in `Email/query`.
 
-<!-- highlight screenshot=templates -->
+<!-- highlight -->
 **Message templates.** Settings → Templates is a new section: write
 a message once, file it in a folder, and insert it from a new button in the compose window. The
 folder tree opens with one folder per mail account, and the account you are writing from has its

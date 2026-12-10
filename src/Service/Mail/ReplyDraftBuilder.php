@@ -32,6 +32,7 @@ final class ReplyDraftBuilder
         private readonly SignatureProvider $signatures,
         private readonly MailBodySanitizer $sanitizer,
         private readonly ReplyFromResolver $replyFrom = new ReplyFromResolver(),
+        private readonly DefaultBccProvider $defaultBcc = new DefaultBccProvider(),
     ) {
     }
 
@@ -63,6 +64,7 @@ final class ReplyDraftBuilder
                 : [];
 
             $this->linkToOriginal($draft, $original);
+            $this->defaultBcc->applyTo($draft, $account, $draft->fromAddress);
 
             return $draft;
         }
@@ -74,6 +76,10 @@ final class ReplyDraftBuilder
             : [];
 
         $this->linkToOriginal($draft, $original);
+
+        // After the recipients, so an address the reply already goes to is
+        // not copied a second time — see DefaultBccProvider::applyTo().
+        $this->defaultBcc->applyTo($draft, $account, $draft->fromAddress);
 
         return $draft;
     }
@@ -193,6 +199,10 @@ final class ReplyDraftBuilder
 
         $draft->toAddresses = [];
 
+        // Unsigned, but not uncopied: the Bcc is a record of what left the
+        // mailbox, and a forward leaves it like anything else.
+        $this->defaultBcc->applyTo($draft, $original->account, $draft->fromAddress);
+
         return $draft;
     }
 
@@ -269,7 +279,7 @@ final class ReplyDraftBuilder
 
         $block = $this->signatures->blockFor($account, $from ?? $account->displayAddress);
 
-        return '' === $block ? '' : '<p><br></p>' . $block;
+        return '' === $block ? '' : '<div><br></div>' . $block;
     }
 
     /**
@@ -339,7 +349,7 @@ final class ReplyDraftBuilder
 
         if ('reply' === $mode) {
             return <<<HTML
-                <p><br></p>
+                <div><br></div>
                 <div data-quoted="1">
                     <div style="font-size:0.85em;color:#555;margin-bottom:0.25em">
                         On {$date}, {$from} wrote:
@@ -362,7 +372,7 @@ final class ReplyDraftBuilder
         ));
 
         return <<<HTML
-            <p><br></p>
+            <div><br></div>
             <div data-quoted="1" style="border-top:1px solid #e0e0e0;padding-top:0.75em;margin-top:0.5em;font-size:0.85em;color:#555">
                 <p style="margin:0 0 0.25em"><strong>---------- Forwarded message ----------</strong></p>
                 <p style="margin:0 0 0.1em"><strong>From:</strong> {$from}</p>

@@ -6,6 +6,7 @@ import {
     encryptEntity, openDraft, openFile, ownCertificateFor, ownKeyEntryFor, sealDraft, sealFile, signEntity, smimeEncryptEntity, smimeSignEntity,
 } from "../../crypto/compose.js";
 import { isPlaceholder, openEncrypted } from "../../crypto/message.js";
+import { liftAbove, visible } from "../../place_above.js";
 
 /**
  * Encryption in the compose window: whether this message will go out
@@ -37,7 +38,17 @@ import { isPlaceholder, openEncrypted } from "../../crypto/message.js";
  * anything installed, where a signature.asc is an attachment nobody asked for.
  *
  * "Encrypt" and "Sign" in the More options menu override that for one
- * message. A reply to an encrypted message is encrypted from the start, and
+ * message.
+ *
+ * The lock also opens a small panel over itself (#703): each recipient with a
+ * key, and a three-way On / Off / Auto for whether mail to that address is
+ * encrypted from now on. It asks without demanding: it starts on what is
+ * stored, leaving it alone changes nothing, and it goes away when the person
+ * clicks, tabs or presses Escape anywhere else. A choice is saved at once
+ * (RecipientPolicies) and the message goes back to deciding by itself, so it
+ * follows what was just chosen. Not a toast: a toast times out on its own
+ * clock, while somebody reading the panel is the one who decides when they
+ * are done with it. A reply to an encrypted message is encrypted from the start, and
  * its quote is decrypted here, where the key is.
  *
  * Once a draft is encrypted it is sealed: every save encrypts what was typed
@@ -45,7 +56,9 @@ import { isPlaceholder, openEncrypted } from "../../crypto/message.js";
  * (App\Service\Crypto\SealedDrafts), attachments are encrypted before they are
  * uploaded, and pictures stay inside the draft. It stays sealed even if the
  * message later goes out unencrypted, because nothing but this browser can
- * open it again; the message is then built here as plain mail.
+ * open it again; the message is then built here as plain mail. The Encrypt
+ * and Sign choices are sealed in with it, so a window that opens the draft
+ * again keeps them instead of turning encryption back on (#703).
  *
  * compose--compose asks this controller three things at the moments that
  * matter — prepareDraft() before an autosave, mustBuild()/build() before a
@@ -58,14 +71,21 @@ import { isPlaceholder, openEncrypted } from "../../crypto/message.js";
  * without it: a sealed draft or an encrypted quote to open, a draft about to
  * be sealed, a message about to be built encrypted or signed. Cancelled, the
  * draft is not sealed and not saved, and an autosave does not ask again in
- * this window — a send does, since that is the person asking for it.
+ * this window — a send does, since that is the person asking for it. Until the
+ * keys are open the hint says what is waiting for them, with a button that
+ * asks again (#841): naming Settings → Encryption instead sent people out of
+ * the window for a dialog it can show itself.
  */
 export default class extends Controller {
-    static targets = ["indicator", "hint", "fields", "encryptToggle", "encryptButton", "signToggle", "aiAssist"];
+    static targets = [
+        "indicator", "hint", "hintText", "unlockButton", "settingsLink", "fields", "encryptToggle", "encryptButton", "signToggle", "aiAssist",
+        "policyPanel", "policyList", "policyRow", "policyNoKey", "moreButton",
+    ];
 
     static values = {
         keyring: Object,
         recipientsUrl: String,
+        policyUrl: String,
         sealedDraftUrl: String,
         rawUrl: String,
         attachmentUrl: String,
@@ -100,6 +120,22 @@ export default class extends Controller {
     #onKeyring = null;
     /** The person cancelled the dialog an autosave raised; autosaves stop asking. */
     #declined = false;
+    /** requireOpen() is out: the opening it announces belongs to whoever asked. */
+    #asking = false;
+    /**
+     * What this window is stuck on until it can open something, kept rather
+     * than only written into the hint: every #paint() rewrites the hint, so
+     * the note about an unopened draft was gone as soon as the recipients had
+     * been looked up, leaving an empty window that did not say why.
+     *
+     * @type {null|"send"|"save"|"draft"|"failedDraft"}
+     */
+    #stuck = null;
+    /** Takes the recipients' panel out of the top layer again; null while it is shut. */
+    #dropPolicies = null;
+    #onPolicyOutside = null;
+    /** Where the panel was opened from, for Escape to hand focus back to. */
+    #policyAnchor = null;
 
     connect() {
         this.#ring = keyring(this.keyringValue);
@@ -119,7 +155,12 @@ export default class extends Controller {
         this.#onKeyring = (event) => {
             if ("open" === event.detail?.status && "open" !== this.#status && "pending" !== this.#status) {
                 this.#status = "open";
-                this.#scheduleRefresh();
+
+                if (null !== this.#stuck && false === this.#asking) {
+                    this.#resume();
+                } else {
+                    this.#scheduleRefresh();
+                }
             }
         };
         window.addEventListener("crypto:keyring", this.#onKeyring);
@@ -131,6 +172,7 @@ export default class extends Controller {
         this.element.removeEventListener("change", this.#onChange);
         window.removeEventListener("crypto:keyring", this.#onKeyring);
         clearTimeout(this.#timer);
+        this.closePolicies();
     }
 
     // ── Asked by compose--compose ───────────────────────────────────────────
@@ -160,7 +202,9 @@ export default class extends Controller {
         }
 
         if ("open" !== this.#status && (true === this.#declined || false === await this.#requireOpen())) {
-            this.#note(this.messagesValue.lockedNotSaved, true);
+            // A refused send keeps its own words: they ask for the same thing.
+            this.#stuck ??= "save";
+            this.#paint();
 
             return false;
         }
@@ -169,7 +213,7 @@ export default class extends Controller {
 
         formData.set(this.#htmlInput().name, "");
         formData.set(this.#textInput().name, "");
-        formData.set("sealed[draft]", await sealDraft(this.#ring, { html, text, plain }));
+        formData.set("sealed[draft]", await sealDraft(this.#ring, { html, text, plain, ...this.#choices() }));
         this.#sealed = true;
         this.#paint();
 
@@ -207,7 +251,11 @@ export default class extends Controller {
             throw new Error(true === smime ? "no_own_certificate" : "no_own_key");
         }
 
-        const { html, text, plain } = this.#body();
+        const { html: edited, text, plain } = this.#body();
+        // A picture made smaller in a sealed draft carries its original along
+        // in data-plmail-original (compose_controller, #502), for as long as
+        // the size can still change. It stays in the draft, never in the mail.
+        const html = null === edited ? null : edited.replace(/\sdata-plmail-original="[^"]*"/g, "");
         const attachments = await this.#attachments(true === smime ? null : signer);
         const inline = true === plan.inline && 0 === attachments.length;
         const images = true === plain || null === html
@@ -261,7 +309,7 @@ export default class extends Controller {
         }
 
         if (true === this.isSealing()) {
-            fields["sealed[draft]"] = await sealDraft(this.#ring, { html: html ?? "", text, plain });
+            fields["sealed[draft]"] = await sealDraft(this.#ring, { html: html ?? "", text, plain, ...this.#choices() });
         }
 
         // Encrypted mail leaves no readable body behind. Signed and plain mail
@@ -294,7 +342,7 @@ export default class extends Controller {
             case "partial":
                 return messages.partialBlocked.replace("%emails%", emails);
             case "locked":
-                return messages.locked;
+                return this.#lockedText(messages.locked);
             case "no_own_key":
                 return messages.noOwnKey;
             case "no_own_certificate":
@@ -304,13 +352,24 @@ export default class extends Controller {
         }
     }
 
-    /** explain(), said in the window as well: the reason a send did not go. */
+    /**
+     * Says in the hint why a send did not go, and nowhere else. It was also
+     * put under To, where it marked a recipient as wrong who was not, and
+     * stayed after that recipient had been removed (#841).
+     */
     report(error) {
-        const text = this.explain(error);
+        if ("locked" === error?.message) {
+            this.#stuck = "send";
+            this.#paint();
+        } else {
+            this.#note(this.explain(error), true);
+        }
 
-        this.#note(text, true);
-
-        return text;
+        // The hint sits at the top; an inline reply can be taller than the
+        // pane, with Send pressed at its other end.
+        if (true === this.hasHintTarget) {
+            this.hintTarget.scrollIntoView({ block: "nearest" });
+        }
     }
 
     /**
@@ -344,21 +403,206 @@ export default class extends Controller {
         )));
     }
 
+    /**
+     * A file of a sealed draft, opened again: what compose_controller scales
+     * when the person picks a smaller image size (#502). The smaller copy
+     * goes back up through sealUploads().
+     *
+     * @param {Uint8Array} bytes
+     * @returns {Promise<Uint8Array>}
+     */
+    async openUpload(bytes) {
+        if ("open" !== this.#status) {
+            throw new Error("locked");
+        }
+
+        return openFile(this.#ring, bytes);
+    }
+
     // ── Actions ─────────────────────────────────────────────────────────────
 
-    /** More options → Encrypt: on, then off, then back to deciding by itself. */
+    /**
+     * The hint's button: the dialog again, then on with what was waiting. The
+     * message is not sent by it — that is what Send is for.
+     */
+    async unlock() {
+        if (true === await this.#requireOpen()) {
+            await this.#resume();
+        } else {
+            this.#paint();
+        }
+    }
+
+    /**
+     * The lock, or More options → Encrypt: on, then off, then back to deciding
+     * by itself — and the recipients' panel, to make that stick (#703).
+     */
     toggleEncrypt() {
         this.#mode = "auto" === this.#mode ? (this.#plan().encrypt ? "off" : "on") : ("on" === this.#mode ? "off" : "on");
         this.#paint();
+        this.#keepChoices();
+        this.#openPolicies();
+    }
+
+    /**
+     * One recipient's On / Off / Auto, saved now. The message goes back to
+     * deciding by itself, which with the new answer in #info means it does
+     * what was just chosen; a send that would have gone the other way was
+     * the person's switch, and they have just told us what they want.
+     */
+    async setPolicy(event) {
+        const radio = event.target;
+        const email = radio.closest("[data-policy-row]")?.dataset.policyRow ?? "";
+        const info = this.#info.get(email);
+        const before = info?.encrypt ?? "auto";
+
+        try {
+            const response = await fetch(this.policyUrlValue, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken(), "X-Requested-With": "XMLHttpRequest" },
+                body: JSON.stringify({ email, encrypt: radio.value }),
+            });
+
+            if (false === response.ok) {
+                throw new Error("refused");
+            }
+
+            const answer = await response.json();
+
+            if (undefined !== info) {
+                info.encrypt = answer.encrypt;
+            }
+            this.#mode = "auto";
+            this.#paint();
+            this.#keepChoices();
+        } catch {
+            // Back to what is stored, so the panel never shows a choice that
+            // was not kept.
+            const kept = radio.closest("[data-segmented]")?.querySelector(`input[value="${before}"]`);
+
+            if (kept instanceof HTMLInputElement) {
+                kept.checked = true;
+            }
+            this.#note(this.messagesValue.policyFailed, true);
+        }
+    }
+
+    /** Shut the recipients' panel: a click, a focus or an Escape elsewhere. */
+    closePolicies() {
+        if (null === this.#dropPolicies) {
+            return;
+        }
+
+        this.#dropPolicies();
+        this.#dropPolicies = null;
+        this.policyPanelTarget.hidden = true;
+
+        for (const type of ["click", "focusin", "keydown"]) {
+            document.removeEventListener(type, this.#onPolicyOutside, { capture: true });
+        }
     }
 
     /** More options → Sign. */
     toggleSign() {
         this.#signMode = this.#plan().sign ? "off" : "on";
         this.#paint();
+        this.#keepChoices();
     }
 
     // ── Private ─────────────────────────────────────────────────────────────
+
+    /**
+     * The recipients' panel, filled from what #info knows and lifted over the
+     * lock — over ⋮ when the lock has been folded into that menu. Nothing to
+     * show without recipients, so nothing opens.
+     *
+     * After a refresh: an address typed a moment ago may not have been asked
+     * about yet (#scheduleRefresh waits 300 ms), and without its answer it
+     * would show as having no key.
+     */
+    async #openPolicies() {
+        if (false === this.hasPolicyPanelTarget) {
+            return;
+        }
+
+        this.closePolicies();
+        clearTimeout(this.#timer);
+        await this.#refresh(false);
+
+        const emails = this.#recipients();
+
+        if (0 === emails.length) {
+            return;
+        }
+
+        const anchor = () => visible(this.hasEncryptButtonTarget ? this.encryptButtonTarget : null)
+            ?? visible(this.hasMoreButtonTarget ? this.moreButtonTarget : null);
+
+        this.policyListTarget.replaceChildren(...emails.map((email, index) => this.#policyRow(email, index)));
+        this.policyPanelTarget.hidden = false;
+        this.#dropPolicies = liftAbove(this.policyPanelTarget, anchor);
+
+        // Into the panel: it sits at the end of the window, and with focus
+        // left on the lock the next Tab would close it before a keyboard
+        // could ever reach a switch. Escape hands focus back.
+        this.policyPanelTarget.querySelector("input:checked")?.focus({ preventScroll: true });
+        this.#policyAnchor = anchor;
+
+        // Capture, like ui--dropdown, so a click the target stops on its way
+        // up still closes it. focusin as well: somebody who tabs on to the
+        // subject has looked away just as surely as somebody who clicks it.
+        this.#onPolicyOutside ??= (event) => {
+            if ("keydown" === event.type) {
+                if ("Escape" === event.key) {
+                    // The panel's Escape, not the window's: it would close
+                    // the whole compose window behind it otherwise.
+                    event.stopPropagation();
+
+                    const back = this.#policyAnchor?.();
+
+                    this.closePolicies();
+                    back?.focus({ preventScroll: true });
+                }
+
+                return;
+            }
+
+            if (false === this.policyPanelTarget.contains(event.target)) {
+                this.closePolicies();
+            }
+        };
+
+        for (const type of ["click", "focusin", "keydown"]) {
+            document.addEventListener(type, this.#onPolicyOutside, { capture: true });
+        }
+    }
+
+    /**
+     * One recipient in the panel. An address plMail has no key for gets no
+     * switch: mail to it is unencrypted whatever would be set, and
+     * RecipientPolicies refuses to keep a choice for it.
+     */
+    #policyRow(email, index) {
+        const info = this.#info.get(email) ?? null;
+        const settable = true === info?.own || null !== (info?.key ?? null);
+        const row = (settable ? this.policyRowTarget : this.policyNoKeyTarget).content.firstElementChild.cloneNode(true);
+
+        row.dataset.policyRow = email;
+        row.querySelector("[data-policy-email]").textContent = email;
+
+        if (true === settable) {
+            const group = row.querySelector("[data-segmented]");
+
+            group.setAttribute("aria-label", this.messagesValue.policyLabel.replace("%email%", email));
+
+            for (const radio of group.querySelectorAll("input[type=radio]")) {
+                radio.name = `encrypt-policy-${index}`;
+                radio.checked = radio.value === (info?.encrypt ?? "auto");
+            }
+        }
+
+        return row;
+    }
 
     async #start() {
         try {
@@ -384,10 +628,14 @@ export default class extends Controller {
             return true;
         }
 
+        this.#asking = true;
+
         try {
             this.#status = (await this.#ring.requireOpen()).status;
         } catch {
             this.#status = "broken";
+        } finally {
+            this.#asking = false;
         }
 
         // Said no (or the dialog could not be shown): autosaves in this
@@ -397,10 +645,35 @@ export default class extends Controller {
         return "open" === this.#status;
     }
 
+    /** The keys have just been opened: on with what was waiting for them. */
+    async #resume() {
+        const stuck = this.#stuck;
+
+        this.#stuck = null;
+
+        if (false === this.#ready) {
+            await this.#openSealedDraft();
+        }
+
+        await this.#openSealedQuotes();
+        await this.#refresh(false);
+
+        // Typed while it could not be saved; nothing else would save it before
+        // the next keystroke.
+        if ("save" === stuck || "send" === stuck) {
+            this.dispatch("unlocked");
+        }
+    }
+
     /** The sealed draft, back into the editor. Nothing is saved until it is. */
     async #openSealedDraft() {
         if (false === await this.#requireOpen()) {
-            this.#note(this.messagesValue.lockedDraft, true);
+            this.#stuck = "draft";
+            // Not writable until it is opened: what is typed meanwhile cannot
+            // be saved, and the draft arriving would replace it. Only now, as
+            // toggling it on every open would cost the window its caret.
+            this.#editable(false);
+            this.#paint();
 
             return;
         }
@@ -414,12 +687,21 @@ export default class extends Controller {
 
             const draft = await openDraft(this.#ring, await response.text());
 
+            // What the person chose for this message when they last wrote it,
+            // over the "on" every sealed draft opens with: a draft is sealed
+            // because it was going to be encrypted when it was saved, which
+            // says nothing about Encrypt switched off since (#703).
+            this.#mode = draft.encrypt ?? this.#mode;
+            this.#signMode = draft.sign ?? this.#signMode;
             this.#textInput().value = draft.text;
             this.#htmlInput().value = draft.html;
             this.#editor().innerHTML = await this.#clean(draft.html);
             this.#ready = true;
+            this.#editable(true);
         } catch {
-            this.#note(this.messagesValue.failedDraft, true);
+            this.#stuck = "failedDraft";
+            this.#editable(false);
+            this.#paint();
         }
     }
 
@@ -472,6 +754,28 @@ export default class extends Controller {
 
         input.value = `${match[1]}${subject}`;
         input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    /**
+     * The Encrypt and Sign choices, kept inside the sealed draft so the
+     * window that opens it again starts from them (#703). Only there: a
+     * draft that is not sealed has nowhere private to keep them, and opens
+     * deciding by itself again.
+     */
+    #choices() {
+        return { encrypt: this.#mode, sign: this.#signMode };
+    }
+
+    /**
+     * A switch flipped in a sealed draft is a change to that draft: without a
+     * save, closing the window right after left the old choice inside it,
+     * and the draft came back encrypted. The form's input event is what
+     * compose--compose autosaves on.
+     */
+    #keepChoices() {
+        if (true === this.#sealed) {
+            this.element.querySelector("form")?.dispatchEvent(new Event("input", { bubbles: true }));
+        }
     }
 
     #scheduleRefresh() {
@@ -589,14 +893,23 @@ export default class extends Controller {
             this.indicatorTarget.hidden = false === plan.encrypt;
         }
 
-        if (true === this.hasHintTarget) {
-            const text = 0 < plan.partial.length && null === plan.blocked
-                ? messages.partial.replace("%emails%", plan.partial.join(", "))
-                : (null !== plan.blocked ? this.explain(Object.assign(new Error(plan.blocked.reason), { emails: plan.blocked.emails })) : "");
+        // Encryption switched off, or no recipient left that needs it: what
+        // was waiting for the keys no longer is.
+        if (("save" === this.#stuck && false === this.isSealing())
+            || ("send" === this.#stuck && null === plan.kind && false === this.isSealing())) {
+            this.#stuck = null;
+        }
 
-            this.hintTarget.textContent = text;
-            this.hintTarget.hidden = "" === text;
-            this.hintTarget.classList.toggle("text-danger", null !== plan.blocked);
+        if ("failedDraft" === this.#stuck) {
+            this.#note(messages.failedDraft, true);
+        } else if ("draft" === this.#stuck) {
+            this.#note(this.#lockedText(messages.lockedDraft), true, true);
+        } else if (null !== plan.blocked) {
+            this.#note(this.explain(Object.assign(new Error(plan.blocked.reason), { emails: plan.blocked.emails })), true);
+        } else if (null !== this.#stuck) {
+            this.#note(this.#lockedText("send" === this.#stuck ? messages.locked : messages.lockedNotSaved), true, true);
+        } else {
+            this.#note(0 < plan.partial.length ? messages.partial.replace("%emails%", plan.partial.join(", ")) : "", false);
         }
 
         this.encryptToggleTargets.forEach((button) => button.setAttribute("aria-checked", String(plan.encrypt)));
@@ -640,12 +953,39 @@ export default class extends Controller {
         }
     }
 
-    #note(text, problem) {
-        if (true === this.hasHintTarget) {
-            this.hintTarget.textContent = text;
-            this.hintTarget.hidden = false;
-            this.hintTarget.classList.toggle("text-danger", true === problem);
+    /** The hint; empty hides it. `locked` offers the way to open the keys. */
+    #note(text, problem, locked = false) {
+        if (false === this.hasHintTarget) {
+            return;
         }
+
+        // Only when it differs: the hint is a live region, and rewriting it on
+        // every repaint would have it read out again.
+        if (text !== this.hintTextTarget.textContent) {
+            this.hintTextTarget.textContent = text;
+        }
+
+        this.hintTarget.hidden = "" === text;
+        // Both, because the stylesheet decides which of two colours wins, not
+        // the order they were added in — and it chose the muted one.
+        this.hintTarget.classList.toggle("text-danger", true === problem);
+        this.hintTarget.classList.toggle("text-ink-muted", true !== problem);
+
+        // A password can open keys that are locked. For any other state —
+        // none set up, none that can be opened — the dialog has nothing to
+        // ask, and Settings → Encryption is where that is put right.
+        this.unlockButtonTarget.hidden = false === locked || "locked" !== this.#status;
+        this.settingsLinkTarget.hidden = false === locked || "locked" === this.#status;
+    }
+
+    /** `text`, unless the keys are shut for a reason unlocking cannot change. */
+    #lockedText(text) {
+        return "locked" === this.#status || "open" === this.#status ? text : this.messagesValue.unopenable;
+    }
+
+    #editable(editable) {
+        this.#editor().setAttribute("contenteditable", String(editable));
+        this.#textInput().readOnly = false === editable;
     }
 
     /** Every address on the message, or only those in the named rows. */

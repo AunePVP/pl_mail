@@ -1,4 +1,4 @@
-<!-- translated-from: internals/mail-ingest.md sha1:1927bac8825b9243d8259ebb3392b88707813017 -->
+<!-- translated-from: internals/mail-ingest.md sha1:491bc2b31577b8ab00734fab9661e701191b07df -->
 # Mail-Ingest
 
 Vom Anbieter in die Datenbank: wie aus Bytes eine Zeile `Message` wird, was mit ihr geschieht,
@@ -30,6 +30,15 @@ Nachricht versucht, sich in eine davon aufzulösen. `MessageSyncer` holt in Stap
 reicht die rohen RFC822-Bytes weiter, weil jede Nachricht als Ganzes geholt (`BODY.PEEK[]`) und
 aus diesen Bytes geparst wird — deshalb ist IMAP der einzige Weg, auf dem das Original gratis
 gespeichert wird.
+
+**Ein Parser für jede Nachricht, die als Bytes ankommt.** IMAP, POP3, JMAP `Email/import`, die
+Entschlüsselung und die Backfills, die ein gespeichertes Original neu lesen, gehen alle durch
+`MessageParser`, der zbateson/mail-mime-parser kapselt und plMails eigene `ParsedMessage`
+zurückgibt. Zwei Regeln darin sind plMails und nicht die der Bibliothek: Ein Body wird von
+`CharsetHelper` aus seinen Bytes umgewandelt statt nach dem Zeichensatz, den sein Teil angibt, weil
+diese Angabe oft falsch ist, und ein namenloser Textteil, der als Anhang markiert ist, in einer
+Nachricht ohne Body dieses Typs wird als Body gelesen. Bis #82 war das webklex/php-imap, und jeder
+seiner Parse-Fehler hatte in der Synchronisierung eine eigene Korrektur.
 
 **Gmail hat überhaupt keine `Mailbox`-Zeilen.** `GmailApiSyncer` plant die Arbeit direkt auf dem
 Konto und fächert `SyncGmailMessageBatchMessage`-Jobs zu je 100 Ids auf, während er mit der
@@ -88,6 +97,11 @@ die Vorgeschichte gehört `App\Service\Mail\MailImporter`, auf der Warteschlange
   entsteht, indem der Server gefragt wird, welche UIDs unterhalb der Marke existieren, und die
   schon gespeicherten herausgenommen werden — eine Nachricht, die da ist, wird nie zweimal
   abgerufen.
+- **Derselbe Import holt Mail unterhalb der Marke zurück.** Der Durchlauf eines Ordners kennt
+  jede UID, die der Server auflistet, und `ImapMailRecovery` merkt sich die unterhalb von
+  `lastSeenUid`, die nicht gespeichert sind. Fehlt eine in zwei Durchläufen, wird der Import für
+  genau diese UIDs noch einmal geöffnet. Hier endgültig gelöschte Mail, als `\Deleted` markierte
+  Mail und UIDs, nach denen schon einmal gefragt wurde, bleiben außen vor.
 - **Ordner kommen in der Reihenfolge, die jemand sich wünschen würde:** Posteingang, Gesendet,
   Entwürfe, eigene Ordner, das Archiv und zuletzt Spam und Papierkorb.
   `MailboxSpecialUse::importRank()` ist die Regel.
@@ -109,14 +123,25 @@ die Vorgeschichte gehört `App\Service\Mail\MailImporter`, auf der Warteschlange
   trifft, wird zurückgestellt und läuft, wenn die Minute des Kontos vorbei ist.
 - **Eine Gmail-Nachricht gehört zu dem Postfach, in dem sie liegt.** Der Stapel-Handler gibt
   eine Nachricht nur dann einem anderen verbundenen Konto, wenn dieses den besseren Anspruch
-  hat (Gmailify: ein Geschwisterkonto, das in ihren Headern genannt ist); alles andere im
+  hat (Gmailify: ein Konto, dessen Besitzerin gesagt hat, dass dieses Gmail-Konto seine Mail
+  abholt, `Account::$gmailCollectedBy`, und das in ihren Headern genannt ist); alles andere im
   Postfach gehört dem Gmail-Konto, auch von einer „Senden als“-Adresse verschickte Mail, von
   einer hier nicht verbundenen Adresse weitergeleitete Mail und Gmail-Entwürfe, die als
   Entwürfe ankommen. Die Auflistung fragt auch nach Spam und Papierkorb (`includeSpamTrash`),
   die `messages.list` sonst auslässt und `messagesTotal` mitzählt.
 - **Eine Gmail-Nachricht, die angesehen und nicht gespeichert wird, wird notiert.** Der
   Stapel-Handler lehnt einen Chat ab — die einzige Art, für die es keinen Platz gibt — und
-  kann eine Nachricht nicht speichern, die Gmail auflistet und mit 404 beantwortet. Jede
+  kann eine Nachricht nicht speichern, die Gmail auflistet und mit 404 beantwortet, und auch
+  keine, die die Datenbank ablehnt. Ein Stapel, dessen Flush abgelehnt wird, kommt als
+  Einzelstapel zurück in die Warteschlange, und die Nachricht, die auch allein abgelehnt wird,
+  wird als nicht speicherbar notiert, mit dem Fehler im Log: Eine Nachricht, die nicht passt,
+  hält nicht mehr jede Stunde ihre 49 Nachbarn auf. Nur 404 und 410 gelten als Auskunft, dass
+  eine Nachricht weg ist. Ein 401 betrifft die Anmeldung: Das Zugriffstoken wird einmal ersetzt
+  und die Nachrichten werden erneut abgefragt; wird auch das abgelehnt, schlägt der Job fehl und
+  nichts wird notiert, ebenso bei einem 403, das nur ein erneutes Verbinden behebt. Eine
+  Kontingent-Ablehnung, jeder 5xx und ein fehlender Teil kommen zurück in die Warteschlange.
+  Jeder andere Status und eine Antwort, die sich nicht lesen lässt, wird über zweieinhalb Stunden
+  fünfmal abgefragt, bevor sie notiert wird, mit dem Status. Jede
   bekommt eine Zeile in
   `gmail_skipped_message` (`App\Entity\Mail\GmailSkippedMessage`) mit dem Grund, ihren Labels
   und ihren Adress-Headern. Die Auflistung behandelt eine notierte id wie eine gespeicherte, die
@@ -163,7 +188,7 @@ sind, und alles, was auf neue Mail reagieren wollte, musste in alle drei verdrah
 
 Die Vorbedingung steht im Docblock und ist nicht verhandelbar: **Der Aufrufer hat jede Nachricht
 bereits persistiert und geflusht.** Ids müssen existieren, bevor die Konversationsbildung sie
-abfragt, und `MailRuleEngine` matcht in SQL gegen `search_vector`, eine generierte Spalte — eine
+abfragt, und `MailRuleEngine` matcht in SQL gegen `search_vector`, das ein Trigger beim Schreiben der Zeile baut — eine
 Nachricht, die die Datenbank nicht erreicht hat, ist für die eigenen Regeln der Nutzerin
 unsichtbar.
 
@@ -390,7 +415,7 @@ einer Antwort auf das, was sie beantwortet, also hing das Ergebnis allein von de
 Synchronisation ab. Ordner werden nacheinander synchronisiert, und Antworten im INBOX kommen
 regelmäßig vor der Nachricht aus Sent Items an, auf die sie antworten; sie fanden nichts, legten
 eigene Konversationen an und blieben dort (#172). Nach Stufe 2 und 3 fragt `adoptReplies()`
-`MessageRepository::findRepliesToForAccount()` nach jeder Nachricht des Kontos, deren
+`MessageThreadingRepository::findRepliesToForAccount()` nach jeder Nachricht des Kontos, deren
 `in_reply_to` oder `thread_references` diese Message-ID nennt, und `ThreadMerger` faltet jede
 ihrer Konversationen in diese hier. Ein GIN-Ausdrucksindex, `idx_message_referenced_ids`, hält
 diese Abfrage davon ab, pro Nachricht das ganze Postfach zu durchsuchen. Stufe 1 überspringt das:
@@ -429,8 +454,11 @@ Die Kaskade, der Reihe nach, und die Reihenfolge ist tragend:
 3. **Foren vor Werbung.** Diskussionslisten tragen ebenfalls `List-Unsubscribe`, Werbung zuerst
    zu prüfen würde also jede Mailingliste als Marketing einsortieren.
 4. **Soziale Netzwerke über die Absenderdomain**, aus einer kleinen, signalstarken Liste
-   `SOCIAL_DOMAINS`.
-5. **Updates**, dann Allgemein als Vorgabe.
+   `SOCIAL_DOMAINS`, und ebenfalls vor Werbung: Die Versandplattform eines sozialen Netzwerks
+   hängt `List-Unsubscribe` an jede Benachrichtigung, mit Werbung zuerst würde die Domainliste
+   also nie greifen.
+5. **Werbung**, über `List-Unsubscribe`, `X-CSA-Complaints` oder `Precedence: bulk`.
+6. **Updates**, dann Allgemein als Vorgabe.
 
 `explain()` liefert dieselbe Entscheidung samt der Stufe, die sie getroffen hat, und dem
 Signal, auf das sie angesprungen ist — auf Anfrage neu berechnet statt gespeichert. Weil nur
@@ -630,13 +658,35 @@ Deshalb kündigt `PostIngestPipeline` Konversationen in einem zweiten Durchgang 
 ihrer Schleife, und deshalb nimmt `MailChangeRecorder::emailChanged()` überhaupt eine nullbare
 Konversation entgegen.
 
-**`search_vector` ist eine generierte Spalte, und kein PHP liest sie.** Sie ist rein deshalb als
-`insertable: false, updatable: false` gemappt, damit sie im Schema bleibt;
+**`search_vector` pflegt ein Trigger, und kein PHP liest es.** `plmail_message_search_vector()`
+baut es beim INSERT und bei einem UPDATE der Spalten, die es liest. Früher war es eine generierte
+Spalte, und den Ausdruck einer generierten Spalte zu ändern hat die ganze Tabelle innerhalb der
+Migration neu geschrieben; deshalb hat Version20261105120000 daraus eine schlichte Spalte gemacht.
+Sie ist rein deshalb als `insertable: false, updatable: false` gemappt, damit sie im Schema bleibt;
 `idx_message_search_vector` ist als schlichter Index deklariert und wird von der Migration
 `USING gin` gebaut, weil Doctrines Vergleicher einen Index an Name und Spalten erkennt und die
 Methode nie ansieht. Ohne die Deklaration will jeder Schema-Diff den Index löschen —
 und der gelöschte Index macht aus der Suche einen sequenziellen Scan, ohne dass irgendetwas
 fehlschlägt.
+
+**Ein `search_vector` von NULL heißt „noch nicht indexiert“, und der Trigger lässt es bei NULL.**
+Nach dem Umbau der Spalte war jede Zeile NULL. `SearchIndexRebuilder` füllt sie, die neuesten
+zuerst, jede Minute aus `app:search:index-pending` oder alle auf einmal aus
+`app:backfill html-body-text`. Es setzt die Spalte auf einen leeren Vektor, und das sagt dem
+Trigger, dass er sie bauen soll. Bei jedem anderen UPDATE bleibt eine NULL-Zeile NULL: Ein
+Vektor, den eine Flag-Änderung baut, entstünde vor dem `body_html_text` der Zeile und nähme sie
+für immer von der Liste des Neuaufbaus. Bis eine Zeile dran ist, findet die Volltextsuche sie
+nicht; der Teilstring-Durchlauf schon.
+
+**`body_text` ist der Klartextteil, den der Absender geschickt hat, und eine reine HTML-Nachricht
+hat keinen.** Die Suche liest an seiner Stelle `body_html_text`: die Wörter des HTML-Bodys
+(`ReadableBody::htmlWordsOf()`), nur dort gespeichert, wo `body_text` sie nicht enthält, und von
+`Message::deriveBodyHtmlText()` bei jedem Flush gefüllt, der einen Body geändert hat.
+`search_vector`, der Teilstring-Durchlauf, der JMAP-Filter `body` und die Snippets lesen ihn alle.
+`body_text` stattdessen zu füllen hätte dem Antwortzitat, dem Textteil von JMAP und der Reparatur
+falsch abgelegter Bodys einen Teil vorgegaukelt, den der Absender nie geschrieben hat. Code, der
+Mail einem Modell gibt, liest `ReadableBody::of()`, nicht `bodyText`. Mail von vor der Spalte
+bekommt ihn aus demselben Neuaufbau (#477).
 
 **Das Label `Archive` ist Ortsbuchführung, kein Zustand.** „Archiviert" heißt im Domänenmodell
 „trägt kein Posteingang-Label"; das Label `Archive` gibt es, damit die Ortslabel-Invariante auch

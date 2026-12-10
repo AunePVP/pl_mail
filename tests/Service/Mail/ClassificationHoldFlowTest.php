@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Service\Mail;
 
 use App\Domain\DTO\Mail\IngestedMessage;
+use App\Domain\Enum\Mail\ArrivalPlace;
 use App\Domain\Enum\Mail\CategorySource;
 use App\Domain\Enum\Mail\LabelRole;
 use App\Domain\Enum\Mail\MessageCategory;
@@ -20,26 +21,32 @@ use App\Infrastructure\Messaging\Message\ExtractInsightsMessage;
 use App\Infrastructure\Messaging\Message\ProcessReadReceiptsMessage;
 use App\Infrastructure\Messaging\Message\ProposeEventsMessage;
 use App\Infrastructure\Messaging\Message\ReleaseHeldMailMessage;
-use App\Repository\Ai\AiSettingsRepository;
-use App\Repository\Mail\ContactRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Jmap\State\StateManager;
+use App\Repository\Ai\AiSettings\AiSettingsRepository;
+use App\Repository\Mail\Contact\ContactRepository;
+use App\Repository\Mail\MessageThread\MessageThreadBadgeRepository;
+use App\Repository\Mail\MessageThread\MessageThreadCategoryRepository;
+use App\Repository\Mail\MessageThread\MessageThreadRepository;
+use App\Repository\Mail\Message\MessageAiRepository;
+use App\Repository\Mail\Message\MessageRepository;
 use App\Service\Ai\AiAssistant;
 use App\Service\Ai\AiCallRecorder;
 use App\Service\Ai\AiPermissions;
 use App\Service\Ai\LiveMailPriority;
-use App\Service\Ai\PromptLibrary;
-use App\Service\Mail\MessageCategorizer;
 use App\Service\Ai\OllamaClient;
 use App\Service\Ai\OpenAiClient;
+use App\Service\Ai\PromptLibrary;
 use App\Service\Label\LabelResolver;
 use App\Service\Mail\HeldMailReleaser;
+use App\Service\Mail\MessageCategorizer;
 use App\Service\Mail\PostIngestPipeline;
+use App\Service\Mail\SyncNotifier;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
-use Psr\Log\NullLogger;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\NullLogger;
+use App\Tests\Support\Mercure\RecordingHub;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -71,6 +78,9 @@ final class ClassificationHoldFlowTest extends KernelTestCase
     private Account $account;
     private Mailbox $mailbox;
 
+    /** What the handlers built by hand here publish. */
+    private RecordingHub $hub;
+
     protected function setUp(): void
     {
         self::bootKernel();
@@ -81,6 +91,8 @@ final class ClassificationHoldFlowTest extends KernelTestCase
 
         // Never committed, so the suite leaves nothing behind.
         $this->connection->beginTransaction();
+
+        $this->hub = new RecordingHub();
 
         $this->seed();
     }
@@ -248,6 +260,59 @@ final class ClassificationHoldFlowTest extends KernelTestCase
     }
 
     /**
+     * Held mail is announced once, when the hold ends, under the tab it ended
+     * in (#369). On arrival its tab is not known, so it falls under no switch;
+     * announcing it then as Primary would tell a Primary-only reader about a
+     * promotion, and announcing it twice would ring every phone twice.
+     */
+    public function testHeldMailIsAnnouncedWhenItIsReleasedUnderItsTab(): void
+    {
+        $this->assistantSorts();
+        $this->importFinished();
+
+        $state = self::getContainer()->get(StateManager::class);
+        $state->drainArrivals();
+
+        $message = $this->inboxMessage('fresh', '-1 minute');
+        $this->ingest($message);
+
+        self::assertTrue($message->isCategoryHeld());
+        self::assertSame([], $state->drainArrivals(), 'its tab is not known yet');
+
+        $message->category = MessageCategory::Updates;
+        $this->em->flush();
+
+        self::getContainer()->get(HeldMailReleaser::class)->release([$message]);
+
+        self::assertSame(
+            [(int) $message->account->id => ['category:updates']],
+            $state->drainArrivals(),
+            'presence: announced now, with the tab it ended in',
+        );
+    }
+
+    /** Mail the reader has meanwhile read is no news when its hold ends. */
+    public function testHeldMailThatWasReadMeanwhileIsNoNewsOnRelease(): void
+    {
+        $this->assistantSorts();
+        $this->importFinished();
+
+        $state = self::getContainer()->get(StateManager::class);
+
+        $message = $this->inboxMessage('fresh', '-1 minute');
+        $this->ingest($message);
+
+        $message->seenAt = new DateTimeImmutable();
+        $this->em->flush();
+
+        $state->drainArrivals();
+
+        self::getContainer()->get(HeldMailReleaser::class)->release([$message]);
+
+        self::assertSame([], $state->drainArrivals());
+    }
+
+    /**
      * The sidebar's Inbox row and the category tabs light up for the same
      * arrival at the same moment (#371).
      *
@@ -270,17 +335,19 @@ final class ClassificationHoldFlowTest extends KernelTestCase
         self::assertTrue($message->isCategoryHeld());
 
         $threads = self::getContainer()->get(MessageThreadRepository::class);
+
+        $messageThreadBadgeRepository = self::getContainer()->get(MessageThreadBadgeRepository::class);
         $now     = new DateTimeImmutable('+1 second');
         $inbox   = LabelRole::Inbox->value;
 
         // A held thread still comes back from the grouped count, under '':
         // its NULL category folded to a key no tab has. Nothing else may.
-        $tabs = $threads->countNewByCategoryForUnifiedInbox($this->user, $now);
+        $tabs = $messageThreadBadgeRepository->countNewByCategoryForUnifiedInbox($this->user, $now);
         unset($tabs['']);
 
         self::assertSame([], $tabs, 'held mail is in no tab');
-        self::assertSame(0, $threads->countNewPerRole($this->user, $now)[$inbox] ?? 0, 'so the Inbox dot waits too');
-        self::assertSame(0, $threads->countUnreadPerRole($this->user)[$inbox] ?? 0, 'and so does the Inbox badge');
+        self::assertSame(0, $messageThreadBadgeRepository->countNewPerRole($this->user, $now)[$inbox] ?? 0, 'so the Inbox dot waits too');
+        self::assertSame(0, $messageThreadBadgeRepository->countUnreadPerRole($this->user)[$inbox] ?? 0, 'and so does the Inbox badge');
 
         self::getContainer()->get(HeldMailReleaser::class)->release([$message]);
         $this->em->refresh($message->thread);
@@ -288,9 +355,9 @@ final class ClassificationHoldFlowTest extends KernelTestCase
         // Keyed by the tab the release filed it in, whichever the rules chose.
         $tab = (string) $message->thread->category?->value;
 
-        self::assertSame(1, $threads->countNewByCategoryForUnifiedInbox($this->user, $now)[$tab] ?? 0);
-        self::assertSame(1, $threads->countNewPerRole($this->user, $now)[$inbox] ?? 0);
-        self::assertSame(1, $threads->countUnreadPerRole($this->user)[$inbox] ?? 0);
+        self::assertSame(1, $messageThreadBadgeRepository->countNewByCategoryForUnifiedInbox($this->user, $now)[$tab] ?? 0);
+        self::assertSame(1, $messageThreadBadgeRepository->countNewPerRole($this->user, $now)[$inbox] ?? 0);
+        self::assertSame(1, $messageThreadBadgeRepository->countUnreadPerRole($this->user)[$inbox] ?? 0);
     }
 
     public function testMailHeldTooLongIsFoundByTheSweep(): void
@@ -303,9 +370,11 @@ final class ClassificationHoldFlowTest extends KernelTestCase
 
         $repository = self::getContainer()->get(MessageRepository::class);
 
-        self::assertSame([], $repository->findHeldBefore(new DateTimeImmutable('-1 hour')));
+        $messageAiRepository = self::getContainer()->get(MessageAiRepository::class);
 
-        $found = $repository->findHeldBefore(new DateTimeImmutable('+1 minute'));
+        self::assertSame([], $messageAiRepository->findHeldBefore(new DateTimeImmutable('-1 hour')));
+
+        $found = $messageAiRepository->findHeldBefore(new DateTimeImmutable('+1 minute'));
 
         self::assertCount(1, $found);
         self::assertSame($message->id, $found[0]->id);
@@ -420,8 +489,8 @@ final class ClassificationHoldFlowTest extends KernelTestCase
 
         $this->em->flush();
 
-        $repository = self::getContainer()->get(MessageRepository::class);
-        $stats      = $repository->holdDelayStats(new DateTimeImmutable('-1 hour'));
+        $messageAiRepository = self::getContainer()->get(MessageAiRepository::class);
+        $stats               = $messageAiRepository->holdDelayStats(new DateTimeImmutable('-1 hour'));
 
         self::assertSame(2, $stats['held']);
         self::assertSame(1, $stats['timedOut']);
@@ -430,7 +499,7 @@ final class ClassificationHoldFlowTest extends KernelTestCase
 
         self::assertSame(
             ['held' => 0, 'timedOut' => 0, 'median' => null, 'p95' => null, 'max' => null],
-            $repository->holdDelayStats(new DateTimeImmutable('+1 hour')),
+            $messageAiRepository->holdDelayStats(new DateTimeImmutable('+1 hour')),
             'no data is null, not zero: a median of zero would read as instant',
         );
     }
@@ -467,6 +536,61 @@ final class ClassificationHoldFlowTest extends KernelTestCase
         self::assertSame(MessageCategory::Promotions, $message->thread->category);
         // To the second: the column keeps no fraction, and the handler re-reads the row.
         self::assertSame($releasedAt?->getTimestamp(), $message->categoryReleasedAt?->getTimestamp());
+    }
+
+    /**
+     * Mail that was never held is shown in the rules' tab when it arrives, and
+     * the assistant's answer can move it afterwards. That move was recorded
+     * for the change log and the badges, but no sync event went out, and an
+     * open list re-reads itself only on one — so the tab said "1" over a list
+     * without the mail until somebody clicked it (#807).
+     */
+    public function testAMoveOfMailThatWasNeverHeldTellsOpenListsToLookAgain(): void
+    {
+        $this->assistantSorts(hold: false);
+        $this->importFinished();
+
+        $message = $this->message('fresh', '-1 minute');
+        $this->ingest($message);
+
+        $this->em->refresh($message->thread);
+        self::assertSame(MessageCategory::Primary, $message->thread->category);
+
+        $this->handlerWithAModelThatSays('promotions')(new ClassifyMailMessage([(int) $message->id]));
+
+        $this->em->refresh($message->thread);
+        self::assertSame(MessageCategory::Promotions, $message->thread->category);
+        self::assertSame([(int) $this->account->id], $this->accountsSynced());
+    }
+
+    /** An answer that leaves the mail where it was moves nothing, and says nothing. */
+    public function testAnAnswerThatAgreesWithTheRulesAnnouncesNothing(): void
+    {
+        $this->assistantSorts(hold: false);
+        $this->importFinished();
+
+        $message = $this->message('fresh', '-1 minute');
+        $this->ingest($message);
+
+        $this->handlerWithAModelThatSays('primary')(new ClassifyMailMessage([(int) $message->id]));
+
+        self::assertSame([], $this->accountsSynced());
+    }
+
+    /** @return list<int> the accounts an account.synced went out for */
+    private function accountsSynced(): array
+    {
+        $ids = [];
+
+        foreach ($this->hub->updates as $update) {
+            $data = json_decode($update->getData(), true, flags: JSON_THROW_ON_ERROR);
+
+            if ('account.synced' === ($data['type'] ?? null)) {
+                $ids[] = (int) $data['accountId'];
+            }
+        }
+
+        return $ids;
     }
 
     public function testNothingIsHeldWhenAnAdministratorSwitchedHoldingOff(): void
@@ -529,7 +653,7 @@ final class ClassificationHoldFlowTest extends KernelTestCase
     /** @return list<int> what the catch-up sweep would offer this person */
     private function unclassified(): array
     {
-        return self::getContainer()->get(MessageRepository::class)->unclassifiedIdsForUser((int) $this->user->id, 100);
+        return self::getContainer()->get(MessageAiRepository::class)->unclassifiedIdsForUser((int) $this->user->id, 100);
     }
 
     private function handlerAround(MockResponse $response): ClassifyMailHandler
@@ -549,7 +673,7 @@ final class ClassificationHoldFlowTest extends KernelTestCase
 
         return new ClassifyMailHandler(
             $container->get(MessageRepository::class),
-            $container->get(MessageThreadRepository::class),
+            self::getContainer()->get(MessageThreadCategoryRepository::class),
             $container->get(ContactRepository::class),
             $container->get(MessageCategorizer::class),
             $assistant,
@@ -560,6 +684,7 @@ final class ClassificationHoldFlowTest extends KernelTestCase
             $this->em,
             new NullLogger(),
             $container->get(\App\Jmap\State\StateManager::class),
+            new SyncNotifier($this->hub, new NullLogger()),
         );
     }
 
@@ -631,6 +756,17 @@ final class ClassificationHoldFlowTest extends KernelTestCase
         $this->em->flush();
     }
 
+    /** An Inbox arrival, the kind a hold applies to. */
+    private function inboxMessage(string $slug, string $received): Message
+    {
+        $message = $this->message($slug, $received);
+        $message->arrivedIn = ArrivalPlace::Inbox;
+        $message->addLabel(self::getContainer()->get(LabelResolver::class)->systemLabel(LabelRole::Inbox, $this->account));
+        $this->em->flush();
+
+        return $message;
+    }
+
     /** Persisted and flushed, which is the pipeline's stated precondition. */
     private function message(string $slug, string $received): Message
     {
@@ -672,7 +808,7 @@ final class ClassificationHoldFlowTest extends KernelTestCase
         $this->account->smtpEncryption = 'starttls';
         $this->account->password = 'x';
         $this->account->authType = 'password';
-        $this->account->isActive = true;
+        $this->account->mailEnabled = true;
         $this->em->persist($this->account);
 
         $this->mailbox = new Mailbox();

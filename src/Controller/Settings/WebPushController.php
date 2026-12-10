@@ -10,7 +10,10 @@ use App\Entity\User\PushSubscription;
 use App\Entity\User\User;
 use App\Jmap\Push\PushEndpointPolicy;
 use App\Jmap\Push\WebPushSender;
-use App\Repository\User\PushSubscriptionRepository;
+use App\Repository\User\PushSubscription\PushSubscriptionRepository;
+use App\Service\Mail\NotifyScopes;
+use App\Service\Push\NewMailNotice;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -37,6 +40,9 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 final class WebPushController extends AbstractController
 {
     use ChecksCsrf;
+
+    /** See inboxState(). */
+    private const int SKIP_READ_DELAY_SECONDS = 20;
 
     public function __construct(
         private readonly PushSubscriptionRepository $subscriptions,
@@ -204,6 +210,58 @@ final class WebPushController extends AbstractController
             'configured' => $this->sender->isConfigured(),
             'registered' => null !== $subscription,
             'verified' => null !== $subscription && $subscription->verified,
+        ]);
+    }
+
+    /**
+     * What the service worker asks before it shows "New mail": is the mail it
+     * was woken for still unread, and does this user want that checked at all.
+     *
+     * Asked by the worker rather than answered by the push because the push
+     * is content-free and cannot be recalled (see User::$notifySkipsRead).
+     * Always answers, setting on or off, so the worker needs no second request
+     * to learn the setting; with it off the worker shows the notification at
+     * once, as it always did. $delay is how long a worker that is asked to skip
+     * read mail waits before asking again, so that mail opened on a phone
+     * straight away never notifies; it lives here so the number can change
+     * without a new service worker reaching every browser.
+     *
+     * "The mail it was woken for" is recent unread mail under one of this
+     * user's switches (NotifyScopes::recentUnread()), not the Inbox's unread
+     * count: last week's unread newsletters, in a tab nobody asked to hear
+     * about, would otherwise keep every notification alive.
+     *
+     * And, for somebody who asked for it (User::$notifyShowsContent, #760),
+     * what the notification says about that mail: $notice, the sender and the
+     * subject as finished strings in the reader's language, or null, and the
+     * worker then says "New mail". Answered here rather than carried by the
+     * push for the same reason: the push stays content-free. See NewMailNotice.
+     *
+     * $newest is when the newest of that mail was stored (a Unix time), and
+     * `?since=` takes it back: the worker's second ask, after the wait, is
+     * about the mail of its first answer and anything newer, never an older
+     * unread letter. Without it, mail read on the phone during the wait was
+     * stood in for by any unread letter of the last minutes, and with
+     * "Show sender and subject" on the notification even named that letter
+     * as if it had just come. A worker from before this sends no `since` and
+     * gets the old answer.
+     */
+    #[Route('/inbox-state', name: 'inbox_state', methods: ['GET'])]
+    public function inboxState(Request $request, NotifyScopes $notifyScopes, NewMailNotice $notices): JsonResponse
+    {
+        /** @var User $user */
+        $user   = $this->getUser();
+        $since  = $request->query->getInt('since');
+        $recent = true === $user->notifySkipsRead || true === $user->notifyShowsContent
+            ? $notifyScopes->recentUnread($user, notBefore: $since > 0 ? (new DateTimeImmutable())->setTimestamp($since) : null)
+            : [];
+
+        return $this->json([
+            'skipRead'  => $user->notifySkipsRead,
+            'hasUnread' => true === $user->notifySkipsRead && [] !== $recent,
+            'delay'     => self::SKIP_READ_DELAY_SECONDS,
+            'newest'    => [] === $recent ? null : $recent[0]->createdAt->getTimestamp(),
+            'notice'    => true === $user->notifyShowsContent ? $notices->for($recent) : null,
         ]);
     }
 

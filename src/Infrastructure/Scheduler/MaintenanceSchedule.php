@@ -62,6 +62,18 @@ final class MaintenanceSchedule implements ScheduleProviderInterface
                 // when nothing is due — which is almost always.
                 RecurringMessage::cron('* * * * *', new RunCommandMessage('app:mail:wake-snoozed')),
 
+                // Pins that ran out (#654). The lists already stop showing them
+                // at the top when they end; this tells JMAP clients. Every
+                // fifteen minutes: pins are set in days, and an app hearing a
+                // few minutes late costs nothing.
+                RecurringMessage::cron('*/15 * * * *', new RunCommandMessage('app:mail:unpin-ended')),
+
+                // The search index rebuild after an update that changed how
+                // search_vector is built (#477): a twenty-second pass, newest
+                // mail first, until no message is waiting. Then one probe of an
+                // empty partial index. See IndexPendingSearchCommand.
+                RecurringMessage::cron('* * * * *', new RunCommandMessage('app:search:index-pending')),
+
                 // The backstop for mail held out of the tabs for the assistant.
                 // Two things release it sooner and both live on the live
                 // worker; this is what releases it if that worker is not
@@ -85,6 +97,11 @@ final class MaintenanceSchedule implements ScheduleProviderInterface
                 // sweep above; they share one worker, and a full calendar read
                 // should not hold up mail.
                 RecurringMessage::cron('7-59/15 * * * *', new RunCommandMessage('app:calendar:sync --stale')),
+
+                // Task lists keep their own tokens, and so their own sweep. Off
+                // the calendar's minute, as that one is off the mail's: they
+                // share a worker, and a full read should not wait behind another.
+                RecurringMessage::cron('13-59/15 * * * *', new RunCommandMessage('app:tasks:sync --stale')),
 
                 // The same polling for CardDAV address books, which have no
                 // push mechanism at all. Offset again, off both sweeps above,
@@ -117,6 +134,9 @@ final class MaintenanceSchedule implements ScheduleProviderInterface
                 // Cheap when nothing is due: the candidate query is bounded on
                 // starts_at and asks for a jsonb key most events do not have.
                 RecurringMessage::cron('* * * * *', new RunCommandMessage('app:calendar:alerts')),
+
+                // The same bound on lateness, for the same one indexed query.
+                RecurringMessage::cron('* * * * *', new RunCommandMessage('app:tasks:alerts')),
 
                 // The sweep two docblocks already claimed was running. An
                 // event's occurrences are drawn when it is saved and the window
@@ -218,6 +238,12 @@ final class MaintenanceSchedule implements ScheduleProviderInterface
                 // One check is a handful of small requests; each new build is
                 // announced once, however often it is found.
                 RecurringMessage::cron('37 * * * *', new RunCommandMessage('app:updates:check')),
+
+                // Sender pictures (#639): re-ask about stale answers, forget
+                // senders gone quiet, delete files nothing names. Daily, at
+                // twenty to five, clear of the push renewal and the prunes. A
+                // run with lookups off still prunes; see the command.
+                RecurringMessage::cron('40 4 * * *', new RunCommandMessage('app:sender-pictures:refresh')),
 
                 // Expired JMAP uploads and files orphaned by deleted rows.
                 // Weekly: it walks three directory trees, and a week of

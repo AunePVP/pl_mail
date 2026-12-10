@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "../support/test";
 import { ajaxPost } from "../support/config";
+import { INBOX_LINK } from "../support/sidebar";
 
 /**
  * The sidebar has two ways of getting out of the way, and one button drives
@@ -47,8 +48,8 @@ test.describe("sidebar rail (desktop)", () => {
         // preference that survives between tests, so a locator that matched
         // both was a strict-mode violation waiting for whichever spec ran
         // first to leave an account open.
-        const inboxLabel = sidebar
-            .locator('a[href="/mail/inbox"]')
+        const inboxLabel = page
+            .locator(INBOX_LINK)
             .getByText("Inbox", { exact: true });
 
         await expect(sidebar).toBeVisible();
@@ -132,6 +133,23 @@ test.describe("sidebar rail (desktop)", () => {
         const active = page.locator("#sidebar .nav-item.is-active");
 
         await hovered.hover();
+
+        // A clipped name anywhere in the sidebar (other specs leave long
+        // labels on this worker's user) makes the hover lean the sidebar out,
+        // over 160ms. Read mid-way, the hovered row and the active one, read a
+        // moment later, are two different widths of the same sidebar. Wait
+        // for it to stop moving.
+        const sidebar = page.locator("#sidebar");
+        let last = -1;
+        await expect
+            .poll(async () => {
+                const now = (await sidebar.boundingBox())!.width;
+                const settled = now === last;
+                last = now;
+
+                return settled;
+            })
+            .toBe(true);
 
         const hoveredBox = await hovered.boundingBox();
         const activeBox = await active.boundingBox();

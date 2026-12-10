@@ -117,7 +117,7 @@ the record and a missed nudge costs one stale render, never a wrong answer.
                         <li class="rounded-lg px-2 py-2 {{ line.waiting ? '' : 'bg-accent-soft/40' }}" data-import-line>
                             <div class="flex items-baseline justify-between gap-2">
                                 <span class="text-xs font-medium text-ink truncate">
-                                    {{ 'jobs.import.heading'|trans({ '%account%': line.account.displayAddress }) }}
+                                    {{ 'jobs.import.heading'|trans({ '%account%': line.account.label }) }}
                                 </span>
                                 <span class="text-[11px] text-ink-faint tabular-nums shrink-0">
                                     {% if line.total is not null %}
@@ -229,6 +229,13 @@ the record and a missed nudge costs one stale render, never a wrong answer.
                                 <p class="mt-1 text-[11px] text-ink-muted break-words">
                                     {{ 'label.delete.waiting'|trans({ '%name%': job.view.waitingOn }) }}
                                 </p>
+                            {% endif %}
+
+                            {# Which account a removal is for (#672). Kept on the
+                               job, because once the last batch is through the
+                               account is no longer there to be named. #}
+                            {% if job.view.accountAddress is defined %}
+                                <p class="mt-1 text-[11px] text-ink-faint truncate">{{ job.view.accountAddress }}</p>
                             {% endif %}
 
                             {% if job.failureReason %}

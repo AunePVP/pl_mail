@@ -7,11 +7,12 @@ namespace App\Infrastructure\Messaging\Handler;
 use App\Domain\DTO\Ai\AiChatResult;
 use App\Domain\Enum\Mail\MessageCategory;
 use App\Entity\Ai\AiFeature;
+use App\Domain\Helper\ReadableBody;
 use App\Entity\Mail\Message;
 use App\Infrastructure\Messaging\Message\ClassifyMailMessage;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\ContactRepository;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Mail\Contact\ContactRepository;
+use App\Repository\Mail\MessageThread\MessageThreadCategoryRepository;
 use App\Service\Crypto\DecryptedMailPolicy;
 use App\Service\Mail\MessageCategorizer;
 use App\Service\Ai\AiAssistant;
@@ -19,6 +20,7 @@ use App\Service\Ai\AiPermissions;
 use App\Service\Ai\LiveMailPriority;
 use App\Service\Ai\OllamaClient;
 use App\Service\Mail\HeldMailReleaser;
+use App\Service\Mail\SyncNotifier;
 use App\Service\Mail\PostIngest\EnrichmentRouter;
 use App\Service\Ai\PromptLibrary;
 use DateTimeImmutable;
@@ -84,7 +86,7 @@ final readonly class ClassifyMailHandler
     // saving as well as one fewer collaborator.
     public function __construct(
         private MessageRepository       $messages,
-        private MessageThreadRepository $threads,
+        private MessageThreadCategoryRepository $messageThreadCategoryRepository,
         private ContactRepository       $contacts,
         private MessageCategorizer      $categorizer,
         private AiAssistant             $ai,
@@ -95,7 +97,8 @@ final readonly class ClassifyMailHandler
         private EntityManagerInterface $entityManager,
         private LoggerInterface        $logger,
         private \App\Jmap\State\StateManager $stateManager,
-        private ?DecryptedMailPolicy   $decrypted = null,
+        private SyncNotifier           $syncNotifier,
+        private ?DecryptedMailPolicy   $decrypted = null
     ) {
     }
 
@@ -285,8 +288,14 @@ final readonly class ClassifyMailHandler
         // for mail the timed release has already shown.
         $this->releaser->release($mail);
 
-        foreach ($this->threads->recomputeCategoriesForThreads(array_keys($threadIds)) as $accountId => $moved) {
+        $movedIn = [];
+
+        foreach ($this->messageThreadCategoryRepository->recomputeCategoriesForThreads(array_keys($threadIds)) as $accountId => $moved) {
             $this->stateManager->recordThreadsTouched($accountId, $moved);
+
+            if ([] !== $moved) {
+                $movedIn[(int) $accountId] = true;
+            }
         }
 
         $this->entityManager->flush();
@@ -295,6 +304,24 @@ final readonly class ClassifyMailHandler
         // the rules' answer and have just been moved, which an open inbox has
         // no other way to hear about.
         $this->releaser->announce($late);
+
+        // Mail that was never held is in the same position (#807). It was shown
+        // in the rules' tab the moment it arrived, and the verdict has just
+        // moved it. The change log records that, and `mail.changed` moves the
+        // tab badges — but an open list re-reads itself on a sync event, so the
+        // tab showed "1" over a list without the mail until somebody clicked
+        // it. One account.synced per account that had a conversation move,
+        // after the flush, exactly as a release does.
+        $announced = [];
+
+        foreach ($mail as $row) {
+            $accountId = (int) $row->account->id;
+
+            if (isset($movedIn[$accountId]) && false === isset($announced[$accountId])) {
+                $announced[$accountId] = true;
+                $this->syncNotifier->publishAccountSynced($row->account);
+            }
+        }
     }
 
     /**
@@ -461,12 +488,13 @@ final readonly class ClassifyMailHandler
 
     private function describe(Message $mail): string
     {
-        $body = trim((string) ($mail->bodyText ?? ''));
+        // ReadableBody, so a message sent as HTML alone is classified by what
+        // it says and not only by who sent it (#477).
+        $body = ReadableBody::of($mail);
 
         if ('' === $body) {
-            // No text part. The subject and sender are still a great deal, and
-            // stripping HTML here would mean shipping a parser into a handler
-            // that has one job.
+            // No words at all — an image-only mail. The subject and sender are
+            // still a great deal.
             $body = '(no plain text part)';
         }
 

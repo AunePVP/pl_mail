@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Controller\Mail;
 
-use App\Repository\User\UserRepository;
+use App\Repository\User\User\UserRepository;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
@@ -206,7 +206,8 @@ final class ListFragmentTest extends WebTestCase
 
         self::assertStringContainsString('name="csrf-token"', $body);
         self::assertStringContainsString('name="turbo-cache-control" content="no-cache"', $body);
-        self::assertStringContainsString('name="title-count-key" content="role:inbox"', $body);
+        // The open inbox's own badge (#265): `inbox:<id>`.
+        self::assertMatchesRegularExpression('/name="title-count-key" content="inbox:\\d+"/', $body);
     }
 
     /**
@@ -303,7 +304,7 @@ final class ListFragmentTest extends WebTestCase
     {
         $client = $this->signedIn();
 
-        foreach (['/admin', '/calendar', '/settings'] as $uri) {
+        foreach (['/admin', '/calendar', '/settings/profile'] as $uri) {
             $client->request('GET', $uri);
 
             self::assertResponseIsSuccessful(sprintf('%s did not render', $uri));
@@ -400,8 +401,8 @@ final class ListFragmentTest extends WebTestCase
 
         $client->request('GET', '/mail/inbox');
 
-        self::assertStringContainsString(
-            'name="title-count-key" content="role:inbox"',
+        self::assertMatchesRegularExpression(
+            '/name="title-count-key" content="inbox:\\d+"/',
             (string) $client->getResponse()->getContent(),
             'the sidebar rewrites the title from this key after a sync',
         );

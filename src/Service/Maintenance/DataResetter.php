@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Service\Maintenance;
 
 use App\Infrastructure\Setup\GeneratedSecretsFile;
-use App\Repository\Calendar\CalendarRepository;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Maintenance\DataResetRepository;
+use App\Repository\Calendar\Calendar\CalendarRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Maintenance\DataReset\DataResetRepository;
 use App\Service\Monitoring\WorkerRestartSignal;
 use App\Service\Push\PushTeardown;
 use App\Service\Fork\Projektakte\ForkProjektaktePush; // FORK (FORK.md 30)
@@ -152,6 +152,11 @@ final readonly class DataResetter
             'event_source_link',
             'event_proposal',
             'calendar_event',
+            // Tasks reset beside events, and their lists beside the calendars
+            // below, for the same reason each way.
+            'task_alert_delivery',
+            'task_attachment',
+            'task',
         ];
 
         if (true === $scope->mailboxes) {
@@ -165,6 +170,7 @@ final readonly class DataResetter
             $tables[] = 'calendar_share_link';
             $tables[] = 'booking_page';
             $tables[] = 'calendar';
+            $tables[] = 'task_list';
         }
 
         if (true === $scope->contacts) {

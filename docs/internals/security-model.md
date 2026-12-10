@@ -127,6 +127,7 @@ Three different answers, and the choice is deliberate each time.
 | Trusted-device cookie | SHA-256 | 32 bytes of CSPRNG |
 | Share link / booking page token | SHA-256 | 32 bytes of CSPRNG |
 | Device pairing code | SHA-256, as a cache key | 32 bytes of CSPRNG, dead in two minutes |
+| Browser-approval id (#235) | SHA-256, as a cache key; the service's poll token beside it is `Encryptor`-encrypted | 24 bytes of CSPRNG, dead in 20 minutes, bound to the user who started it |
 | TOTP recovery codes | SHA-256 digests, in a jsonb list | 64 bits of CSPRNG each |
 | TOTP secret | `encrypted_string` — reversible | the server must be able to *use* it |
 
@@ -294,10 +295,10 @@ keyring on the password cannot use the proof-free route: it would bypass the thr
 ## Reading encrypted and signed mail
 
 Phase 3 of issue #28. `MessageCryptoDetector` classifies every message in each provider's builder,
-**before the row is first written** — `search_vector` is generated from `body_text` on insert, so a
+**before the row is first written** — a trigger builds `search_vector` from `body_text` on insert, so a
 body blanked any later would already be indexed. It reads the top-level Content-Type and its
-`protocol=` / `smime-type=` parameters (parsed by hand: webklex's extension attributes are
-first-come across every header and turn `-` into `_`), falls back to the attachment list only for
+`protocol=` / `smime-type=` parameters (parsed by hand off the stored header, one rule for every
+provider), falls back to the attachment list only for
 Graph, and to armor at the start of a line in the body. Encrypted kinds get an empty body; the
 parts that are only wrapping (`signature.asc`, `smime.p7s`, the ciphertext) are not stored as
 attachments.
@@ -492,7 +493,7 @@ through `GET /mail/decrypted/pending`) and on reading (`mail--encrypted-message`
 trusts none of it: it parses the MIME with the parser sync uses, sanitises the HTML itself, stores
 attachments as sync does, keeps the decrypted message beside the raw source
 (`SealedMessageStorage::DECRYPTED`; the raw source stays the ciphertext) and marks the row
-`plaintext_source = client`. Then what ingest would have done: the search vector (generated from
+`plaintext_source = client`. Then what ingest would have done: the search vector (built from
 `body_text`), insights, date proposals, events from `.ics` parts, and the rules — only while unread.
 
 The models are a separate consent (`Account::$keepDecryptedAi`). `DecryptedMailPolicy::allowsAi()` is
@@ -834,6 +835,16 @@ shorter than a deploy.
 `CODE_BYTES` is 32, and that is why `/device/pair` needs no lockout of its own: there is
 nothing to brute-force.
 
+The same pattern runs the other way for an integration (#235).
+`App\Service\Integration\BrowserLogin\BrowserLoginService` lets a person connect Nextcloud by
+approving in their own browser instead of pasting an app password. The service's poll token is as
+good as an app password for whoever presents it first, so it never reaches the browser: the
+browser holds a random id, the cache holds the token under `hash('sha256', $id)`, encrypted with
+the key the stored credentials use, and only the user who started the approval can poll it. The
+login and poll addresses must be on the origin plMail started from, and the address a server names
+in its answer is never stored, so a server cannot move the connection or the token to another
+host. What comes back is saved through the same probe as a typed credential.
+
 ## The SSRF guard
 
 Self-hosted integrations let the user name their own server, which means an authenticated user
@@ -845,12 +856,16 @@ runs in a container network alongside Postgres, Mercure and the workers.
 1. **An admin who pins `baseUrl` on the provider config removes the surface entirely.**
    `resolve()` ignores the user's value when one is pinned, so a stale row from before the pin
    cannot keep reaching elsewhere.
-2. **`http://` is refused unless `INTEGRATIONS_ALLOW_HTTP` is on.** Self-hosting on a LAN is
-   the normal case for Nextcloud, Immich and Paperless-ngx, so this flag will often be set — the
-   point is that plaintext credentials over the wire become a deliberate admin decision rather
-   than a silent default.
-3. **Loopback, link-local and private ranges are refused** unless the host appears in
-   `INTEGRATIONS_ALLOWED_HOSTS`. The host is **resolved**, and every address it resolves to is
+2. **`http://` is refused unless an administrator allowed it for that host** (Admin →
+   Integrations → Servers on a private network, a `TrustedHost` row), or pinned an `http://`
+   address on it. Self-hosting on a LAN is the normal case for Nextcloud, Immich and
+   Paperless-ngx, so it will often be ticked for a server there — the point is that plaintext
+   credentials over the wire are an admin decision about one server rather than a default for
+   every server on the internet. It was the install-wide `INTEGRATIONS_ALLOW_HTTP` until v0.4.3.
+3. **Loopback, link-local and private ranges are refused** unless an administrator allowed the
+   host on the same page. The list was `INTEGRATIONS_ALLOWED_HOSTS` until v0.4.3, which a Docker
+   Compose install could not set because `compose.yaml` never passed it into the containers
+   (#564); as rows it is asked on every check and changes without a restart. The host is **resolved**, and every address it resolves to is
    checked against `IpUtils::PRIVATE_SUBNETS` — loopback, RFC1918, link-local (including the
    cloud metadata endpoint at 169.254.169.254), carrier-grade NAT, the reserved ranges, and
    IPv4-mapped IPv6 such as `::ffff:127.0.0.1`. A string check could not see container names
@@ -866,8 +881,8 @@ Symfony's `NoPrivateNetworkHttpClient`: it resolves the host itself, pins the ad
 with the `resolve` option, and re-checks every redirect hop. That closes the two holes the
 validator alone left — DNS rebinding between the check and the connection, and redirects, which
 the Nextcloud, Paperless-ngx and Immich drivers used to follow twenty deep without looking. The
-exemption comes from the same place as the validator's: a host in `INTEGRATIONS_ALLOWED_HOSTS`,
-or the host of a server address an admin pinned, may be reached on its own addresses for that
+exemption comes from the same place as the validator's: a host an administrator allowed, or the
+host of a server address an admin pinned, may be reached on its own addresses for that
 request, and nothing else private may be.
 
 Push endpoints go through a second instance of the same client with its own exemption list,
@@ -1044,14 +1059,27 @@ is the usual disguise.
 `http(s)` and protocol-relative `img` sources, and remote `url()` references in inline styles
 — which is where `MailBodySanitizer`'s CSS flattening puts every `<style>` rule — lose their
 reference to a transparent placeholder, and the proxy URL is parked on `data-plmail-src` for
-the un-block. `cid:` inline images were resolved to our own attachment route at ingest and are
-left alone; so are `data:` URIs, which make no request.
+the un-block. Each remote URL in a `srcset` — on an `img`, and on the `<source>` of a
+`<picture>` — goes the same way, parked on `data-plmail-srcset`. The `<source>` is the one that
+matters: wherever it matches, the browser draws it and never reads the `img`'s `src`, so a
+source left as it came was a sender's URL in the frame. `cid:` inline images were resolved to
+our own attachment route at ingest and are left alone; so are `data:` URIs, which make no
+request.
 
 **It runs at render time, not at ingest**, for two reasons that are worth keeping: every
 message already in the database was sanitized before this existed, so an ingest-time block
 would protect only future mail; and the answer depends on *who is asking*, because
 "always show images from this sender" is per user (`trusted_image_sender`). A stored form
 cannot carry an answer that varies by reader.
+
+**An entry is an address, a pattern or a domain** (#807), all in the one `address` column:
+`news@example.com`, `invoice+*@stripe.com` (a `*` before the `@` matches any run of characters),
+or `*@example.com`. The domain part is always exact. It is the part a sender cannot choose freely,
+so a wildcard there (`*.example.com`) is refused rather than read as "every subdomain". The images
+bar offers the domain form only outside `PersonalMailDomains`, since trusting everyone at
+gmail.com in one click would undo the block. A pattern is checked as the address it would be
+with its stars filled in, and the narrowest matching entry is the one the message names;
+"Stop showing" removes every entry that matches, or the images would keep loading.
 
 **Mail the reader sent is not blocked.** The block keeps a stranger from learning that their
 message was opened, and asking it of your own mail is asking whether you trust yourself. "Your
@@ -1153,7 +1181,7 @@ role is Spam. A trusted sender does **not** get images inside Spam — the allow
 belief about a sender, and a message in Spam is the provider disagreeing about whether this is
 really that sender.
 
-**Settings → Mail → Images** can widen the allowlist to every sender (`images.always_show` in the
+**Settings → Reading & writing → Reading** can widen the allowlist to every sender (`images.always_show` in the
 user's settings, off unless switched on, #124). It is read in `MessageRenderer` beside the
 allowlist and stops where the allowlist stops: Spam still wins, and images still go through the
 proxy, so a sender learns that a message was opened but not the reader's address. It is kept
@@ -1213,7 +1241,7 @@ failure.
 **A contact certificate is not re-checked against the authorities.** `verified` is what was true
 when it was last seen. An authority removed from the system bundle later does not unverify it.
 
-**A crypto kind set after the first flush is too late.** `search_vector` is a generated column, so
+**A crypto kind set after the first flush is too late.** A trigger builds `search_vector` on insert, so
 the INSERT that wrote a ciphertext body indexed it. Keep `MessageCryptoDetector::seal()` in the
 builders, before `persist()`.
 
@@ -1315,6 +1343,13 @@ leak at the exact moment the feature is working. `tests/e2e/rendering-security.s
 **Anything that renders `bodyHtmlSafe` must go through `message_render()`.** The Twig function
 exists so no template has to ask a security question, because the failure mode of forgetting is
 silent: the mail renders perfectly and the tracking pixels fire.
+
+**The one thing render reads from `bodyHtml` is a colour.** The sanitizer keeps what is inside
+`<body>`, not the element, so the page colour a mail sets there is gone from `bodyHtmlSafe`.
+`PageBackground` reads it from the raw body when the message is shown, so mail already stored gets
+it too, and returns a value that passes a strict colour check or nothing: no markup, URL or
+declaration of the sender's leaves it. Rules inside `@media` are skipped, which keeps a mail's own
+dark-mode colours off the light sheet.
 
 **Refreshing a publication must never publish.** `KeyPublishing::refresh()` uploads only a key that
 already has rows on that server; an upload is how the state is asked, and without that guard a

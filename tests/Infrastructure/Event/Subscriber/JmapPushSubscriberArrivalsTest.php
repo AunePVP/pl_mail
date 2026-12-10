@@ -4,17 +4,21 @@ declare(strict_types=1);
 
 namespace App\Tests\Infrastructure\Event\Subscriber;
 
+use App\Domain\DTO\Push\NotifyScope;
 use App\Domain\Enum\PushTransport;
 use App\Entity\User\PushSubscription;
 use App\Infrastructure\Event\Subscriber\JmapPushSubscriber;
 use App\Jmap\Protocol\StateChangeBuilder;
 use App\Jmap\Push\PushDispatcher;
 use App\Jmap\Push\PushSenderRegistry;
+use App\Jmap\Push\TaskStateCollector;
 use App\Jmap\State\JmapObjectType;
 use App\Jmap\State\StateManager;
-use App\Repository\User\PushSubscriptionRepository;
-use App\Repository\User\UserRepository;
+use App\Repository\User\PushSubscription\PushSubscriptionRepository;
+use App\Repository\User\User\UserRepository;
 use App\Service\Mail\MailChangeNotifier;
+use App\Service\Task\Change\TaskChangeTracker;
+use App\Service\Task\TaskNotifier;
 use App\Tests\Jmap\JmapTestCase;
 use App\Tests\Jmap\Push\RecordingArrivalsSender;
 use Psr\Log\NullLogger;
@@ -52,6 +56,9 @@ final class JmapPushSubscriberArrivalsTest extends JmapTestCase
                 new NullLogger(),
             ),
             $container->get(MailChangeNotifier::class),
+            $container->get(TaskStateCollector::class),
+            $container->get(TaskChangeTracker::class),
+            $container->get(TaskNotifier::class),
             new NullLogger(),
         );
 
@@ -61,7 +68,7 @@ final class JmapPushSubscriberArrivalsTest extends JmapTestCase
 
         self::assertCount(0, $sender->sent, 'an update-only flush does not mark the PWA as arrived');
 
-        $state->recordArrival($accountId);
+        $state->recordArrival($accountId, [NotifyScope::PRIMARY]);
         $state->recordUpdated($accountId, JmapObjectType::Email, '10');
         $this->em->flush();
         $subscriber->onWorkerMessage();

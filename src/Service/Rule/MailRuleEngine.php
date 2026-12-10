@@ -7,8 +7,8 @@ namespace App\Service\Rule;
 use App\Entity\Mail\Account;
 use App\Entity\Rule\MailRule;
 use App\Entity\Mail\Message;
-use App\Repository\Rule\MailRuleRepository;
-use App\Repository\Mail\MessageRepository;
+use App\Repository\Rule\MailRule\MailRuleRepository;
+use App\Repository\Mail\Message\MessageFilterRepository;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -19,9 +19,9 @@ use Psr\Log\LoggerInterface;
  * with a differential test to keep the two honest — but two implementations of
  * "what this filter means" is a standing invitation to drift, and the symptom
  * of drift here is mail quietly filed in the wrong place. One engine cannot
- * disagree with itself. It also unlocks `text`: search_vector is a STORED
- * generated column, so full-text matching is free here and was never faithfully
- * reproducible in PHP.
+ * disagree with itself. It also unlocks `text`: search_vector is built by
+ * Postgres as the row is written, so full-text matching is free here and was
+ * never faithfully reproducible in PHP.
  *
  * Batch, not per message: one query per rule per batch, rather than one per
  * rule per message.
@@ -50,10 +50,10 @@ final readonly class MailRuleEngine
 {
     public function __construct(
         private MailRuleRepository  $ruleRepository,
-        private MessageRepository   $messageRepository,
+        private MessageFilterRepository $messageFilterRepository,
         private RuleConditions $conditions,
         private RuleActionExecutor  $executor,
-        private LoggerInterface     $logger,
+        private LoggerInterface     $logger
     ) {}
 
     /**
@@ -126,7 +126,7 @@ final readonly class MailRuleEngine
     private function match(MailRule $rule, array $candidateIds): array
     {
         try {
-            return $this->messageRepository->matchingIds(
+            return $this->messageFilterRepository->matchingIds(
                 $candidateIds,
                 $this->conditions->compile($rule),
             );

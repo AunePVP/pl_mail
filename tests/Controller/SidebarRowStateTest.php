@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Controller;
 
 use App\Entity\User\User;
-use App\Repository\User\UserRepository;
+use App\Repository\User\User\UserRepository;
 use App\Twig\SidebarRowStateExtension;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -77,7 +77,33 @@ final class SidebarRowStateTest extends WebTestCase
         }
 
         // Once in the sidebar and once in the drawer, which is the same partial.
-        self::assertSame(['/mail/inbox', '/mail/inbox'], $open);
+        // The first unified inbox (#265): its link names it, and the bare
+        // /mail/inbox it was opened at is the same list.
+        self::assertCount(2, $open);
+
+        foreach ($open as $href) {
+            self::assertMatchesRegularExpression('#^/mail/inbox/\d+$#', $href);
+        }
+    }
+
+    /**
+     * The first unified inbox is open at the bare /mail/inbox as well as at its
+     * own address — and only exactly there: as a prefix, /mail/inbox would open
+     * it on every other inbox's page too (#265).
+     */
+    public function testTheFirstInboxIsAlsoOpenAtTheBareAddressAndNowhereElse(): void
+    {
+        $at = static function (string $page): SidebarRowStateExtension {
+            $stack = new RequestStack();
+            $stack->push(Request::create($page));
+
+            return new SidebarRowStateExtension($stack);
+        };
+
+        self::assertTrue($at('/mail/inbox')->isOpen('/mail/inbox/7', '/mail/inbox'));
+        self::assertTrue($at('/mail/inbox/7')->isOpen('/mail/inbox/7', '/mail/inbox'));
+        self::assertFalse($at('/mail/inbox/8')->isOpen('/mail/inbox/7', '/mail/inbox'));
+        self::assertFalse($at('/mail/inbox')->isOpen('/mail/inbox/8'));
     }
 
     /**
@@ -88,7 +114,9 @@ final class SidebarRowStateTest extends WebTestCase
      */
     public static function rows(): iterable
     {
-        yield 'a parent label is open while a child is' => ['/mail/label/path/Work/Clients', '/mail/label/path/Work', true];
+        yield 'a parent label is not open while a child is' => ['/mail/label/path/Work/Clients', '/mail/label/path/Work', false];
+        yield 'the child itself is open' => ['/mail/label/path/Work/Clients', '/mail/label/path/Work/Clients', true];
+        yield 'an account is not open on its own All Mail' => ['/mail/account/3/all', '/mail/account/3', false];
         yield 'a label sharing a prefix is not its child' => ['/mail/label/path/Workshop', '/mail/label/path/Work', false];
         yield 'an account folder, on that account' => ['/mail/label/5?account=3', '/mail/label/5?account=3', true];
         yield 'an account folder, on another account' => ['/mail/label/5?account=4', '/mail/label/5?account=3', false];

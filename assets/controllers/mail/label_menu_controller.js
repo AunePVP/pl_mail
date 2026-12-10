@@ -1,6 +1,6 @@
 import { Controller } from "@hotwired/stimulus";
 import { jsonCsrfHeaders } from "../../csrf.js";
-import { relabelSelection, selection } from "../../mail_selection.js";
+import { relabelSelection, rowType, selection, wholeView } from "../../mail_selection.js";
 import { requestFailed } from "../../request_errors.js";
 
 /**
@@ -10,6 +10,7 @@ import { requestFailed } from "../../request_errors.js";
  * Routes used:
  *   single → POST /status/{type}/{id}/label
  *   bulk   → POST /status/bulk/label, once for the whole selection
+ *   whole list selected → handed to mail--list-toolbar (#804), see toggleLabel
  *
  * Values:
  *   targetType — "thread" | "message"
@@ -85,6 +86,19 @@ export default class extends Controller {
         const labelId = Number(button.dataset.labelId);
         const attach = button.dataset.attached !== "true";
 
+        // "All 51 in this view" (#804). This menu used to post the ticked rows
+        // whatever the toolbar said, so the label went on the fifty on screen
+        // and the banner went on saying 51. The toolbar is what knows which
+        // list it is and runs whole-list actions as a job; it is told, and the
+        // menu closes, because the job's answer clears the selection it was
+        // opened for.
+        if (false === this.hasTargetIdValue && true === wholeView()) {
+            this.dispatch("wholeView", { detail: { labelId, attach } });
+            this._close();
+
+            return;
+        }
+
         const targets = this._resolveTargets();
 
         if (0 === targets.length) {
@@ -103,7 +117,7 @@ export default class extends Controller {
             )
             : await this._post(
                 "/status/bulk/label",
-                { ids: targets.map((target) => target.id), labelId: labelId, attach: attach },
+                { ids: targets.map((target) => target.id), type: rowType(), labelId: labelId, attach: attach },
             );
 
         // The tick below stays as it was instead of promising a change that
@@ -143,6 +157,12 @@ export default class extends Controller {
      * these have it", so clicking removes it from all of them. Gmail draws a
      * third, indeterminate state for a partial selection; that is a nicer
      * answer and a different change.
+     *
+     * A whole-list selection is read the same way, from the rows this tab has
+     * seen: the rest are not here to ask. Either answer is safe — attaching a
+     * label to mail that has it, or taking it off mail that does not, changes
+     * nothing — and in a label's own list, where taking it off everything is
+     * the likely wish, every row seen does carry it.
      */
     _syncFromSelection() {
         if (this.hasTargetIdValue) {
@@ -185,7 +205,7 @@ export default class extends Controller {
             return [{ type: this.targetTypeValue, id: this.targetIdValue }];
         }
 
-        return selection().map((selected) => ({ type: "thread", id: selected.id }));
+        return selection().map((selected) => ({ type: rowType(), id: selected.id }));
     }
 
     /** Answers false when the request failed, after saying so. */
@@ -217,7 +237,9 @@ export default class extends Controller {
     }
 
     _closeOnOutsideClick(event) {
-        if (!this.element.contains(event.target)) {
+        // The handed-over button is not inside this element but is not outside
+        // the menu either: its own click arrives next and toggles the menu shut.
+        if (!this.element.contains(event.target) && true !== this._anchor?.contains(event.target)) {
             this._close();
         }
     }
@@ -296,7 +318,10 @@ export default class extends Controller {
      * internally, so a short pane gets a short menu rather than a cut-off one.
      */
     _place() {
-        const button = this.element.querySelector("button");
+        // The button it hangs from: its own, or the one a caller handed over —
+        // the list rows' shared spam menu has no button of its own and opens
+        // beside whichever row's button was pressed (see mail--spam-menu#openFor).
+        const button = this._anchor ?? this.element.querySelector("button");
 
         if (button === null) {
             return;

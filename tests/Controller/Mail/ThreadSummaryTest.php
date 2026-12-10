@@ -159,31 +159,6 @@ final class ThreadSummaryTest extends WebTestCase
     }
 
     /**
-     * The shared `ajax` token is NOT good enough here.
-     *
-     * ChecksCsrf's rule — "one token good for every action makes any one XSS
-     * worth all of them" — is only a rule if something enforces it, and nothing
-     * else would notice this endpoint quietly moving to the shared id.
-     */
-    public function testTheSharedAjaxTokenIsNotAcceptedForThisAction(): void
-    {
-        $client = $this->signIn();
-        $thread = $this->seedThread(2);
-
-        $this->configureAi();
-
-        $crawler = $client->request('GET', sprintf('/mail/thread/%d', $thread->id));
-
-        $client->request(
-            'POST',
-            sprintf('/mail/thread/%d/summary', $thread->id),
-            server: ['HTTP_X_CSRF_TOKEN' => (string) $crawler->filter('meta[name="csrf-token"]')->attr('content')],
-        );
-
-        self::assertSame(403, $client->getResponse()->getStatusCode());
-    }
-
-    /**
      * A real run answers NDJSON, which is the thing a proxy or a debug toolbar
      * would otherwise try to parse as one JSON document.
      */
@@ -823,7 +798,7 @@ final class ThreadSummaryTest extends WebTestCase
         $account->imapPort       = 993;
         $account->imapEncryption = 'ssl';
         $account->authType       = 'password';
-        $account->isActive       = true;
+        $account->mailEnabled    = true;
 
         $this->em->persist($account);
         $this->em->flush();

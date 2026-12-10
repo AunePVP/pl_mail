@@ -14,7 +14,8 @@ use App\Entity\Mail\InboxCategory;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Mail\MessageThread\MessageThreadRepository;
+use App\Repository\Mail\MessageThread\MessageThreadBadgeRepository;
 use App\Service\Label\ThreadLabelSynchronizer;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
@@ -54,6 +55,7 @@ final class InboxTabQueriesTest extends KernelTestCase
     private EntityManagerInterface $em;
     private Connection $connection;
     private MessageThreadRepository $repository;
+    private MessageThreadBadgeRepository $messageThreadBadgeRepository;
     private User $user;
     private Account $account;
     private Label $inbox;
@@ -67,6 +69,7 @@ final class InboxTabQueriesTest extends KernelTestCase
         $this->em         = $container->get(EntityManagerInterface::class);
         $this->connection = $container->get(Connection::class);
         $this->repository = $container->get(MessageThreadRepository::class);
+        $this->messageThreadBadgeRepository = $container->get(MessageThreadBadgeRepository::class);
 
         $this->connection->beginTransaction();
 
@@ -159,13 +162,42 @@ final class InboxTabQueriesTest extends KernelTestCase
         );
         self::assertEquals(
             [$key => 1, 'promotions' => 1],
-            $this->sorted($this->repository->countNewByCategoryForUnifiedInbox($this->user, new DateTimeImmutable())),
+            $this->sorted($this->messageThreadBadgeRepository->countNewByCategoryForUnifiedInbox($this->user, new DateTimeImmutable())),
         );
+    }
+
+    /**
+     * The inbox page takes its pager total out of the one grouped read, so
+     * each tab's entry must be what countForUnifiedInbox() says for that tab,
+     * read and unread — with a category switched off as well, where Primary
+     * gathers what is no longer a tab.
+     */
+    public function testTheOneGroupedReadAgreesWithEveryTabsOwnCount(): void
+    {
+        foreach ([false, true] as $switchedOff) {
+            if (true === $switchedOff) {
+                $this->user->categorySorting->switchOff([MessageCategory::Promotions]);
+            }
+
+            $counts = $this->repository->countTabsForUnifiedInbox($this->user);
+            $tabs   = [InboxTab::builtIn(MessageCategory::Primary), InboxTab::builtIn(MessageCategory::Updates), InboxTab::custom((int) $this->shipping->id, 'Shipping')];
+
+            if (false === $switchedOff) {
+                $tabs[] = InboxTab::builtIn(MessageCategory::Promotions);
+            }
+
+            foreach ($tabs as $tab) {
+                self::assertSame($this->repository->countForUnifiedInbox($this->user, $tab), $counts['threads'][$tab->value] ?? 0, $tab->value);
+                self::assertSame($this->repository->countForUnifiedInbox($this->user, $tab, true), $counts['unread'][$tab->value] ?? 0, $tab->value . ', unread');
+            }
+
+            self::assertEquals($this->sorted($this->repository->countUnreadByCategoryForUnifiedInbox($this->user)), $this->sorted($counts['unread']));
+        }
     }
 
     public function testTheSendersHintNamesWhoWroteIntoTheReadersTab(): void
     {
-        $senders = $this->repository->newSendersByCategoryForUnifiedInbox($this->user, new DateTimeImmutable());
+        $senders = $this->messageThreadBadgeRepository->newSendersByCategoryForUnifiedInbox($this->user, new DateTimeImmutable());
 
         self::assertSame(['Carrier Co'], $senders['c' . $this->shipping->id] ?? null);
         self::assertSame(['Promo Co'], $senders['promotions'] ?? null);
@@ -199,7 +231,7 @@ final class InboxTabQueriesTest extends KernelTestCase
             [$key => 1, 'primary' => 1],
             $this->sorted($this->repository->countUnreadByCategoryForUnifiedInbox($this->user)),
         );
-        self::assertSame(['Promo Co'], $this->repository->newSendersByCategoryForUnifiedInbox($this->user, new DateTimeImmutable())['primary'] ?? null);
+        self::assertSame(['Promo Co'], $this->messageThreadBadgeRepository->newSendersByCategoryForUnifiedInbox($this->user, new DateTimeImmutable())['primary'] ?? null);
     }
 
     // ── one account's inbox ──────────────────────────────────────────────────
@@ -433,7 +465,7 @@ final class InboxTabQueriesTest extends KernelTestCase
         $account->imapPort       = 993;
         $account->imapEncryption = 'ssl';
         $account->authType       = 'password';
-        $account->isActive       = true;
+        $account->mailEnabled    = true;
         $this->em->persist($account);
         $this->em->flush();
 

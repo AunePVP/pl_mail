@@ -4,16 +4,25 @@ declare(strict_types=1);
 
 namespace App\Service\Mail;
 
+use App\Domain\DTO\Mail\AttachmentChip;
 use App\Domain\DTO\Mail\ThreadRow;
 use App\Domain\DTO\Mail\ThreadRowMessage;
 use App\Domain\Enum\Mail\MessageFlag;
 use App\Domain\Enum\Mail\SendFailure;
+use App\Domain\Enum\MessageList\AttachmentDisplay;
+use App\Entity\User\User;
+use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Mail\Message\MessageListRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Mail\MessagePart\MessagePartRepository;
+use App\Repository\Mail\MessageThread\MessageThreadRepository;
 use App\Service\Fork\ForkSentView;
+use App\Service\Mail\SenderPicture\SenderPictures;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\AbstractLazyCollection;
+use Doctrine\Common\Collections\Collection;
+use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -28,9 +37,11 @@ use Symfony\Contracts\Service\ResetInterface;
  * see from the list.
  *
  * Now it is two statements for the page: the row fields of every message
- * (MessageRepository::findRowFieldsForThreads), and the two body columns of
- * the ONE message per row whose snippet is shown. The snippet is flattened
- * here, once per row, rather than by the template.
+ * (MessageRepository::findRowFieldsForThreads), and the stored preview of the
+ * ONE message per row whose snippet is shown (Message::$preview). Only where
+ * that is missing or stale are its two body columns fetched, the snippet
+ * flattened here, once per row, and kept for the next list — two statements
+ * more, on the first listing of a row and never again.
  *
  * ── The three ways a row is asked for ───────────────────────────────────────
  * A list page calls preload() with its rows first. A single row re-rendered on
@@ -45,6 +56,14 @@ use Symfony\Contracts\Service\ResetInterface;
  * other lists at once (#268). Each row is drawn from the messages on its side
  * only (BinView): sender, snippet, draft, count and date. A side with nothing
  * on it is a thread wholly on the other, which is drawn whole.
+ *
+ * ── Attachment chips ────────────────────────────────────────────────────────
+ * A row that names its files (#608) needs their names, which the row fields do
+ * not carry. That is a third statement, made only for somebody whose list shows
+ * chips: everybody else's row needs to know there ARE files, which
+ * `hasAttachments` already says. Read from the entities when the parts are in
+ * memory anyway (the settings page's sample rows are built that way), because
+ * that costs nothing either way.
  *
  * Resettable because FrankenPHP and the Messenger workers keep this alive
  * between requests, and a row answered from a previous one is stale.
@@ -61,6 +80,10 @@ final class ThreadRows implements ResetInterface
         private readonly BinView $bin,
         // FORK (FORK.md 29): the Sent list draws its rows from your own mail.
         private readonly ForkSentView $sent,
+        private readonly MessagePartRepository $parts,
+        private readonly Security $security,
+        private readonly SenderPictures $senderPictures,
+        private readonly MessageListRepository $emails,
     ) {
     }
 
@@ -97,6 +120,42 @@ final class ThreadRows implements ResetInterface
         }
 
         $this->load($ids);
+
+        // The senders' pictures (#639), one query per source for the page
+        // rather than one per row. Every sender on the row, not only the one
+        // the template picks: which one it picks depends on the list (Sent
+        // shows none), and over-loading a few addresses costs nothing.
+        $addresses = [];
+
+        foreach ($threads as $thread) {
+            if (null === $thread->id || false === isset($this->rows[$thread->id])) {
+                continue;
+            }
+
+            foreach ($this->rows[$thread->id]->messages as $message) {
+                $addresses[] = $message->fromAddress;
+            }
+        }
+
+        $this->senderPictures->preload($addresses);
+    }
+
+    /**
+     * The same for a page of single-email rows (#615): their labels,
+     * accounts and conversations in one query, and their senders' pictures.
+     * A row reads the email itself, so there is no row to build.
+     *
+     * @param list<Message> $messages
+     */
+    public function preloadEmails(array $messages): void
+    {
+        if ([] === $messages) {
+            return;
+        }
+
+        $this->emails->preloadForRows($messages);
+
+        $this->senderPictures->preload(array_map(static fn (Message $message): ?string => $message->fromAddress, $messages));
     }
 
     public function for(MessageThread $thread): ThreadRow
@@ -138,12 +197,89 @@ final class ThreadRows implements ResetInterface
             }
         }
 
+        $chips = [];
+
+        foreach ($entities as $index => $entity) {
+            if (false === in_array($all[$index], $kept, true) || false === $this->readParts($entity->messageParts)) {
+                continue;
+            }
+
+            foreach ($entity->messageParts as $part) {
+                if (true === $part->isListed()) {
+                    $chips[] = AttachmentChip::of($part);
+                }
+            }
+        }
+
         return new ThreadRow(
             $kept,
             $this->snippet->of($latest),
             true === $latest?->crypto?->isEncrypted(),
             count($kept) < count($all),
+            $chips,
+            array_any($entities, static fn ($message): bool => $message->isPinned()),
         );
+    }
+
+    /**
+     * Whether the signed-in reader's list names files under its rows. Asked
+     * per call rather than kept, because this service outlives the request
+     * and the setting can change between two of them.
+     */
+    private function wantsChips(): bool
+    {
+        $user = $this->security->getUser();
+
+        return $user instanceof User && AttachmentDisplay::Chips === $user->messageList->attachments;
+    }
+
+    /**
+     * Whether to walk a message's parts for its chips: when the reader wants
+     * chips, or when the parts are in memory already and walking them is free.
+     *
+     * @param Collection<int, \App\Entity\Mail\MessagePart> $parts
+     */
+    private function readParts(Collection $parts): bool
+    {
+        return (!$parts instanceof AbstractLazyCollection || $parts->isInitialized()) || $this->wantsChips();
+    }
+
+    /**
+     * Each thread's attachment chips, in one statement for the page; nothing
+     * at all unless the reader's list shows chips.
+     *
+     * @param array<int, list<ThreadRowMessage>> $byThread
+     *
+     * @return array<int, list<AttachmentChip>> thread id => its chips
+     */
+    private function chipsFor(array $byThread): array
+    {
+        if (false === $this->wantsChips()) {
+            return [];
+        }
+
+        $threadOf = [];
+
+        foreach ($byThread as $threadId => $messages) {
+            foreach ($messages as $message) {
+                if (null !== $message->id && true === $message->hasAttachments) {
+                    $threadOf[$message->id] = $threadId;
+                }
+            }
+        }
+
+        $chips = [];
+
+        foreach ($this->parts->findListedForMessages(array_keys($threadOf)) as $part) {
+            $chips[$threadOf[$part['messageId']]][] = new AttachmentChip(
+                (int) $part['id'],
+                $part['filename'],
+                $part['contentType'],
+                true === $part['sealed'],
+            );
+        }
+
+        return $chips;
     }
 
     /**
@@ -181,8 +317,15 @@ final class ThreadRows implements ResetInterface
         /** @var array<int, list<ThreadRowMessage>> $byThread */
         $byThread = array_fill_keys($threadIds, []);
 
+        /** @var array<int, true> $emailPinned conversations holding a pinned email (#615) */
+        $emailPinned = [];
+
         foreach ($this->messages->findRowFieldsForThreads($threadIds) as $row) {
             $flags = is_array($row['flags']) ? $row['flags'] : [];
+
+            if ((int) ($row['pinned'] ?? 0) > 0) {
+                $emailPinned[(int) $row['threadId']] = true;
+            }
 
             /** @var DateTimeImmutable $createdAt */
             $createdAt = $row['createdAt'];
@@ -202,6 +345,9 @@ final class ThreadRows implements ResetInterface
                 (int) ($row['trashed'] ?? 0) > 0,
                 null === $row['seenAt'],
                 true === $row['hasAttachments'],
+                in_array(MessageFlag::ANSWERED->value, $flags, true),
+                self::dateOrNull($row['updatedAt']),
+                true === $row['senderVerified'],
             );
         }
 
@@ -230,19 +376,46 @@ final class ThreadRows implements ResetInterface
             }
         }
 
-        $bodies = $this->messages->findSnippetBodies($latestIds);
+        // The previews as last made, and the bodies only of the rows where
+        // there is none or it was made under other rules — see
+        // Message::$preview for why this is not simply made every time.
+        $previews = $this->messages->findPreviews($latestIds);
+        $missing  = [];
+
+        foreach ($previews as $id => $preview) {
+            if (null === $preview['preview'] || MessageSnippet::keyFor($preview['category']) !== $preview['previewKey']) {
+                $missing[] = $id;
+            }
+        }
+
+        $made = [];
+
+        foreach ($this->messages->findSnippetBodies($missing) as $id => $body) {
+            $key  = MessageSnippet::keyFor($body['category']);
+            $line = $this->snippet->fromBodies($body['bodyHtmlSafe'], $body['bodyText'], $body['category']);
+
+            $made[$id]                    = [$line, $key];
+            $previews[$id]['preview']    = $line;
+            $previews[$id]['previewKey'] = $key;
+        }
+
+        $this->messages->storePreviews($made);
+
+        $chips = $this->chipsFor($byThread);
 
         foreach ($byThread as $threadId => $messages) {
             $latestId = ($messages[count($messages) - 1] ?? null)?->id;
-            $body     = null !== $latestId ? ($bodies[$latestId] ?? null) : null;
+            $preview  = null !== $latestId ? ($previews[$latestId] ?? null) : null;
 
             $this->rows[$threadId] = new ThreadRow(
                 $messages,
-                null === $body ? '' : $this->snippet->fromBodies($body['bodyHtmlSafe'], $body['bodyText'], $body['category']),
-                // A thread with no messages has no body row at all, and the
+                (string) ($preview['preview'] ?? ''),
+                // A thread with no messages has no message row at all, and the
                 // nullsafe operator guards the call, not the offset.
-                null !== $body && true === $body['crypto']?->isEncrypted(),
+                null !== $preview && true === $preview['crypto']?->isEncrypted(),
                 $narrowed[$threadId],
+                $chips[$threadId] ?? [],
+                isset($emailPinned[$threadId]),
             );
         }
     }

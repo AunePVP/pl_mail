@@ -20,7 +20,11 @@ enum GmailSkipReason: string
      */
     case Unattributable = 'unattributable';
 
-    /** Listed by Gmail, and answered with a permanent error when asked for. */
+    /**
+     * Listed by Gmail, and answered 404 or 410 when asked for, or with
+     * something else that is not the message every time it was asked for. A refusal
+     * of the account (401) is never this: it says nothing about the message.
+     */
     case Unfetchable = 'unfetchable';
 
     /**
@@ -30,4 +34,12 @@ enum GmailSkipReason: string
      * SyncGmailMessageBatchHandler::mayTakeGmailId().
      */
     case HeldElsewhere = 'held_elsewhere';
+
+    /**
+     * Fetched and built, and refused by the database on its own — after the
+     * batch it came in was refused and split (#674). Something in it does not
+     * fit a column; the error is in the log. `app:gmail:skipped --forget`
+     * asks for it again once that is fixed.
+     */
+    case Unstorable = 'unstorable';
 }

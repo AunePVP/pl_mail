@@ -1,7 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Entity\Mail;
 
+use App\Domain\Enum\Account\AccountService;
 use App\Domain\Enum\Account\AuthType;
 use App\Domain\Enum\Account\EmailAliasStatus;
 use App\Domain\Enum\Account\IncomingProtocol;
@@ -10,7 +13,7 @@ use App\Domain\Enum\Account\Pop3DeleteMode;
 use App\Domain\Model\AccountModel;
 use App\Entity\User\User;
 use App\Infrastructure\Doctrine\Type\EncryptedStringType;
-use App\Repository\Mail\AccountRepository;
+use App\Repository\Mail\Account\AccountRepository;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -19,6 +22,7 @@ use App\Domain\Trait\TimestampableTrait;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity(repositoryClass: AccountRepository::class)]
+#[ORM\Index(name: 'idx_account_gmail_collected_by', columns: ['gmail_collected_by_id'])]
 #[ORM\HasLifecycleCallbacks]
 class Account extends AccountModel
 {
@@ -31,6 +35,22 @@ class Account extends AccountModel
 
     #[ORM\Column(length: 255, nullable: true)]
     public ?string $name = null;
+
+    /**
+     * What the user calls this account (#673): "Alerts", "Non-profit",
+     * "Personal". Shown wherever plMail names the account — the sidebar, the
+     * account lists, the corner of a message row, the apps — instead of its
+     * address. See $label.
+     *
+     * Not $name, which is the sender name mail goes out under, and not the
+     * address, which is fixed once the account exists (#666): a nickname is
+     * how an account is renamed without changing who it is. Null shows the
+     * address, as every account did before.
+     */
+    #[ORM\Column(length: self::NICKNAME_MAX_LENGTH, nullable: true)]
+    public ?string $nickname = null;
+
+    public const int NICKNAME_MAX_LENGTH = 40;
 
     /**
      * Where the account sits in the user's own arrangement of the list.
@@ -75,6 +95,36 @@ class Account extends AccountModel
      */
     #[ORM\Column(options: ['default' => 0])]
     public int $colorIndex = 0;
+
+    /**
+     * A colour of the user's own, as `#rrggbb`, worn instead of the palette
+     * entry while it is set (#638).
+     *
+     * The eight palette entries are chosen to be told apart by most people,
+     * and "most" is the problem: a colour-blind user could not find three of
+     * them that they could tell apart, and had no way to pick one that they
+     * could. So the palette stays the default, and this is the way out of it.
+     *
+     * Beside $colorIndex rather than replacing it. The palette entries are a
+     * light AND a dark shade each, picked per theme; a custom colour is one
+     * value on every theme, which is what the user asked for and what they
+     * check against the contrast readout in the picker. Keeping the index
+     * also means choosing a palette entry again is a plain "clear this", and
+     * nothing that hands out or restores $colorIndex has to know about it.
+     *
+     * Always lower case and always the full six digits: AccountController::
+     * colour() refuses anything else, so a template may print it as a CSS
+     * colour without escaping it into anything but an attribute.
+     */
+    #[ORM\Column(length: 7, nullable: true)]
+    public ?string $customColor = null;
+
+    /**
+     * What $customColor may hold: `#` and six hex digits. Not the three-digit
+     * short form, and not a colour name — one spelling, so two accounts in the
+     * same colour store the same string and the picker can mark which one is on.
+     */
+    public const string CUSTOM_COLOR_PATTERN = '/^#[0-9a-fA-F]{6}$/';
 
     #[ORM\ManyToOne(inversedBy: 'accounts')]
     #[ORM\JoinColumn(nullable: false)]
@@ -136,9 +186,8 @@ class Account extends AccountModel
      * authentication with nothing in the form to put the second password in
      * (#42).
      *
-     * Only the password differs. The username is shared: nobody has asked for
-     * two, and the form stays one field shorter for everyone who has one.
-     * Read through $sendingPassword, never directly, by anything that sends.
+     * The username may differ too, since #660: see $smtpUsername. Read
+     * through $sendingPassword, never directly, by anything that sends.
      */
     #[ORM\Column(type: EncryptedStringType::NAME, nullable: true)]
     public ?string $smtpPassword = null;
@@ -156,6 +205,36 @@ class Account extends AccountModel
         get => null !== $this->smtpPassword && '' !== $this->smtpPassword
             ? $this->smtpPassword
             : $this->password;
+    }
+
+    /**
+     * A username for sending, where SMTP signs in as somebody else than the
+     * mailbox does. Null — again nearly always — means $username (#660).
+     *
+     * A mailbox at one host sending through another host's relay (a web
+     * host's mailbox sent out through a deliverability service, a self-hosted
+     * server sent out through a smarthost) signs in to that relay with an
+     * account of the relay's. #42 gave such an account its own password; the
+     * username stayed shared, so the relay was still asked for the mailbox's
+     * name and refused it.
+     *
+     * Behind the same "different sign-in for sending" switch as the password,
+     * and left blank there it is the account's username: a server that only
+     * wants a second password needs nothing typed twice. Not a secret, so a
+     * plain column. Read through $sendingUsername by anything that sends.
+     */
+    #[ORM\Column(length: 255, nullable: true)]
+    public ?string $smtpUsername = null;
+
+    /**
+     * What SMTP signs in as: the sending username if the account has one, the
+     * account's username otherwise. The one place that fallback is written,
+     * for the same reason as $sendingPassword's.
+     */
+    public ?string $sendingUsername {
+        get => null !== $this->smtpUsername && '' !== trim($this->smtpUsername)
+            ? $this->smtpUsername
+            : $this->username;
     }
 
     #[ORM\Column(length: 255, nullable: true)]
@@ -221,8 +300,158 @@ class Account extends AccountModel
     #[ORM\Column(type: 'text', nullable: true)]
     public ?string $exportRefusedReason = null;
 
-    #[ORM\Column]
-    public ?bool $isActive = null;
+    /**
+     * Whether plMail talks to the incoming mail server for this account: syncs
+     * it, listens for push, and carries changes back (#575). Sending is
+     * $sendEnabled, its own switch since #628.
+     *
+     * The column that used to be `is_active`, renamed for what it always did —
+     * the calendars never read it, so "switched off" only ever meant the mail.
+     * Off keeps the mail that is already here: the account stays in the sidebar
+     * while it holds any, and its own pages list it. What it leaves is
+     * everything unified — the shared inboxes, the badge counts, search across
+     * accounts, new-mail notifications — and every path to the server, in both
+     * directions. See AccountService for the rule all three switches share.
+     */
+    #[ORM\Column(options: ['default' => true])]
+    public bool $mailEnabled = true;
+
+    /**
+     * The Gmail account that collects this account's mail (Gmailify), said by
+     * its owner. Null, the default, when none does.
+     *
+     * It used to be worked out: any other account whose address stood in a
+     * message's headers was taken for one Gmail collects for. An iCloud account
+     * added under the Gmail address, because the Apple ID is that address, was
+     * handed the whole Gmail mailbox that way (#842): Gmail stamps its own
+     * address on everything, and nothing in a message tells a login name from
+     * a mailbox. Only the person knows, so the person says.
+     *
+     * On the collected account and not on the Gmail one, which is where the
+     * switch used to be: there, one switch covered every other account, and
+     * turning it on for one claimed mail for all of them.
+     *
+     * Written through GmailCollection, which also takes the links off when it
+     * is cleared.
+     */
+    #[ORM\ManyToOne(targetEntity: self::class)]
+    #[ORM\JoinColumn(name: 'gmail_collected_by_id', nullable: true, onDelete: 'SET NULL')]
+    public ?self $gmailCollectedBy = null;
+
+    /**
+     * Whether this account is offered as a sender and whether anything leaves
+     * through it — composed mail, scheduled sends, read receipts (#628).
+     *
+     * Apart from $mailEnabled so either half can exist alone: an SMTP relay
+     * with no mailbox behind it, or a mailbox whose provider offers no SMTP.
+     * Off is not a pause of something queued — a draft that comes due on an
+     * account that cannot send is refused and says why on the draft, as it
+     * did when mail as a whole was off.
+     */
+    #[ORM\Column(options: ['default' => true])]
+    public bool $sendEnabled = true;
+
+    /**
+     * Whether this account's calendars sync. Off holds them still: the events
+     * stay, a local edit waits as pending, and both go out when it is on again.
+     */
+    #[ORM\Column(options: ['default' => true])]
+    public bool $calendarEnabled = true;
+
+    /** The same, for the account's address books. */
+    #[ORM\Column(options: ['default' => true])]
+    public bool $contactsEnabled = true;
+
+    /**
+     * The same, for its Microsoft To Do lists. Off by default, unlike the others:
+     * an account connected before To Do was asked for has no grant for it.
+     */
+    #[ORM\Column(options: ['default' => false])]
+    public bool $tasksEnabled = false;
+
+    /**
+     * The services that are switched on, in AccountService order.
+     *
+     * Virtual: it is the columns above read together, for the places
+     * that want them as a set — the OAuth scopes asked for, the health check
+     * that measures a grant against what it should cover.
+     *
+     * @var list<AccountService>
+     */
+    public array $services {
+        get => array_values(array_filter(
+            AccountService::cases(),
+            fn (AccountService $service): bool => $this->offers($service) && $this->isEnabled($service),
+        ));
+    }
+
+    /**
+     * Whether this account can be used for the service at all. Tasks are
+     * Microsoft To Do, so only a Microsoft OAuth account has them; everything else
+     * every account has. A switch not offered is not drawn and not counted.
+     */
+    public function offers(AccountService $service): bool
+    {
+        return AccountService::Tasks !== $service
+            || (AuthType::OAuth2->value === $this->authType && MailProvider::Microsoft->value === $this->oauthProvider);
+    }
+
+    /**
+     * Stays a method: it takes the service and answers for it, which no single
+     * property can.
+     */
+    public function isEnabled(AccountService $service): bool
+    {
+        return match ($service) {
+            AccountService::Mail     => $this->mailEnabled,
+            AccountService::Send     => $this->sendEnabled,
+            AccountService::Calendar => $this->calendarEnabled,
+            AccountService::Contacts => $this->contactsEnabled,
+            AccountService::Tasks    => $this->tasksEnabled,
+        };
+    }
+
+    /**
+     * Whether this service needs a server the account has not been given
+     * (#628), so switching it on could only fail.
+     *
+     * Only a password account can be short of one: Gmail and Microsoft find
+     * their own servers. Receiving needs the incoming host. Sending needs the
+     * SMTP host, except on JMAP, whose server takes submissions itself. An
+     * account added to send through a relay has no incoming host, and one
+     * added to read a mailbox may have no SMTP; either has to be completed in
+     * the account form before the other half is switched on.
+     *
+     * Stays a method: it takes the service and answers for it.
+     */
+    public function lacksServerFor(AccountService $service): bool
+    {
+        if (AuthType::Password->value !== $this->authType) {
+            return false;
+        }
+
+        return match ($service) {
+            AccountService::Mail     => null === $this->imapHost || '' === trim($this->imapHost),
+            AccountService::Send     => false === $this->isJmap() && (null === $this->smtpHost || '' === trim($this->smtpHost)),
+            AccountService::Calendar => false,
+            AccountService::Contacts => false,
+            AccountService::Tasks    => false,
+        };
+    }
+
+    /** The one place a switch is written, so a caller cannot name a column that is not one. */
+    public function enable(AccountService $service, bool $enabled): static
+    {
+        match ($service) {
+            AccountService::Mail     => $this->mailEnabled     = $enabled,
+            AccountService::Send     => $this->sendEnabled     = $enabled,
+            AccountService::Calendar => $this->calendarEnabled = $enabled,
+            AccountService::Contacts => $this->contactsEnabled = $enabled,
+            AccountService::Tasks    => $this->tasksEnabled    = $enabled,
+        };
+
+        return $this;
+    }
 
     /**
      * When this account last synced without error.
@@ -608,15 +837,8 @@ class Account extends AccountModel
     /** Removals a Microsoft import was not yet able to judge. See $graphRemovals. */
     public const string SETTING_GRAPH_REMOVALS = 'sync.graph_removals';
 
-    /**
-     * Whether this Gmail account files mail addressed to another connected
-     * account under that account (Gmailify). See $gmailifyEnabled.
-     *
-     * The key predates the dotted names: it was read long before anything
-     * wrote it, and a hand-set value in an existing install must keep meaning
-     * what it meant.
-     */
-    public const string SETTING_GMAILIFY = 'gmailSyncGmailifyEnabled';
+    /** Which Microsoft folder is the Inbox, Sent and so on. See $graphWellKnownFolders. */
+    public const string SETTING_GRAPH_WELL_KNOWN = 'sync.graph_well_known';
 
     /**
      * What this account does when a sender asks for a read receipt, for any
@@ -677,6 +899,31 @@ class Account extends AccountModel
     public static function signatureAliasSetting(int $aliasId): string
     {
         return 'compose.signature.alias.' . $aliasId;
+    }
+
+    /**
+     * The addresses every message from this account is Bcc'd to (#692), for
+     * any sending address that has no list of its own.
+     *
+     * A list of bare, lowercased addresses. Absent and an empty list say the
+     * same thing here — no copy — because at the account level there is
+     * nothing further up to inherit from. DefaultBccProvider is the only
+     * reader and ComposeDefaultsController the only writer besides
+     * "Identity/set" and a restore.
+     */
+    public const string SETTING_DEFAULT_BCC = 'compose.bcc';
+
+    /**
+     * The per-alias Bcc override, keyed by alias id.
+     *
+     * Same shape as signatureAliasSetting(): the key's PRESENCE is the state.
+     * Absent means this address takes the account's list; an empty list means
+     * this address deliberately Bccs nobody, which is what a personal alias on
+     * a work mailbox that copies everything to an archive wants.
+     */
+    public static function defaultBccAliasSetting(int $aliasId): string
+    {
+        return 'compose.bcc.alias.' . $aliasId;
     }
 
     /**
@@ -762,6 +1009,17 @@ class Account extends AccountModel
     public const string SETTING_LABELS_AS_KEYWORDS = 'labels.imap_keywords';
 
     /**
+     * Where a new folder on this plain IMAP account goes unless the person
+     * picks another place: the raw path of the folder it goes inside, absent
+     * for the top level (#221). Set by the last choice in New folder and in
+     * "Make it a folder", so a server whose own folders sit under the inbox
+     * (Stalwart, FranklyMail) is answered once and not every time. A path and
+     * not a Mailbox id, so a folder that is renamed or deleted on the server
+     * reads as "not there any more", and the top level is offered instead.
+     */
+    public const string SETTING_NEW_FOLDER_PARENT = 'folders.new_parent';
+
+    /**
      * Whether a category put on or taken off a message in Outlook puts the
      * label on or takes it off in plMail (#221 step 4). Microsoft only, off by
      * default: until it is on, categories are read at import and pushed from
@@ -792,6 +1050,18 @@ class Account extends AccountModel
         get => true === $this->isMicrosoft() && true === $this->getSetting(self::SETTING_FOLLOW_OUTLOOK_CATEGORIES, false);
         set(bool $on) {
             $this->setSetting(self::SETTING_FOLLOW_OUTLOOK_CATEGORIES, $on ? true : null);
+        }
+    }
+
+    /** Virtual, out of the settings bag — see SETTING_NEW_FOLDER_PARENT. */
+    public ?string $newFolderParentPath {
+        get {
+            $path = $this->getSetting(self::SETTING_NEW_FOLDER_PARENT);
+
+            return is_string($path) && '' !== $path ? $path : null;
+        }
+        set(?string $path) {
+            $this->setSetting(self::SETTING_NEW_FOLDER_PARENT, null === $path || '' === $path ? null : $path);
         }
     }
 
@@ -900,7 +1170,7 @@ class Account extends AccountModel
      *
      * Both stay methods: there is no boolean column here. They answer a
      * question about $authType and $oauthProvider, which is an interpretation
-     * of two strings rather than the plain read $isActive and $pushEnabled are.
+     * of two strings rather than the plain read $mailEnabled and $pushEnabled are.
      */
     public function isMicrosoft(): bool
     {
@@ -1148,6 +1418,51 @@ class Account extends AccountModel
     }
 
     /**
+     * Which of a Microsoft mailbox's folders is the Inbox, Sent, Drafts and the
+     * rest, as Graph last said, with what the folder list looked like then.
+     *
+     * Graph only says it one folder at a time — `GET /me/mailFolders/inbox` —
+     * so finding out costs a request per name, thirteen of them, and that was
+     * done on every sync although the answer almost never changes. It was more
+     * than half of what a sync of an idle mailbox sent. It is kept here instead
+     * and asked again only when it may have changed; GraphFolderSyncer decides
+     * when.
+     *
+     * `folders` is wellKnownName => folder id, `listing` a fingerprint of every
+     * folder id in the list at the time, `at` when it was asked.
+     *
+     * Virtual, out of the settings bag, like $graphImport.
+     *
+     * @var array{folders: array<string,string>, listing: string, at: int}|null
+     */
+    public ?array $graphWellKnownFolders {
+        get {
+            $kept = $this->getSetting(self::SETTING_GRAPH_WELL_KNOWN);
+
+            if (false === is_array($kept) || false === is_array($kept['folders'] ?? null) || false === is_string($kept['listing'] ?? null)) {
+                return null;
+            }
+
+            $folders = [];
+
+            foreach ($kept['folders'] as $name => $id) {
+                if (is_string($name) && is_string($id) && '' !== $id) {
+                    $folders[$name] = $id;
+                }
+            }
+
+            return [
+                'folders' => $folders,
+                'listing' => $kept['listing'],
+                'at'      => (int) ($kept['at'] ?? 0),
+            ];
+        }
+        set (?array $kept) {
+            $this->setSetting(self::SETTING_GRAPH_WELL_KNOWN, $kept);
+        }
+    }
+
+    /**
      * What a POP3 sync does with a message it has just stored.
      *
      * Virtual on the jsonb bag, like $backfillTarget, and read through
@@ -1371,6 +1686,28 @@ class Account extends AccountModel
     }
 
     /**
+     * Have the next sync list the whole mailbox again, as a first import does.
+     *
+     * A finished Gmail import (backfillTarget 0) is followed by its history
+     * alone after that, and nothing ever lists the mailbox again. Two things
+     * need it to: a history cursor Gmail has let expire (GmailApiSyncer), and
+     * messages that were declined under a rule that has since changed, once
+     * their record is forgotten (`app:gmail:skipped --forget`, #823). The
+     * listing fetches only the ids neither stored nor declined, so a mailbox
+     * that lost nothing costs one listing and fetches nothing.
+     *
+     * Clears when the last listing ran too, so the cooldown between listings
+     * does not hold this one back.
+     */
+    public function reopenBackfill(): void
+    {
+        $this->backfillTarget    = null;
+        $this->backfillRanAt     = null;
+        $this->backfillAttempts  = 0;
+        $this->backfillPageToken = null;
+    }
+
+    /**
      * Whether a backfill still has ground to cover.
      *
      * Only a backfill that reached 0 — the whole mailbox — is finished. Null is
@@ -1434,6 +1771,18 @@ class Account extends AccountModel
      *
      * Virtual for the same reason as $primaryAlias.
      */
+    /**
+     * The account's name in the interface: its nickname, or its address when
+     * it has none (#673). For naming the account — a list entry, a menu, a
+     * tooltip — and never for an address to send from or match against; that
+     * stays $displayAddress.
+     */
+    public ?string $label {
+        get {
+            return $this->nickname ?? $this->displayAddress;
+        }
+    }
+
     public ?string $displayAddress {
         get {
             $primary = $this->primaryAlias;
@@ -1551,30 +1900,6 @@ class Account extends AccountModel
             }
 
             $this->setSetting(self::SETTING_CATCH_ALL_DOMAINS, $domains);
-        }
-    }
-
-    /**
-     * Whether this Gmail account hands mail addressed to another connected
-     * account over to that account. See SETTING_GMAILIFY.
-     *
-     * On unless switched off, which is what every install did before there
-     * was a switch: Gmail collecting another address's mail is the setup this
-     * exists for. Off is for an account that has stopped collecting, typically
-     * after a domain moved from Gmail to an IMAP provider of its own, where
-     * Gmail's old and late copies would otherwise go on being matched to it.
-     * Stored only when off, so the default stays the default.
-     */
-    public bool $gmailifyEnabled {
-        get => false !== $this->getSetting(self::SETTING_GMAILIFY, true);
-        set {
-            if (true === $value) {
-                $this->unsetSetting(self::SETTING_GMAILIFY);
-
-                return;
-            }
-
-            $this->setSetting(self::SETTING_GMAILIFY, false);
         }
     }
 

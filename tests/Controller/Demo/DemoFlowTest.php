@@ -4,24 +4,28 @@ declare(strict_types=1);
 
 namespace App\Tests\Controller\Demo;
 
-use App\Domain\Enum\Calendar\CalendarPaneMode;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\MessageThreadRepository;
-use App\Repository\User\UserRepository;
+use App\Domain\Enum\Layout\PaneKind;
+use App\Domain\Helper\SignatureStorage;
+use App\Entity\Task\Task;
+use App\Entity\Task\TaskAttachment;
 use App\Infrastructure\Messaging\Handler\DemoAutoReplyHandler;
 use App\Infrastructure\Messaging\Message\DemoAutoReplyMessage;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Mail\MessageThread\MessageThreadRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\User\User\UserRepository;
 use App\Service\Demo\DemoInbox;
 use App\Service\Demo\DemoMailbox;
-use App\Service\Demo\DemoScenario;
 use App\Service\Demo\DemoMode;
 use App\Service\Demo\DemoProvisioner;
+use App\Service\Demo\DemoScenario;
 use App\Service\Demo\DemoScenarios;
-use App\Domain\Helper\SignatureStorage;
 use App\Service\Demo\DemoUserEraser;
+use App\Service\Layout\WorkspaceStore;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 /**
@@ -192,9 +196,9 @@ final class DemoFlowTest extends WebTestCase
         self::assertNotNull($visitor->getSetting(DemoProvisioner::SETTING_EXPIRES_AT));
 
         // The calendar beside the mail, which is half of what the demo is
-        // there to show. It is the default for anyone who has not chosen, and a
-        // demo visitor never has.
-        self::assertSame(CalendarPaneMode::Split, $visitor->calendarPaneMode);
+        // there to show. It is in the first workspace of anyone who has not
+        // arranged one (#755), and a demo visitor never has.
+        self::assertTrue($container->get(WorkspaceStore::class)->load($visitor)->active()->has(PaneKind::Calendar));
 
         $account = $container->get(AccountRepository::class)->findOneBy(['usr' => $visitor]);
 
@@ -267,7 +271,7 @@ final class DemoFlowTest extends WebTestCase
 
         // And a week worth looking at beside the mail.
         self::assertNotEmpty(
-            $container->get(\App\Repository\Calendar\CalendarEventRepository::class)
+            $container->get(\App\Repository\Calendar\CalendarEvent\CalendarEventRepository::class)
                 ->findBy(['usr' => $visitor]),
             'the demo should provision a calendar too',
         );
@@ -275,7 +279,7 @@ final class DemoFlowTest extends WebTestCase
         // And templates to pick from: an empty picker shows nothing of what
         // the feature does. What is in them is DemoTemplatesTest's.
         self::assertNotEmpty(
-            $container->get(\App\Repository\Template\MailTemplateRepository::class)
+            $container->get(\App\Repository\Template\MailTemplate\MailTemplateRepository::class)
                 ->findBy(['usr' => $visitor]),
             'the demo should provision templates too',
         );
@@ -356,6 +360,40 @@ final class DemoFlowTest extends WebTestCase
      * Somebody reloading must keep the mailbox they were reading. Handing them
      * a fresh one reads as the app losing their mail.
      */
+    /**
+     * A file kept on a public demo's disk, from anybody, has nothing to reap it. The
+     * dialog offers no field for one, and a save that carries one anyway keeps the
+     * task and not the file.
+     */
+    public function testATaskOnTheDemoIsOfferedNoFileAndKeepsNoneThatIsPosted(): void
+    {
+        $client = $this->demoClient();
+
+        $client->request('GET', '/demo');
+
+        $crawler = $client->request('GET', '/tasks/new');
+
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $crawler->filter('input[type="file"]'));
+
+        $path = tempnam(sys_get_temp_dir(), 'demo');
+        file_put_contents($path, 'from anybody');
+
+        $client->request('POST', '/tasks/save', [
+            '_token' => $crawler->filter('#task-editor input[name="_token"]')->attr('value'),
+            'title'  => 'Demo task',
+        ], ['file' => new UploadedFile($path, 'anybody.txt', 'text/plain', null, true)]);
+
+        self::assertResponseIsSuccessful();
+
+        $em = static::getContainer()->get(EntityManagerInterface::class);
+
+        self::assertNotNull($em->getRepository(Task::class)->findOneBy(['title' => 'Demo task']));
+        self::assertNull($em->getRepository(TaskAttachment::class)->findOneBy(['filename' => 'anybody.txt']));
+
+        $this->eraseDemoUsers();
+    }
+
     public function testASecondVisitInTheSameSessionDoesNotProvisionAgain(): void
     {
         $client    = $this->demoClient();

@@ -17,8 +17,23 @@ in the meantime. An issue costs a paragraph; a rejected pull request costs the w
    is waiting for you, `wontfix` means no, with the reason. Accepted work gets a milestone, or stays
    in the backlog, which is having none.
 3. **Say you are taking it**, in a comment, so two people do not build the same thing.
-4. **Open a pull request** against `main` that says `Closes #N`. The template lists what review
-   checks; CONTRIBUTING's sections below say how to run each.
+4. **Open a pull request against the current milestone branch**, not `main`, that says `Closes #N`.
+   The template lists what review checks; CONTRIBUTING's sections below say how to run each.
+
+**The current milestone branch** is `milestone/` and the name of the open
+[milestone](https://github.com/karatektus/pl_mail/milestones): `milestone/v0.5.0` for `v0.5.0`.
+Start your branch from it:
+
+```bash
+git fetch https://github.com/karatektus/pl_mail.git milestone/v0.5.0 && git switch -c my-change FETCH_HEAD
+```
+
+GitHub suggests `main` as the base when you open the pull request, so change it there. If several
+milestones are open, use the one your issue is in. A required check, `base-branch`, refuses a pull
+request into `main` or into the branch of a closed milestone and names the branch to use. To move
+one that is already open, rebase it onto the milestone branch and change the base with **Edit**
+beside its title. `main` takes releases, Dependabot, and what a maintainer labels `deployment`,
+such as a fix that cannot wait for the milestone.
 
 **A feature needs an `accepted` issue before it is built.** That is where it is agreed whether
 plMail wants it, where it lives, and whether it is a setting. A setting that changes how plMail
@@ -40,9 +55,9 @@ into `main` or into a milestone branch (`milestone/v0.4.0`); GitHub only does th
 one or more `area: …` (mail, calendar, gmail, outlook, imap, mobile, settings, install).
 Pull requests get their area labels from the files they touch
 (`.github/labeler.yml`), and a required check refuses a pull request that closes no issue —
-unless it is labelled `bug`, `chore`, `dependencies` or `deployment`. `deployment` is for a milestone
-or release branch going to `main` (`milestone/v0.4.0`), whose pieces each closed their own issue on
-the way in. Contributors cannot label their own pull requests, so a bug fix without an issue waits
+unless it is labelled `bug`, `chore`, `dependencies` or `deployment`. `deployment` is for what
+goes to `main` on purpose: a milestone or release branch (`milestone/v0.4.0`), whose pieces each
+closed their own issue on the way in, or an urgent fix. It also passes `base-branch`. Contributors cannot label their own pull requests, so a bug fix without an issue waits
 for a maintainer to label it `bug`.
 
 **`main` is protected.** Everything reaches it through a pull request with green checks, the
@@ -55,7 +70,7 @@ this is what keeps an unreviewed commit off running installs.
 |---|---|
 | Backend | Symfony 8, Doctrine ORM, PHP 8.4+ |
 | Database | PostgreSQL 18 |
-| IMAP | plMail's own client (`App\Infrastructure\ImapClient`); webklex/php-imap still parses MIME (#82) |
+| IMAP | plMail's own client (`App\Infrastructure\ImapClient`); MIME parsed by zbateson/mail-mime-parser (`MessageParser`) |
 | Gmail | Gmail REST + Batch API, OAuth2 (league/oauth2-client) |
 | Microsoft | Microsoft Graph API, OAuth2 |
 | Async | Symfony Messenger, Doctrine transport |
@@ -191,6 +206,10 @@ E2E_BASE_URL=http://127.0.0.1:8006 \
 `mercure.spec.ts` stops the hub container to prove the stream recovers. Without it those commands
 address the default project, and `stop` against a project that does not exist reports success.
 
+`bin/agent-test [path ...]` does the PHPUnit and PHPStan half of that for the checkout it is run
+from: a stack named after the directory, a free port from 8100, then both tools on the paths given
+(the whole suite and project without any). `bin/agent-test --down` removes that stack again.
+
 The test app is served at `http://127.0.0.1:8001` (override with `TEST_HTTP_PORT`). Individual specs
 reseed their own fixtures, so tests are independent and re-runnable.
 
@@ -215,14 +234,16 @@ For a hosted account whose password is an API token — Fastmail's, with
 
 The server has to be reachable from the test container by that name — on the same Docker network,
 or by an address the container can resolve. The test lets the client reach a private address,
-which the app itself refuses unless the host is in `INTEGRATIONS_ALLOWED_HOSTS`.
+which the app itself refuses unless an administrator allowed the host under Admin → Integrations.
 
 CI runs the same suites the same way — it boots this very stack from `compose.test.yaml` and then
 runs the same commands against it, so "works locally, fails in CI" no longer has a serving path to
-hide in. See [.github/workflows/e2e.yml](.github/workflows/e2e.yml). It runs **only on a release
-tag, on a pull request, or when you start it by hand:** it is the expensive workflow in this
-repository, and running it on every commit to `main` spent most of the account's capacity proving
-the same thing over and over.
+hide in. See [.github/workflows/e2e.yml](.github/workflows/e2e.yml). It runs **only on a push to a
+milestone branch, on a pull request into `main`, on a release tag, or when you start it by hand.**
+A pull request into a milestone branch is not run on its own: those are merged one after another,
+and the push that lands them runs the suite on the branch where they meet. It is the expensive
+workflow in this repository, and running it on every commit spent most of the account's capacity
+proving the same thing over and over.
 
 **It is six jobs, not one, and each has a stack of its own.** One builds the image so that the rest
 start from a warm layer cache; one runs PHPStan and PHPUnit; four run the browser suite in quarters
@@ -973,19 +994,26 @@ php bin/mirror-wiki.php --check
 |---|---|
 | `app:setup` | Create the first admin user (interactive) |
 | `app:mail:sync [account-id]` | Dispatch an account-level sync for one or all active accounts |
+| `app:mail:fetch-missing [account-id]` | Fetch the mail an IMAP folder holds and plMail does not, such as a message the sync tried five times and passed over. Plans each folder's import again from the top; the import starts at the next sync and fetches only what is missing |
 | `app:mail:send-draft [message-id]` | Send a draft message (picker if no ID given) |
 | `app:mail:test-connection` | Probe an account's IMAP/SMTP settings |
 | `app:contacts:harvest [account-id]` | Harvest contact addresses from synced messages |
+| `app:sender-pictures:backfill [user-id]` | Queue sender picture lookups for the people who wrote to one user, or every user, in the last 90 days. Only queues; what may be asked is decided on the maintenance worker, as for arriving mail |
+| `app:sender-pictures:refresh [--limit=N]` | Re-check stale sender pictures, forget senders not seen for six months and delete the files nothing uses. Runs daily |
 | `app:calendar:sync [calendar-id] [--stale]` | Dispatch a two-way sync for connected calendars; `--stale` is the sweep the scheduler runs |
 | `app:contacts:sync [address-book-id] [--stale]` | Dispatch a two-way sync for mirrored CardDAV address books; `--stale` is the sweep the scheduler runs |
 | `app:calendar:push [calendar-id] [--force] [--stop]` | Register and renew Google/Microsoft calendar push channels, so changes arrive instead of being polled for |
 | `app:calendar:alerts [--dry-run]` | Deliver the event reminders that have come due, and prune the records of ones long past. Runs every minute; `--dry-run` lists what is due without sending or recording anything |
+| `app:tasks:sync [list-id] [--stale]` | Dispatch a two-way sync for connected task lists; `--stale` is the sweep the scheduler runs |
+| `app:tasks:alerts [--dry-run]` | Deliver the task reminders that have come due, and prune the records of ones long past. Runs every minute; `--dry-run` lists what is due without sending or recording anything |
 | `app:mail:wake-snoozed` | Return snoozed conversations whose time has come. Runs every minute |
+| `app:mail:unpin-ended` | Take the pin off conversations whose pin has run out. Runs every 15 minutes |
+| `app:search:index-pending [--seconds=N]` | Index the messages still waiting for search, newest first, for at most N seconds (20 by default). Runs every minute; after an update that rebuilds the index it works through the backlog, and otherwise finds nothing waiting. `app:backfill html-body-text` does the whole backlog at once |
 | `app:mail:release-held` | Show mail that has been held for the assistant longer than **Wait at most** allows. Runs every minute and finds nothing on an ordinary day — the live worker releases held mail itself. It is the backstop for that worker being down, and it warns when it has to act |
 | `app:calendar:materialise [--dry-run]` | Redraw the occurrences of recurring events whose horizon no longer reaches far enough. Runs nightly; without it a long-untouched series eventually runs out of dates |
 | `app:fork:llm-events [--since=-60days] [--dry-run]` | Fork only (FORK.md, deviation 15): read travel bookings without markup out of mail that is already here, with the chat model |
 | `app:fork:projektakte` | Fork only (FORK.md, deviation 27): check that this installation reaches Projektakte with `PROJEKTAKTE_URL` and `PROJEKTAKTE_TOKEN` |
-| `app:backfill [task]` | Run a one-off backfill over stored data; with no argument it lists the tasks and asks. The tasks that re-read mail (`events`, `insights`) cover the last 24 hours unless `--since` says otherwise (`7d`, `2026-09-01`, `all`). `events` re-runs calendar extraction, `proposals` re-reads mail for dates written in prose, `safe-html-table-links` restores links that were wrapped around a table and came out empty, `safe-html-conditional-comments` removes Outlook's `<![endif]-->` from messages that show it as text, `repeated-headers` takes out the header block some IMAP servers repeated at the top of a message body, `gmailify-placement` puts IMAP mail a Gmail account also collects back where its IMAP folder has it |
+| `app:backfill [task]` | Run a one-off backfill over stored data; with no argument it lists the tasks, newest first, and asks. Admin → Backfills runs the same tasks on the maintenance worker. The tasks that re-read mail (`events`, `insights`) cover the last 24 hours unless `--since` says otherwise (`7d`, `2026-09-01`, `all`). `events` re-runs calendar extraction, `proposals` re-reads mail for dates written in prose, `safe-html-table-links` restores links that were wrapped around a table and came out empty, `safe-html-conditional-comments` removes Outlook's `<![endif]-->` from messages that show it as text, `safe-html-absolute-position` takes `position: absolute` out of messages stored before plMail dropped it, so a banner no longer covers the text below it, `safe-html-unknown-elements` gives back the content of messages whose letter sat inside an element the allow-list does not name, such as a `<message>` wrapper, and which were stored blank or with text missing, `safe-html-media-query` takes a mail's narrow-screen rules off its desktop layout where its stylesheet wrote `@media(` without a space, `repeated-headers` takes out the header block some IMAP servers repeated at the top of a message body, `gmailify-placement` puts IMAP mail a Gmail account also collects back where its IMAP folder has it, `spam-in-archive` moves mail a "Mark as spam" filter archived on the server into Spam and Junk |
 | `app:imap:listen` | Hold IMAP IDLE on every IDLE-enabled folder, in one process, and queue the syncs each change asks for. Started and restarted by `app:work` as `imap-listener` |
 | `app:imap:test [--account=ID] [--append]` | Test an IMAP connection and folder listing; `--append` also puts a test message in the Sent folder |
 | `app:jmap:listen` | Hold a JMAP push stream open for every JMAP account and queue the syncs each change asks for. Started and restarted by `app:work` as `jmap-listener` |
@@ -994,7 +1022,7 @@ php bin/mirror-wiki.php --check
 | `app:push:generate-vapid-keys` | Generate a VAPID keypair for Web Push |
 | `app:graph:diagnose` | Probe Microsoft Graph access for one account and report what works |
 | `app:gmail:quota-probe [account] [--mode=all] [--count=30]` | Without an account, list the Gmail accounts and ask which. Fetch a fixed number of stored Gmail messages one way per minute (batched as an import does, or singly in each format), holding the account's import meanwhile, so the cost Google charges for each can be read off the Cloud console's quota chart. Stores and changes nothing |
-| `app:gmail:skipped [account] [--list=N] [--forget]` | Show the Gmail messages an import looked at and did not store. Without an account, one line per Gmail account: stored, skipped, Gmail's own total. With one, the skipped messages grouped by kind (chat, draft, sent from another address, delivered to another address, unfetchable), by Gmail label and by address, and with `--list` the messages themselves. Reads only what was recorded when each message was looked at; asks Gmail nothing. `--forget` deletes the record for the account so the next listing asks for those messages again |
+| `app:gmail:skipped [account] [--list=N] [--forget]` | Show the Gmail messages an import looked at and did not store. Without an account, one line per Gmail account: stored, skipped, Gmail's own total. With one, the skipped messages grouped by kind (chat, draft, sent from another address, delivered to another address, unfetchable, refused by the database), by Gmail label and by address, and with `--list` the messages themselves. Reads only what was recorded when each message was looked at; asks Gmail nothing. `--forget` deletes the record for the account so the next listing asks for those messages again |
 | `app:attachments:reclassify` | Recompute inline/attachment classification for stored parts |
 | `app:prune:blobs [--days=N] [--dry-run]` | Expire staged JMAP uploads, delete files orphaned by deleted rows and the thumbnails of attachments that no longer exist. Only looks in the per-account directories of `uploads`, `attachments` and `raw` under `APP_STORAGE_DIR`, and in `attachments/thumbs`; everything else on those volumes belongs to someone else |
 | `app:user:promote <email> [--revoke]` | Grant or revoke `ROLE_ADMIN` |
@@ -1011,6 +1039,8 @@ php bin/mirror-wiki.php --check
 | `app:secrets:init` | Generate the per-install secrets that need PHP, and verify the encryption key against stored credentials |
 | `app:upgrade:run [--status]` | Run the one-time repairs this installation has not run yet, and record that it did. Scheduled every ten minutes, so normally nobody types it — what it guards is the gap between an update landing and a repair happening, and asking costs one indexed lookup per task. Run it by hand after restoring an old backup, or with `--status` to read the ledger when a task has used up its three attempts and you want to see what it says |
 | `app:work [--only=…] [--without=…]` | Run every background process in one container, one process each: the Mercure hub, the two push listeners, the queue consumers and the scheduler. It is the worker container's command. `--only` and `--without` take process names, comma-separated, for an installation that gives a busy queue a container of its own, or the demo, which runs without the push listeners. `imap-supervisor`, the process the listeners replaced, still names both |
+| `app:messenger:consume-isolated <transport> [--time-limit=N] [--memory-limit=…]` | What `worker-ingest` runs: `messenger:consume` for one queue, with every message handled in a process of its own. Several run at once, one per account at a time, and one that runs past six minutes is killed, so one provider that stops answering cannot hold up the other accounts. How many run at once is set on Admin → Performance |
+| `app:messenger:handle-one <transport>` | Handle one queued message read from stdin, the way a worker would. Started by `app:messenger:consume-isolated` for each message; not meant to be run by hand |
 | `app:updates:check` | Ask the update channel (Admin → Updates) whether a newer build is published, and tell the administrators the first time it is. Scheduled hourly at :37, so normally nobody types it; run it to check now. Exits 0 when the registry cannot be reached, because an installation behind a firewall is not a fault: the page records why and keeps the last answer |
 | `app:db:wait [--attempts=N]` | Wait for the database to answer, once a second, 60 times by default. The entrypoint runs it before `app:db:migrate`. A miss is retried without a log entry, because a database a few seconds behind the app is what this waits for; only one that never answers is logged, as CRITICAL with the last error, and the command exits 1 |
 | `app:db:migrate` | Run pending migrations under a lock, so several containers booting together cannot collide. This is what the entrypoint calls; run it by hand only when a boot was interrupted |

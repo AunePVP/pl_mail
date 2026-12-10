@@ -322,9 +322,9 @@ services:
 
     # The HTTP clients for URLs a user typed in — see UserUrlHttpClient for
     # what they refuse. Two, because the exemption differs: an integration may
-    # reach a LAN host an admin allow-listed (INTEGRATIONS_ALLOWED_HOSTS) or
-    # pinned as a provider's server address; a push endpoint only a host named
-    # in PUSH_ALLOWED_HOSTS, which is there for a self-hosted ntfy.
+    # reach a LAN host an admin allowed under Admin → Integrations or pinned as
+    # a provider's server address; a push endpoint only a host named in
+    # PUSH_ALLOWED_HOSTS, which is there for a self-hosted ntfy.
     app.http_client.integration:
         class: App\Infrastructure\Http\UserUrlHttpClient
         arguments:
@@ -340,7 +340,23 @@ services:
             $client: '@http_client'
             $trustedHosts: '@app.push_trusted_hosts'
 
+    # Sender picture lookups (#639) reach hosts a stranger's DNS names, so
+    # nothing on a private network, ever — no trusted-host exemption either.
+    app.http_client.sender_pictures:
+        class: Symfony\Component\HttpClient\NoPrivateNetworkHttpClient
+        arguments:
+            $client: '@http_client'
+
     App\Service\Integration\Driver\NextcloudDriver:
+        arguments:
+            $httpClient: '@app.http_client.integration'
+    App\Service\Integration\BrowserLogin\NextcloudLoginFlow:
+        arguments:
+            $httpClient: '@app.http_client.integration'
+    App\Service\Integration\Driver\OpenCloudDriver:
+        arguments:
+            $httpClient: '@app.http_client.integration'
+    App\Service\Integration\Driver\WebDavDriver:
         arguments:
             $httpClient: '@app.http_client.integration'
     App\Service\Integration\Driver\PaperlessDriver:
@@ -372,9 +388,17 @@ services:
         arguments:
             $drivers: !tagged_iterator app.integration_driver
 
+    App\Service\Integration\BrowserLogin\BrowserLoginFlowRegistry:
+        arguments:
+            $flows: !tagged_iterator app.integration_browser_login_flow
+
     App\Service\Calendar\CalendarSyncDriverRegistry:
         arguments:
             $drivers: !tagged_iterator app.calendar_sync_driver
+
+    App\Service\Task\Sync\TaskSyncDriverRegistry:
+        arguments:
+            $drivers: !tagged_iterator app.task_sync_driver
 
     App\Service\AddressBook\AddressBookDriverRegistry:
         arguments:
@@ -389,12 +413,19 @@ services:
         # extends it, so the file drivers are tagged by this same rule.
         App\Domain\Interface\VerifiableDriverInterface:
             tags: ['app.integration_driver']
+        # Connecting by approving in the browser (#235). A provider gains the
+        # button by having one of these; see BrowserLoginFlowRegistry.
+        App\Domain\Interface\BrowserLoginFlowInterface:
+            tags: ['app.integration_browser_login_flow']
         # A calendar sync driver is not an integration driver and must not be
         # tagged as one: it holds no files, and the two registries answer
         # different questions — one takes a Provider, this one takes a
         # CalendarSource that may carry a mail Account instead.
         App\Domain\Interface\CalendarSyncDriverInterface:
             tags: ['app.calendar_sync_driver']
+        # Task lists, the same shape on the same kind of source.
+        App\Domain\Interface\TaskSyncDriverInterface:
+            tags: ['app.task_sync_driver']
         # Address books, keyed on an AddressBookSource for the calendar
         # drivers' reason. The CardDAV driver carries this tag and the
         # integration one: it also proves a connection's credentials.

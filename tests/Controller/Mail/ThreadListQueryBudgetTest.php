@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace App\Tests\Controller\Mail;
 
-use App\Domain\Enum\Calendar\CalendarPaneMode;
+use App\Domain\DTO\Layout\LayoutNode;
+use App\Domain\DTO\Layout\Workspace;
+use App\Domain\DTO\Layout\Workspaces;
+use App\Domain\Enum\Layout\PaneKind;
 use App\Domain\Enum\Mail\LabelRole;
 use App\Domain\Enum\Mail\MessageCategory;
 use App\Domain\Enum\Mail\ThreadingMethod;
 use App\Entity\Label\Label;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
+use App\Entity\User\User;
 use App\Tests\Support\Mail\SeedsMarkerFixtures;
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\DataCollector\DoctrineDataCollector;
@@ -88,7 +92,28 @@ final class ThreadListQueryBudgetTest extends WebTestCase
     // failed (#125, SidebarCounts::unsentDrafts()): one COUNT over a partial
     // index that holds only the marked rows, per page with a sidebar. Not per
     // row, and not in a frame, so FRAME_BUDGET is unchanged again.
-    private const int BUDGET = 29;
+    //
+    // 31 since the sidebar draws the reader's unified inboxes (#265): their
+    // rows (`unified_inbox WHERE usr_id = ?`) and which accounts each holds
+    // (one read of the accounts LEFT JOINed to unified_inbox_account). Both
+    // made once per request, whoever asks (UnifiedInboxes). Their badges and
+    // dots add nothing while one inbox holds every account — they are the
+    // Inbox role's numbers then, already read — and one grouped read each when
+    // there are several.
+    //
+    // 34 since a row can show the sender's picture (#639): other users'
+    // profile pictures by address, the reader's contacts' photos by address,
+    // and the administrator's lookup switch — three reads per PAGE, made once
+    // for every sender on it (SenderPictures::preload() from ThreadRows). A
+    // fourth, the looked-up pictures, is made only while lookups are on.
+    //
+    // 36 since the page knows what is about to happen (#783): the dot on
+    // Happening soon and the moment the workspace tabs' "new" counts can
+    // change by the clock alone — one read over the calendars and one over
+    // the tasks, each answering both (WorkspaceNews::pulse()). The other
+    // workspaces' counts add nothing for somebody with one workspace, which
+    // the fixture user is.
+    private const int BUDGET = 36;
 
     /**
      * The ceiling for the INBOX alone: one above BUDGET, and the one read that
@@ -104,8 +129,11 @@ final class ThreadListQueryBudgetTest extends WebTestCase
      * Its own constant rather than a raised BUDGET, so the other five lists keep
      * the ceiling they had: a shared ceiling raised for one view would let each
      * of the others regress by a query and still pass.
+     *
+     * Raised with BUDGET, by the same two reads, for #265, by the same
+     * three for #639, and by the same two for #783.
      */
-    private const int INBOX_BUDGET = 30;
+    private const int INBOX_BUDGET = 37;
 
     /**
      * The ceiling for the same list NAVIGATED rather than visited.
@@ -138,8 +166,15 @@ final class ThreadListQueryBudgetTest extends WebTestCase
      * to accumulate. Something that pushes a role list over this is chrome
      * creeping back in, and finding out what is the exercise.
      *
+     * Seventeen since rows show the sender's picture (#639). That is list
+     * work, not chrome — the rows are what wear the pictures — and it is two
+     * reads per frame, other users' pictures and the reader's contacts' photos
+     * for every sender on the page, made once (SenderPictures::preload()). The
+     * administrator's lookup switch is the third read on a full page; inside a
+     * frame it is answered by the same read the page already made or, on the
+     * inbox, adds one.
      */
-    private const int FRAME_BUDGET = 15;
+    private const int FRAME_BUDGET = 17;
 
     /**
      * The same ceiling for the INBOX frame alone: sixteen, since the reader's own
@@ -149,8 +184,20 @@ final class ThreadListQueryBudgetTest extends WebTestCase
      * the inbox is the only view that pays for it. It was at fifteen exactly.
      * Separate from FRAME_BUDGET for the reason INBOX_BUDGET is separate from
      * BUDGET.
+     *
+     * Three more since the sender pictures (#639), for the reads FRAME_BUDGET
+     * names, the lookup switch included.
+     *
+     * Eighteen since the inbox is one of the reader's unified inboxes (#265):
+     * the frame has to know which one it is and which accounts it holds, the
+     * same two reads the sidebar makes on a full page, and here they are list
+     * work too — they narrow the list, its count and its tab strip.
+     *
+     * Sixteen since the pager total, every tab's total and every tab's unread
+     * come out of one grouped read (countTabsForUnifiedInbox()): those were
+     * three reads of the whole inbox, the largest fixed cost of a tab click.
      */
-    private const int INBOX_FRAME_BUDGET = 16;
+    private const int INBOX_FRAME_BUDGET = 19;
 
     private KernelBrowser $client;
     private Connection $connection;
@@ -173,11 +220,14 @@ final class ThreadListQueryBudgetTest extends WebTestCase
         $this->account = $this->seedAccount();
         $this->inbox   = $this->seedLabel('Inbox', LabelRole::Inbox);
 
-        // The calendar pane shut. It is open by default now, and an open pane
-        // arrives with its body embedded: a fixed handful of queries of its
-        // own, the same on an empty list as on a full one. What this measures
-        // is what the LIST costs, so the pane stays out of the count.
-        $this->user->calendarPaneMode = CalendarPaneMode::Mail;
+        // A workspace of the list alone. The calendar is in a new user's first
+        // workspace, and a pane on screen arrives with its body embedded: a
+        // fixed handful of queries of its own, the same on an empty list as on
+        // a full one. What this measures is what the LIST costs, so the other
+        // panes stay out of the count.
+        $this->user->setSetting(User::SETTING_WORKSPACES, (new Workspaces([
+            new Workspace('w1', 'Mail', LayoutNode::pane(PaneKind::List)),
+        ], 0))->toArray());
         $this->em->flush();
 
         $this->client->loginUser($this->user);

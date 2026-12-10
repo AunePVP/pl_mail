@@ -1,6 +1,7 @@
 {# templates/compose/_window.html.twig #}
 {% form_theme form '_layout/form/compose_theme.html.twig' %}
 {% import '_partials/_select.html.twig' as select %}
+{% import '_partials/_segmented.html.twig' as seg %}
 
 {#
 Renders in two places:
@@ -28,8 +29,10 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
    which conversation we're in, and which message we're answering. #}
 {% set params = ctx.urlParams %}
 
-{# Window-chrome button. Larger below md so it clears the 44px touch target. #}
-{% set hc = "w-9 h-9 md:w-7 md:h-7 flex items-center justify-center rounded-lg
+{# Window-chrome button. Larger below md so it clears the 44px touch target.
+   32px from md up, the size of every pane header's icon-btn (#678): it was
+   28px, and the dock's ↗ and × were the smallest of the app's three pairs. #}
+{% set hc = "w-9 h-9 md:w-8 md:h-8 flex items-center justify-center rounded-lg
              text-ink-muted hover:text-ink hover:bg-hover transition-colors shrink-0" %}
 {# Formatting-toolbar button: shrink-0 so it keeps its own width when the
    toolbar wraps onto a second row rather than being squeezed thin. #}
@@ -59,6 +62,7 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
              saved:            'compose.status.saved'|trans,
              saveFailed:       'compose.status.save_failed'|trans,
              uploading:        'compose.status.uploading'|trans,
+             fetching:         'compose.status.fetching'|trans,
              newMessage:       'compose.new_message'|trans,
              attachFailed:     'compose.attach_failed'|trans,
              attachRemoveFailed: 'compose.attach_remove_failed'|trans,
@@ -73,8 +77,35 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
              confirmSendAnyway: 'compose.confirm.send_anyway'|trans,
              confirmOpenVariables: 'compose.confirm.open_variables'|trans,
              confirmNoAttachment: 'compose.confirm.no_attachment'|trans,
+             confirmDiscard:   'compose.confirm.discard'|trans,
              tooLarge:         'compose.attach_too_large'|trans({ '%name%': '%s', '%limit%': '%d' }),
              imageFailed:      'compose.image_insert_failed'|trans,
+             notAnImage:       'integration.picker.not_an_image'|trans,
+             imageSizeResizing: 'compose.image_size.resizing'|trans,
+             imageSizeFailed:  'compose.image_size.failed'|trans,
+             imageSizeTotal:   'compose.image_size.total'|trans({ '%size%': '%s' }),
+             imageSizeSaving:  'compose.image_size.saving'|trans,
+             imageSizeEstimate: 'compose.image_size.estimate'|trans,
+             imageSizeOwnSize: 'compose.image_size.own_size'|trans,
+             imageSizeEdgePx:  'compose.image_size.edge_px'|trans({ '%px%': '%s' }),
+             imageSizeEdge:    'compose.image_size.edge'|trans({ '%px%': '%s' }),
+             imageSizeHintHigh: 'compose.image_size.hint_high'|trans,
+             imageSizeHintFine: 'compose.image_size.hint_fine'|trans,
+             imageSizeHintSoft: 'compose.image_size.hint_soft'|trans,
+             imageSizeHintBlocky: 'compose.image_size.hint_blocky'|trans,
+             imageToolbar:     'compose.image_edit.toolbar'|trans,
+             imageSmall:       'compose.image_edit.small'|trans,
+             imageMedium:      'compose.image_edit.medium'|trans,
+             imageLarge:       'compose.image_edit.large'|trans,
+             imageFull:        'compose.image_edit.full'|trans,
+             imageRotateLeft:  'compose.image_edit.rotate_left'|trans,
+             imageRotateRight: 'compose.image_edit.rotate_right'|trans,
+             imageCrop:        'compose.image_edit.crop'|trans,
+             imageCropApply:   'compose.image_edit.crop_apply'|trans,
+             imageCropCancel:  'compose.image_edit.crop_cancel'|trans,
+             imageCropReset:   'compose.image_edit.crop_reset'|trans,
+             imageEditing:     'compose.image_edit.editing'|trans,
+             imageEditFailed:  'compose.image_edit.failed'|trans,
              noSignature:      'compose.signature_none'|trans,
              sealing:          'compose.status.sealing'|trans,
          }|json_encode|e('html_attr') }}"
@@ -87,6 +118,7 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
              linkEdit:    'compose.link.edit'|trans,
              linkInvalid: 'compose.link.invalid'|trans,
              linkUnsafe:  'compose.link.unsafe'|trans,
+             pastePlainDenied: 'compose.paste_plain_denied'|trans,
          }|json_encode|e('html_attr') }}"
          {# Every From option's signature, keyed by the same "accountId|address"
             token the hidden account <select> carries. Handed over in one go so
@@ -94,16 +126,22 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
             a keystroke-level interaction and a network round trip inside it is
             a spinner where a signature should be. See signature_map(). #}
          data-compose--compose-signatures-value="{{ signature_map()|json_encode|e('html_attr') }}"
+         {# The default Bcc of every From option (#692), the same way and for
+            the same reason: changing From swaps the copies the old address
+            asked for for the ones the new one asks for. See default_bcc_map(). #}
+         data-compose--compose-default-bcc-value="{{ default_bcc_map()|json_encode|e('html_attr') }}"
          data-compose--compose-inline-value="{{ inline ? 'true' : 'false' }}"
          {# Encryption: see compose--encryption. Encrypted from the start when
             the draft is already sealed, or when it answers encrypted mail —
             ReplyDraftBuilder leaves a data-quote-sealed marker in the body
             where the decrypted original goes. #}
          {% set answersEncrypted = 'data-quote-sealed' in (form.bodyHtml.vars.value|default('')) %}
+         data-action="compose--encryption:unlocked->compose--compose#saveDraft"
          data-compose--encryption-mode-value="{{ message.sealedDraft or answersEncrypted ? 'on' : 'auto' }}"
          data-compose--encryption-sealed-value="{{ message.sealedDraft ? 'true' : 'false' }}"
          data-compose--encryption-sealed-draft-url-value="{{ message.sealedDraft and message.id ? path('app_compose_sealed_draft', { id: message.id }) : '' }}"
          data-compose--encryption-recipients-url-value="{{ path('app_contact_keys_recipients') }}"
+         data-compose--encryption-policy-url-value="{{ path('app_contact_keys_recipient_policy') }}"
          data-compose--encryption-raw-url-value="{{ path('app_mail_message_raw', { id: 0 })|replace({ '/0/': '/__ID__/' }) }}"
          data-compose--encryption-attachment-url-value="{{ path('app_mail_attachment', { id: 0 })|replace({ '/0': '/__ID__' }) }}?download=1"
          data-compose--encryption-sign-plain-value="{{ app.user.signPlainMail ? 'true' : 'false' }}"
@@ -126,12 +164,15 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
              lockedNotSaved: 'compose.crypto.locked_not_saved'|trans,
              lockedDraft:    'compose.crypto.locked_draft'|trans,
              failedDraft:    'compose.crypto.failed_draft'|trans,
+             unopenable:     'compose.crypto.unopenable'|trans,
              noOwnKey:       'compose.crypto.no_own_key'|trans,
              noOwnCertificate: 'compose.crypto.no_own_certificate'|trans,
              failed:         'compose.crypto.failed'|trans,
              hasKey:         'compose.crypto.has_key'|trans,
              hasCertificate: 'compose.crypto.has_certificate'|trans,
              keyChanged:     'compose.crypto.key_changed'|trans,
+             policyLabel:    'compose.crypto.policy.label'|trans({ '%email%': '%email%' }),
+             policyFailed:   'compose.crypto.policy.failed'|trans,
          }|json_encode|e('html_attr') }}"
          {# 'forward' moves the caret to To, spares the quote-only body the
             empty-mail question, and is the case the quote-collapse setting
@@ -215,8 +256,19 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
           anything taller than about 670px. With a keyboard up the cap becomes
           90vh minus the keyboard — see `.compose-dock .compose-window` in
           app.css, which is what keeps a card lifted clear of an iPad's keyboard
-          from running off the top of the screen instead. #}
-       h-[600px] max-h-[90vh] w-[520px] rounded-pane shadow-float
+          from running off the top of the screen instead.
+
+          Fixed, but not fixed by us: the person sets it by dragging the
+          top-left corner (#507, compose--window-size), and it is kept per
+          device as `--compose-w` / `--compose-h` on <html>. 760 × 600 is the
+          size until they do: wide enough for the formatting bar on one line
+          in every language: about 666px in English, 732px with French's
+          "Sans empattement", and a little room for its longer sizes (#807).
+          `max-w` below still gives a narrower screen the whole width minus a
+          margin. It was 520, and the bar broke onto a second line there.
+          `relative` is for that corner's handle. #}
+       relative h-[var(--compose-h,600px)] max-h-[90vh] w-[var(--compose-w,760px)] md:max-w-[calc(100vw-2rem)]
+       rounded-pane shadow-float
        pane-flat border border-line mb-4
        {% endif %}
        {# Below md *both* variants are the whole screen, Gmail-app style —
@@ -239,6 +291,28 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
        max-md:m-0 max-md:rounded-none max-md:border-0 max-md:shadow-none
        max-md:bg-surface
        max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]">
+        {% if not inline %}
+            {# The resize corner (#507). Top-left, because the dock is anchored
+               bottom-right and the window grows away from that corner. Shown
+               from md up and while the window is neither minimized nor
+               expanded (app.css, "Compose window size"); faint until the
+               window is hovered, so it is there when wanted and not otherwise. #}
+            <button type="button"
+                    data-compose-resize
+                    data-controller="compose--window-size"
+                    data-action="pointerdown->compose--window-size#start dblclick->compose--window-size#reset"
+                    tabindex="-1"
+                    aria-label="{{ 'compose.resize.label'|trans }}"
+                    title="{{ 'compose.resize.hint'|trans }}"
+                    class="hidden md:flex absolute -top-1 -left-1 z-20 w-5 h-5 items-center justify-center
+                           rounded-full cursor-nwse-resize touch-none text-ink-faint
+                           opacity-0 [.compose-window:hover_&]:opacity-100 hover:text-ink
+                           focus:outline-none transition-opacity">
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                    <circle cx="2" cy="2" r="1.2"></circle><circle cx="6" cy="2" r="1.2"></circle><circle cx="2" cy="6" r="1.2"></circle>
+                </svg>
+            </button>
+        {% endif %}
         {{ form_start(form, { attr: { novalidate: 'novalidate', class: 'flex flex-col flex-1 min-h-0' } }) }}
 
         {# ── Header ───────────────────────────────────────────────── #}
@@ -379,6 +453,14 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                     aria-labelledby="{{ form.vars.id }}_from_label"
                     data-compose--compose-target="accountSelect"
                     class="sr-only">
+                {# With no option selected a browser posts the first one, which
+                   is how #704 sent through an account the user never saw: the
+                   window opened on a token that was not among the options. An
+                   empty option in front, selected, posts nothing instead, and
+                   ComposeType refuses a send with no From. #}
+                {% if form.account.vars.value not in form.account.vars.choices|map(c => c.value) %}
+                    <option value="" selected></option>
+                {% endif %}
                 {% for choice in form.account.vars.choices %}
                     <option value="{{ choice.value }}"
                             {% if form.account.vars.value == choice.value %}selected{% endif %}>
@@ -400,10 +482,26 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
             <div data-compose--encryption-target="fields" hidden></div>
 
             {# Encryption, said quietly: who cannot be reached encrypted, or why
-               this message cannot go as it is. #}
+               this message cannot go as it is. With the keys shut, the way to
+               open them is beside it rather than described in it (#841). The
+               settings link opens a tab: this one holds an unsaved message. Both
+               are padded for a finger, and the margin gives the height back. #}
             <p data-compose--encryption-target="hint" hidden
-               data-testid="compose-crypto-hint"
-               class="px-4 pt-1 text-xs text-ink-muted"></p>
+               data-testid="compose-crypto-hint" role="status"
+               class="px-4 pt-1 text-xs text-ink-muted">
+                <span data-compose--encryption-target="hintText"></span>
+                <button type="button" hidden
+                        data-compose--encryption-target="unlockButton"
+                        data-action="compose--encryption#unlock"
+                        class="ml-1 font-medium text-link underline cursor-pointer py-2 -my-2">
+                    {{- 'compose.crypto.unlock'|trans -}}
+                </button>
+                <a hidden href="{{ path('app_settings_page', { page: 'encryption' }) }}" target="_blank" rel="noopener"
+                   data-compose--encryption-target="settingsLink"
+                   class="ml-1 inline-block font-medium text-link underline py-2 -my-2">
+                    {{- 'compose.crypto.settings'|trans -}}
+                </a>
+            </p>
 
             {# ── Refusals that belong to the message, not to one field ──
                This block did not exist, and its absence is what made scheduled
@@ -449,9 +547,11 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                             class="flex-1 flex items-center justify-between gap-2 text-sm
                                    text-ink-soft text-left">
                         <span data-compose--compose-target="fromLabel" id="{{ form.vars.id }}_from_value" class="truncate">
-                            {% for choice in form.account.vars.choices %}
-                                {% if form.account.vars.value == choice.value %}{{ choice.label }}{% endif %}
-                            {% endfor %}
+                            {%- set from_label = null -%}
+                            {%- for choice in form.account.vars.choices -%}
+                                {%- if form.account.vars.value == choice.value %}{% set from_label = choice.label %}{% endif -%}
+                            {%- endfor -%}
+                            {{- from_label ?? ('compose.from_pick'|trans) -}}
                         </span>
                         <i class="fa-solid fa-chevron-down text-[10px] text-ink-faint shrink-0 transition-transform duration-150"
                            data-compose--compose-target="fromChevron"></i>
@@ -500,8 +600,12 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
             {% endif %}
 
             {# ── Cc ───────────────────────────────────────────────── #}
+            {# Folded away until asked for — unless the draft already has a
+               Cc, as a mailto: link with `cc=` or a reopened draft does. A row
+               hidden over addresses that WILL be sent to is a recipient the
+               sender never saw. The same for Bcc, where it matters more. #}
             <div data-compose--compose-target="ccField"
-                 class="flex hidden items-center gap-3 px-4 py-1.5 shrink-0 min-h-[36px]">
+                 class="flex {{ form.ccAddresses.vars.value is empty ? 'hidden' }} items-center gap-3 px-4 py-1.5 shrink-0 min-h-[36px]">
                 <label for="{{ form.ccAddresses.vars.id }}"
                        id="{{ form.ccAddresses.vars.id }}_label"
                        class="text-xs font-medium text-ink-faint w-10 shrink-0 text-right">{{ 'compose.cc'|trans }}</label>
@@ -512,7 +616,7 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
 
             {# ── Bcc ──────────────────────────────────────────────── #}
             <div data-compose--compose-target="bccField"
-                 class="flex hidden items-center gap-3 px-4 py-1.5 shrink-0 min-h-[36px]">
+                 class="flex {{ form.bccAddresses.vars.value is empty ? 'hidden' }} items-center gap-3 px-4 py-1.5 shrink-0 min-h-[36px]">
                 <label for="{{ form.bccAddresses.vars.id }}"
                        id="{{ form.bccAddresses.vars.id }}_label"
                        class="text-xs font-medium text-ink-faint w-10 shrink-0 text-right">{{ 'compose.bcc'|trans }}</label>
@@ -542,7 +646,10 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
 
             </div>
 
-            <div class="flex-1 min-h-[180px] px-4 py-3">
+            {# `relative`: the picture tools (compose/image_editor.js, #515) put
+               their frame and bar here, beside the editor — inside it they
+               would be part of the message. #}
+            <div class="relative flex-1 min-h-[180px] px-4 py-3">
                 {# ── The plain-text surface ─────────────────────────────
                    A draft is in plain-text mode when it has text and no HTML
                    — which is not a flag anywhere, it is simply what such a
@@ -561,6 +668,7 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                 <textarea id="{{ form.bodyText.vars.id }}"
                           name="{{ form.bodyText.vars.full_name }}"
                           data-compose--compose-target="plainBody"
+                          data-action="focus->compose--compose#collapseAttachments"
                           aria-label="{{ 'compose.body_placeholder'|trans }}"
                           placeholder="{{ 'compose.body_placeholder'|trans }}"
                           {% if not plainText %}disabled hidden{% endif %}
@@ -576,7 +684,7 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                         the caret at the end of the signature line, so the first
                         thing typed in a fresh message was concatenated onto the
                         sign-off. See compose--compose#claimWritingSpace. #}
-                     data-action="click->compose--compose#claimWritingSpace"
+                     data-action="click->compose--compose#claimWritingSpace focus->compose--compose#collapseAttachments"
                      contenteditable="true"
                      role="textbox"
                      aria-multiline="true"
@@ -602,7 +710,10 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
             </div>{# end scroller #}
 
             {# ── Attachments ──────────────────────────────────────── #}
-            <div data-compose--compose-target="attachments" class="shrink-0">
+            {# `group/attachments`: compose--compose sets data-collapsed here
+               while somebody is writing, and the strip folds to its one-line
+               summary (see the partial) so the message gets the room. #}
+            <div data-compose--compose-target="attachments" class="shrink-0 group/attachments">
                 {# `live: false` — the chips are already part of the window
                    that is arriving, and animating them here would play a
                    staggered entrance inside an element playing its own. The
@@ -625,17 +736,22 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                by construction at every width and in both compose modes. It is
                also why none of them need the `max-md:fixed` viewport pinning
                they used to carry: that was a workaround for the sideways
-               scrollers, and the scrollers are gone. #}
+               scrollers, and the scrollers are gone.
+
+               Since the row stopped wrapping, most of them open over their own
+               button instead (place_above.js) and this block is only where
+               they sit without the browser's popover API. #}
             <div class="relative px-2 md:px-3 pb-2 md:pb-3 pt-1 shrink-0">
 
                 {# ── Link popover ─────────────────────────────────────
                    Shared with the settings signature editor, which runs the
                    same toolbar controller and had the same `prompt()`. The
                    positioning is passed in because it is the one thing the two
-                   hosts disagree about: here it is anchored to the toolbar
-                   BLOCK, which spans the window — the link button itself sits
-                   in a row that wraps, and a popover anchored to it would hang
-                   off whichever edge the button wrapped to.
+                   hosts disagree about: here `place: 'above'` opens it over the
+                   link button (or over the link in the body it describes), in
+                   the top layer — see place_above.js. The row no longer wraps,
+                   so the button's x is a place worth opening at; `class` is
+                   only where it sits if the browser has no popover API.
 
                    `enter: 'rise'` for the same reason it is anchored upwards:
                    the popover should travel away from the toolbar it is pinned
@@ -645,6 +761,7 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                     id:    form.vars.id,
                     class: 'absolute bottom-full mb-2 left-2 right-2 md:left-auto md:right-3 md:w-80',
                     enter: 'rise',
+                    place: 'above',
                 }, with_context = false) }}
 
                 {# ── Plain-text warning ───────────────────────────────
@@ -849,6 +966,7 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                         { action: 'outdent',        icon: 'fa-outdent',      label: 'compose.outdent'         },
                         { action: 'indent',         icon: 'fa-indent',       label: 'compose.indent'          },
                         { divider: true },
+                        { action: 'pastePlain',     icon: 'fa-paste',        label: 'compose.paste_plain'     },
                         { action: 'undo',           icon: 'fa-rotate-left',  label: 'compose.undo'            },
                         { action: 'redo',           icon: 'fa-rotate-right', label: 'compose.redo'            },
                     ] %}
@@ -875,8 +993,21 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                    column while the trash can floated at the right of it. Flat,
                    they wrap as one run: pill and four icons on the first line,
                    the remaining five on the second, and two rows at 320px as
-                   well as at 393px. #}
-                <div class="flex flex-wrap items-center gap-1">
+                   well as at 393px.
+
+                   No longer wrapping at all: one row, ⋮ at its right end, and
+                   the icons that do not fit folded into ⋮ from the right
+                   (compose--action-overflow). A second row cost the body a
+                   line, and moved every icon after the break away from where
+                   the hand had learned it. Send and Aa never fold. #}
+                {# The buttons after Send stand in the person's own order
+                   (compose_action_order(), "Arrange buttons" under ⋮): a CSS
+                   `order` each, so the markup below keeps one sequence. #}
+                {% set actionOrder = compose_action_order() %}
+                <div data-controller="compose--action-overflow"
+                     data-compose--action-overflow-url-value="{{ path('app_settings_compose_action_order') }}"
+                     data-compose--action-overflow-default-order-value="{{ enum('App\\Domain\\Enum\\Mail\\ComposeAction').cases()|map(action => action.value)|json_encode|e('html_attr') }}"
+                     class="flex flex-nowrap items-center gap-1 min-w-0">
                     {# The Send pill — the desktop's home for it, `hidden
                        md:flex` inside the partial. Below md the same pill is
                        rendered in the window header instead, where the phone
@@ -898,9 +1029,11 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                             {# "Aa" on its face is the accessible name; the
                                title enlarges on it without replacing it. #}
                             title="{{ 'compose.formatting'|trans }}"
+                            data-compose-action="format" style="order: {{ actionOrder.format }}"
                             class="{{ ic }} text-sm font-bold tracking-tighter">Aa</button>
-                    <button type="button"
+                    <button type="button" data-compose--action-overflow-target="item"
                             data-action="click->compose--compose#openFilePicker"
+                            data-compose-action="attach" style="order: {{ actionOrder.attach }}"
                             title="{{ 'compose.attach'|trans }}"
                             aria-label="{{ 'compose.attach'|trans }}"
                             class="{{ ic }}"><i class="fa-solid fa-paperclip" aria-hidden="true"></i></button>
@@ -916,8 +1049,9 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                        is pressed. Without it the selection collapses before
                        the popover has had a chance to read it, and the text
                        field prefills empty. #}
-                    <button type="button" data-compose--compose-toolbar-action
+                    <button type="button" data-compose--compose-toolbar-action data-compose--action-overflow-target="item"
                             data-compose--compose-toolbar-target="linkBtn"
+                            data-compose-action="link" style="order: {{ actionOrder.link }}"
                             data-compose--compose-target="richOnly"
                             data-action="click->compose--compose-toolbar#insertLink"
                             aria-haspopup="dialog"
@@ -939,10 +1073,11 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                        failed to do above md, where a 352px panel hung off the
                        side of a 520px dock. One rule now covers the dock, an
                        inline reply, expanded, and a phone. #}
-                    <div data-controller="ui--dropdown compose--emoji-picker"
+                    <div data-controller="ui--dropdown compose--emoji-picker" data-compose--action-overflow-target="item"
+                         data-compose-action="emoji" style="order: {{ actionOrder.emoji }}"
                          data-action="ui--dropdown:opened->compose--emoji-picker#build"
                          data-compose--emoji-picker-locale-value="{{ app.request.locale|split('_')|first }}"
-                         data-compose--emoji-picker-data-source-value="{{ asset('emoji/' ~ (app.request.locale|split('_')|first in ['de', 'fr', 'zh'] ? app.request.locale|split('_')|first : 'en') ~ '/data.json') }}"
+                         data-compose--emoji-picker-data-source-value="{{ asset('emoji/' ~ (app.request.locale|split('_')|first in ['de', 'fr', 'zh', 'ja'] ? app.request.locale|split('_')|first : 'en') ~ '/data.json') }}"
                          data-compose--emoji-picker-i18n-value="{{ {
                              categoriesLabel:         'compose.emoji.categories'|trans,
                              emojiUnsupportedMessage: 'compose.emoji.unsupported'|trans,
@@ -1010,9 +1145,10 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                        the recipient, and only the first is restricted to
                        image/*. Paste and drag-drop reach the same endpoint —
                        see _handleBodyPaste in the controller. #}
-                    <button type="button" data-compose--compose-toolbar-action
+                    <button type="button" data-compose--compose-toolbar-action data-compose--action-overflow-target="item"
                             data-compose--compose-target="richOnly"
                             data-action="click->compose--compose#openImagePicker"
+                            data-compose-action="image" style="order: {{ actionOrder.image }}"
                             title="{{ 'compose.image'|trans }}"
                             aria-label="{{ 'compose.image'|trans }}"
                             class="{{ ic }}"><i class="fa-regular fa-image" aria-hidden="true"></i></button>
@@ -1026,9 +1162,10 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                        means it goes out end-to-end encrypted. Green when it
                        does, whoever decided it — the lock must never look the
                        same for mail that leaves readable. #}
-                    <button type="button"
+                    <button type="button" data-compose--action-overflow-target="item"
                             aria-pressed="false"
                             data-compose--encryption-target="encryptButton"
+                            data-compose-action="encrypt" style="order: {{ actionOrder.encrypt }}"
                             data-action="click->compose--encryption#toggleEncrypt"
                             title="{{ 'compose.encrypt'|trans }}"
                             aria-label="{{ 'compose.encrypt'|trans }}"
@@ -1042,9 +1179,10 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                        replaced in place rather than a second one appended —
                        which is the same operation the From switch performs, and
                        deliberately the same code. #}
-                    <button type="button" data-compose--compose-toolbar-action
+                    <button type="button" data-compose--compose-toolbar-action data-compose--action-overflow-target="item"
                             data-compose--compose-target="richOnly"
                             data-action="click->compose--compose#insertSignature"
+                            data-compose-action="signature" style="order: {{ actionOrder.signature }}"
                             title="{{ 'compose.signature'|trans }}"
                             aria-label="{{ 'compose.signature'|trans }}"
                             class="{{ ic }}"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i></button>
@@ -1072,7 +1210,8 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                        No variable of its own, for the reason the assistant's
                        button below documents: this template is included `only`
                        from the two undo streams. #}
-                    <div data-controller="ui--dropdown compose--template-picker"
+                    <div data-controller="ui--dropdown compose--template-picker" data-compose--action-overflow-target="item" data-ui--dropdown-place-value="above"
+                         data-compose-action="template" style="order: {{ actionOrder.template }}"
                          data-action="ui--dropdown:opened->compose--template-picker#load"
                          data-compose--template-picker-panel-url-value="{{ path('app_compose_templates_panel') }}"
                          data-compose--template-picker-save-url-value="{{ path('app_compose_templates_save_draft') }}"
@@ -1094,21 +1233,6 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                                     md:left-auto md:right-3 md:w-[30rem] z-30 popover overflow-hidden"></div>
                     </div>
 
-                    {# ── More options ──────────────────────────────────
-                       Same dropdown shape as the schedule menu above: a `menu`
-                       target that starts hidden and `bottom-full` so it opens
-                       upwards out of a window already at the bottom of the
-                       screen. Like the emoji panel it has no `relative` wrapper
-                       of its own, so it anchors to the toolbar block instead of
-                       to a button whose x depends on where the row wrapped.
-
-                       The two form fields inside it are REAL widgets, not
-                       decoration. ComposeType maps both onto the Message and
-                       the window renders with `render_rest: false`, so until
-                       they are drawn here every autosave binds priority to null
-                       and readReceiptRequested to false — that is, the menu
-                       being rendered is what makes the fields exist at all.
-                       They ride the existing draft/send POSTs; no new route. #}
                     {# ── Help me write ────────────────────────────────────
                        Rendered only where an administrator switched it on, and
                        asked through a Twig FUNCTION rather than a variable: this
@@ -1122,7 +1246,8 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                        exists, which is exactly when somebody is most likely to
                        ask for a first draft. #}
                     {% if ai_writing_help_enabled() %}
-                        <div data-controller="ui--dropdown compose--ai-assist"
+                        <div data-controller="ui--dropdown compose--ai-assist" data-compose--action-overflow-target="item" data-ui--dropdown-place-value="above"
+                             data-compose-action="assistant" style="order: {{ actionOrder.assistant }}"
                              data-compose--encryption-target="aiAssist"
                              data-compose--ai-assist-url-value="{{ path('app_compose_assist_stream') }}"
                              {# ctx.replyTo, not a variable of our own: the context object is what
@@ -1462,9 +1587,85 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                         </div>
                     {% endif %}
 
-                    <div data-controller="ui--dropdown">
+                    {# Attach from a connected service. Sized to what the user
+                       actually has: nothing at all with no connections, the
+                       provider's own button with one, a menu only once there
+                       is a choice to make. #}
+                    {% if pickerIntegrations|length == 1 %}
+                        {% set only = pickerIntegrations|first %}
+                        <button type="button" data-compose--action-overflow-target="item"
+                                aria-label="{{ 'integration.picker.attach_from'|trans({ '%name%': only.name }) }}"
+                                data-controller="ui--modal"
+                                data-ui--modal-title-value="{{ only.name }}"
+                                data-ui--modal-size-value="{{ only.provider.isMediaLibrary ? 'full' : 'wide' }}"
+                                data-integration-id="{{ only.id }}"
+                                data-action="click->compose--compose#openIntegrationPicker"
+                                data-compose-action="service" style="order: {{ actionOrder.service }}"
+                                title="{{ 'integration.picker.attach_from'|trans({ '%name%': only.name }) }}"
+                                class="{{ ic }}"><i class="{{ only.provider.icon }}"></i></button>
+                    {% elseif pickerIntegrations|length > 1 %}
+                        <div data-controller="ui--dropdown" data-compose--action-overflow-target="item" data-ui--dropdown-place-value="above"
+                             data-compose-action="service" style="order: {{ actionOrder.service }}">
+                            <button type="button"
+                                    data-action="click->ui--dropdown#toggle"
+                                    aria-label="{{ 'integration.picker.attach_from_service'|trans }}"
+                                    title="{{ 'integration.picker.attach_from_service'|trans }}"
+                                    class="{{ ic }}"><i class="fa-solid fa-cloud-arrow-down"></i></button>
+                            {# Anchored to the toolbar block, same as the more-
+                               options menu above and for the same reason: this
+                               button is in the wrapping row too, and a menu
+                               anchored to it lands wherever the row wrapped. #}
+                            <div data-ui--dropdown-target="menu" hidden
+                                 data-enter="rise"
+                                 class="absolute bottom-full mb-2 left-2 right-2
+                                        md:left-auto md:right-3 md:w-64 z-30 popover py-1">
+                                {% for integration in pickerIntegrations %}
+                                    <button type="button"
+                                            data-controller="ui--modal"
+                                            data-ui--modal-title-value="{{ integration.name }}"
+                                            data-ui--modal-size-value="{{ integration.provider.isMediaLibrary ? 'full' : 'wide' }}"
+                                            data-integration-id="{{ integration.id }}"
+                                            data-action="click->compose--compose#openIntegrationPicker click->ui--dropdown#close"
+                                            class="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-ink-muted hover:bg-hover hover:text-ink transition-colors text-left">
+                                        <i class="{{ integration.provider.icon }} w-4 text-center" aria-hidden="true"></i>
+                                        <span class="truncate">{{ integration.name }}</span>
+                                    </button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    {% endif %}
+
+                    <button type="button" data-compose--action-overflow-target="item"
+                            data-action="compose--compose#discard"
+                            data-compose-action="discard" style="order: {{ actionOrder.discard }}"
+                            title="{{ 'compose.discard'|trans }}"
+                            aria-label="{{ 'compose.discard'|trans }}"
+                            class="{{ ic }} hover:text-danger">
+                        <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
+                    </button>
+
+                    {# ── More options ──────────────────────────────────
+                       Last in the row, where the icons that do not fit go.
+                       Same dropdown shape as the schedule menu above: a `menu`
+                       target that starts hidden and `bottom-full` so it opens
+                       upwards out of a window already at the bottom of the
+                       screen. Like the emoji panel it has no `relative` wrapper
+                       of its own, so it anchors to the toolbar block instead of
+                       to a button whose x depends on where the row wrapped.
+
+                       The two form fields inside it are REAL widgets, not
+                       decoration. ComposeType maps both onto the Message and
+                       the window renders with `render_rest: false`, so until
+                       they are drawn here every autosave binds priority to null
+                       and readReceiptRequested to false — that is, the menu
+                       being rendered is what makes the fields exist at all.
+                       They ride the existing draft/send POSTs; no new route. #}
+                    <div data-controller="ui--dropdown" data-ui--dropdown-place-value="above"
+                         data-compose--action-overflow-target="more"
+                         style="order: {{ actionOrder.more }}">
                         <button type="button"
                                 data-action="click->ui--dropdown#toggle"
+                                data-compose--encryption-target="moreButton"
                                 title="{{ 'compose.more_options'|trans }}"
                                 aria-label="{{ 'compose.more_options'|trans }}"
                                 class="{{ ic }}"><i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i></button>
@@ -1494,6 +1695,12 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                              data-enter="rise"
                              class="absolute bottom-full mb-2 left-2 right-2
                                     md:left-auto md:right-3 md:w-64 z-30 popover py-1">
+
+                            {# The action bar's icons that did not fit beside
+                               this button, put here by compose--action-overflow
+                               in the order they stand in the bar. #}
+                            <div data-compose--action-overflow-target="list" hidden
+                                 class="pb-1 mb-1 border-b border-line"></div>
 
                             {# Plain text. A toggle, not a submit: what it
                                 changes is which surface the body lives in, and
@@ -1565,60 +1772,42 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
                                        class="rounded border-line accent-accent">
                                 <span>{{ 'compose.read_receipt'|trans }}</span>
                             </label>
+
+                            <div class="my-1 border-t border-line"></div>
+
+                            {# Puts the bar into arranging: every button on
+                               show, dragged or moved with the arrow keys, until
+                               Done. See compose--action-overflow#arrange. #}
+                            <button type="button"
+                                    data-action="click->ui--dropdown#close click->compose--action-overflow#arrange"
+                                    class="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-ink-muted
+                                           hover:bg-hover hover:text-ink transition-colors text-left">
+                                <i class="fa-solid fa-arrows-left-right w-4 text-center" aria-hidden="true"></i>
+                                <span>{{ 'compose.arrange.menu'|trans }}</span>
+                            </button>
                         </div>
                     </div>
 
-                    {# Attach from a connected service. Sized to what the user
-                       actually has: nothing at all with no connections, the
-                       provider's own button with one, a menu only once there
-                       is a choice to make. #}
-                    {% if pickerIntegrations|length == 1 %}
-                        {% set only = pickerIntegrations|first %}
-                        <button type="button"
-                                data-controller="ui--modal"
-                                data-ui--modal-title-value="{{ only.name }}"
-                                data-ui--modal-size-value="{{ only.provider.isMediaLibrary ? 'full' : 'wide' }}"
-                                data-integration-id="{{ only.id }}"
-                                data-action="click->compose--compose#openIntegrationPicker"
-                                title="{{ 'integration.picker.attach_from'|trans({ '%name%': only.name }) }}"
-                                class="{{ ic }}"><i class="{{ only.provider.icon }}"></i></button>
-                    {% elseif pickerIntegrations|length > 1 %}
-                        <div data-controller="ui--dropdown">
-                            <button type="button"
-                                    data-action="click->ui--dropdown#toggle"
-                                    title="{{ 'integration.picker.attach_from_service'|trans }}"
-                                    class="{{ ic }}"><i class="fa-solid fa-cloud-arrow-down"></i></button>
-                            {# Anchored to the toolbar block, same as the more-
-                               options menu above and for the same reason: this
-                               button is in the wrapping row too, and a menu
-                               anchored to it lands wherever the row wrapped. #}
-                            <div data-ui--dropdown-target="menu" hidden
-                                 data-enter="rise"
-                                 class="absolute bottom-full mb-2 left-2 right-2
-                                        md:left-auto md:right-3 md:w-64 z-30 popover py-1">
-                                {% for integration in pickerIntegrations %}
-                                    <button type="button"
-                                            data-controller="ui--modal"
-                                            data-ui--modal-title-value="{{ integration.name }}"
-                                            data-ui--modal-size-value="{{ integration.provider.isMediaLibrary ? 'full' : 'wide' }}"
-                                            data-integration-id="{{ integration.id }}"
-                                            data-action="click->compose--compose#openIntegrationPicker click->ui--dropdown#close"
-                                            class="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-ink-muted hover:bg-hover hover:text-ink transition-colors text-left">
-                                        <i class="{{ integration.provider.icon }} w-4 text-center" aria-hidden="true"></i>
-                                        <span class="truncate">{{ integration.name }}</span>
-                                    </button>
-                                {% endfor %}
-                            </div>
-                        </div>
-                    {% endif %}
-
-                    <button type="button"
-                            data-action="compose--compose#discard"
-                            title="{{ 'compose.discard'|trans }}"
-                            aria-label="{{ 'compose.discard'|trans }}"
-                            class="{{ ic }} hover:text-danger">
-                        <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
-                    </button>
+                    {# While arranging: what to do, and the way out. Over the
+                       bar, anchored to the toolbar block like the menus, so it
+                       does not cover the buttons being moved. #}
+                    <div data-compose--action-overflow-target="arrangeBar" hidden
+                         data-enter="rise"
+                         role="dialog"
+                         aria-label="{{ 'compose.arrange.menu'|trans }}"
+                         class="absolute bottom-full mb-2 left-2 right-2 md:left-auto md:right-3 md:w-80 z-30 popover
+                                flex items-center gap-2 p-2 pl-3">
+                        <span class="flex-1 min-w-0 text-xs text-ink-muted">{{ 'compose.arrange.hint'|trans }}</span>
+                        <button type="button" data-action="click->compose--action-overflow#resetOrder"
+                                class="shrink-0 h-8 px-2.5 rounded-lg text-xs font-medium text-ink-soft hover:bg-hover transition-colors">
+                            {{- 'compose.arrange.reset'|trans -}}
+                        </button>
+                        <button type="button" data-action="click->compose--action-overflow#done"
+                                data-compose--action-overflow-target="doneButton"
+                                class="shrink-0 h-8 px-3 rounded-lg text-xs font-medium bg-accent text-accent-ink hover:bg-accent-strong transition-colors">
+                            {{- 'compose.arrange.done'|trans -}}
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -1626,6 +1815,45 @@ Variables: form, message, ctx (an App\Domain\DTO\Mail\ComposeContext)
 
         <input type="hidden" name="{{ form.vars.full_name }}[_token]" value="{{ csrf_token('compose') }}">
         {{ form_end(form, { render_rest: false }) }}
+
+        {# ── Encryption per recipient (#703) ─────────────────────────────
+           Opened by the lock (toolbar or More options) and lifted over it by
+           compose--encryption: whether mail to each address is encrypted
+           from now on. Outside the form on purpose — its radios are saved on
+           their own (RecipientPolicies), and inside the form every autosave
+           would post them as fields the form does not have.
+
+           A dialog that needs no answer: it starts on what is stored, and a
+           click, a focus or an Escape anywhere else closes it. The rows are
+           cloned from the two templates, one per recipient. #}
+        <div data-compose--encryption-target="policyPanel" hidden
+             data-enter="rise"
+             data-testid="compose-encrypt-policy"
+             role="dialog" aria-labelledby="{{ frame }}-encrypt-policy-heading"
+             class="popover w-80 p-3">
+            <p id="{{ frame }}-encrypt-policy-heading" class="text-xs font-semibold text-ink">{{ 'compose.crypto.policy.heading'|trans }}</p>
+            <p class="mt-0.5 mb-2 text-[11px] text-ink-muted">{{ 'compose.crypto.policy.hint'|trans }}</p>
+            <ul data-compose--encryption-target="policyList" class="space-y-2"></ul>
+        </div>
+        <template data-compose--encryption-target="policyRow">
+            <li class="flex items-center justify-between gap-3">
+                <span data-policy-email class="min-w-0 truncate text-xs text-ink"></span>
+                {{ seg.control('encrypt-policy', [
+                    { value: 'always', label: 'compose.crypto.policy.on'|trans },
+                    { value: 'never',  label: 'compose.crypto.policy.off'|trans },
+                    { value: 'auto',   label: 'compose.crypto.policy.auto'|trans },
+                ], 'auto', {
+                    width:  'w-36',
+                    action: 'change->compose--encryption#setPolicy',
+                }) }}
+            </li>
+        </template>
+        <template data-compose--encryption-target="policyNoKey">
+            <li class="flex items-center justify-between gap-3">
+                <span data-policy-email class="min-w-0 truncate text-xs text-ink"></span>
+                <span class="shrink-0 text-[11px] text-ink-faint">{{ 'compose.crypto.policy.no_key'|trans }}</span>
+            </li>
+        </template>
 
     </div>
 </turbo-frame>

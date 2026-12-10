@@ -20,6 +20,10 @@ and SMTP details from your provider's documentation.
 A blank form starts on port 993 with SSL for incoming and port 587 with STARTTLS for outgoing,
 which is what nearly every provider wants.
 
+**Labels** asks where the labels you give this account's mail are kept: **Only in plMail**, the
+default, or **On the server too**, as IMAP keywords, so other mail apps show them too. See
+[Labels as keywords](#labels-as-keywords); the switch is in the account's folders for later.
+
 **Test connection** probes IMAP and SMTP separately and reports each. Saving does not depend on it,
 but an account that stores cleanly and cannot log in is the failure worth catching now rather than
 at the first sync, so the probe runs again on save and its outcome is remembered on the account.
@@ -37,6 +41,21 @@ mailbox and syncs the moment something changes, with a scheduled sweep every fif
 behind it.
 
 See [IMAP and SMTP](../providers/imap-smtp.md) for the settings servers disagree about.
+
+### An account that only sends, or only receives
+
+The **Incoming** and **Outgoing** headings each carry a switch, **Receive mail** and **Send mail**,
+both on. Switch one off and its fields fold away; its server is then not needed. At least one stays
+on.
+
+- **Receive mail** off is for an account that only sends, such as an SMTP relay like SMTP2go, which
+  has no mailbox to read. plMail never tries to sync it, offers it in **From**, and keeps what you
+  send through it under Sent in plMail, since there is no server folder to put a copy in.
+- **Send mail** off is for an account that only receives. It syncs as usual and is not offered in
+  **From**.
+
+The same two switches are on **Edit account**, so either half can be switched on later with its
+server filled in; see [Mail, calendar and contacts](#mail-calendar-and-contacts).
 
 ## Adding a POP3 mailbox
 
@@ -86,6 +105,13 @@ button does anything. Once that is done, **Add account** offers **Continue with 
 **Continue with Microsoft** on the **OAuth** tab, and the whole flow is the provider's own consent
 screen — no password is stored here at all.
 
+Above the two buttons, tick what the account is for: **Receive mail**, **Send mail**, **Calendar**,
+**Contacts** and **Tasks**, all of them by default. **Tasks** is Microsoft To Do, so it asks Google
+for nothing. Sending asks Google or Microsoft for the same permission as
+receiving. The consent screen then asks only for those. A Google account connected for its
+calendar alone is never asked for access to its mail, and does not show up in the mail sidebar. You
+can switch the others on later; see [Mail, calendar and contacts](#mail-calendar-and-contacts).
+
 **Grant everything the consent screen asks for.** Google's screen lists the permissions as separate
 tick boxes and lets you decline any of them — and declining one does not fail the sign-in. The
 account connects, plMail says so, and the part you withheld quietly does not work: calendars that
@@ -129,19 +155,33 @@ and it is **not** a status light. Whether an account is actually working is answ
 
 You change it with the coloured swatch on the account's row, which opens the palette of eight.
 That control is on **every** account, Gmail and Outlook ones included, which is why it is not a
-field in **Edit account**: that form is closed to them. The sidebar dot changes at once, and every
-list you open afterwards wears the new colour on that account's messages; a list already open in
-another tab repaints when it reloads. Choosing a colour another account already wears is allowed,
-so two accounts can be made a pair.
+field in **Edit account**: that form is closed to them. Picking a colour previews it on the button
+and the sidebar dot; **Save** keeps it, and **Cancel**, Escape or a click elsewhere puts the old
+one back. Every list you open afterwards wears the new colour on that account's messages; a list
+already open in another tab repaints when it reloads. Choosing a colour another account already
+wears is allowed, so two accounts can be made a pair.
+
+If the eight are hard to tell apart for you, the ninth swatch is a **custom colour**: pick one with
+the colour well or type its hex code (`#0072b2`, with or without the `#`). A custom colour is one
+value on every theme, where each of the eight has a light and a dark shade, so the menu shows its
+contrast against your current theme's background and against plain light and dark ones (the current
+row is left out when your theme is one of those two). Below 3:1 a row says the colour is faint
+there; you can still save it. Choosing one of the eight again goes back to the palette.
+
+With many accounts the colours stop helping. **Account dots** in Settings → General → Layout &
+controls → Sidebar takes the dots out of the sidebar, and **Account corner** under Message list takes
+the triangle off message rows; the two are separate switches. The swatches here stay, since they are
+how a colour is chosen.
 
 Each row offers:
 
 | Control | Effect |
 |---|---|
-| **Colour swatch** | Opens the palette; the colour you pick is the account's from then on — on any account |
+| **Rename** (signature icon) | Gives the account a nickname, shown instead of its address; empty shows the address again — on any account; see [Nickname](#nickname) |
+| **Colour swatch** | Opens the palette and a custom colour; the colour you save is the account's from then on — on any account |
 | **Make primary** | Sends new messages from this account by default — on any row but the primary's |
-| **Disable account** / **Enable account** | Stops or resumes syncing without deleting anything |
-| **Edit account** | Server settings and password — password accounts only |
+| **Mail, calendar and contacts** (switch icon) | Switches receiving, sending, calendar and contacts on or off for this account, and removes synced mail while receiving is off; see [Mail, calendar and contacts](#mail-calendar-and-contacts) |
+| **Edit account** | Server settings and password — password accounts only. The address is shown but can't be changed |
 | **Folders** | The account's IMAP folders: switch each on or off, and make, rename or delete your own — IMAP accounts only; see [Folders](#folders) |
 | **Follow Outlook categories** (tags icon) | Off by default; on, a category put on or taken off in Outlook puts the label on or takes it off here — Microsoft accounts only; see [Labels as Outlook categories](#labels-as-outlook-categories) |
 | **Move to offers labels** (open folder icon) | Off by default; on, **Move to** lists this account's labels as well as the inbox, spam and trash, and moving there puts the label on and takes the mail out of the inbox, as Gmail does — Gmail accounts only; see [Move to](mail.md#move-to) |
@@ -154,6 +194,15 @@ Removing an account deletes its synced mail from plMail's database and nothing a
 also tries to tear down any push registration it had, so nothing is left pointing at an account
 that no longer exists.
 
+Removing runs in the background, because a large mailbox takes longer to delete than a page request
+is allowed to last. As soon as you confirm, every service of the account is switched off, so it
+stops syncing and sending, and the primary moves to another account if it has to. The row stays
+in the list, greyed out with nothing to press, and shows how many messages are gone so far; the
+same progress shows under **Background work** in the top bar. The row disappears when the account is
+gone. If the removal fails, the indicator says why, and the account comes back as an ordinary row
+with its services off and part of its mail removed; pressing **Remove account** again continues
+from there.
+
 Anything else that takes a registration away now hands it back to the provider the same way —
 deleting a calendar, unticking one, disconnecting a connection, and an administrator's data reset.
 The attempt is best-effort: a provider that refuses, that has already expired the channel, or that
@@ -162,6 +211,62 @@ because Google is unreachable is a worse outcome than a channel that lapses on i
 week.
 
 On the edit form, leaving the password field blank keeps the stored one.
+
+### Nickname
+
+An account can have a **nickname**, such as "Alerts", "Non-profit" or "Personal", which plMail shows
+wherever it names the account instead of the address: the sidebar, the account lists in Settings, the
+corner of a message row, the filter and label forms, and the Android and iOS apps. Settings still
+shows the address under it. Set it with the **Rename** button on the account's row, on any account,
+Gmail and Outlook ones included; leave the field empty to show the address again. A nickname is up to
+40 characters.
+
+It is separate from the sender name that goes into From:, and from the address itself. **The address
+can't be changed once the account exists.** It used to be editable in **Edit account**, but the
+account went on being shown, and sending, as the address it was added with, so changing it renamed
+nothing. To call an account something else, give it a nickname; to use a different address, add it as
+another account or as an [alias](#sending-aliases).
+
+### Mail, calendar and contacts
+
+Each account is used for up to four things — receiving mail, sending mail, its calendars and its
+contacts — and each is switched on or off on its own, from the switch icon on the account's row.
+All four are on for an account you add, except what you switch off on the form or untick when
+connecting Gmail or Outlook.
+
+Switching something off stops plMail talking to the server about it, in both directions. It never
+removes what is already here:
+
+| Switched off | What stops | What stays |
+|---|---|---|
+| **Receive mail** | Syncing, push, and every change going back to the server — read, archive, move, delete, folders | The mail already synced. The account stays in the sidebar while it holds any, and its own pages list it; the unified inboxes, badge counts, search across accounts and new-mail notifications leave it out |
+| **Send mail** | The account in **From**, and everything going out through it — mail you send, scheduled sends that come due, read receipts | Drafts. A scheduled message that comes due is marked as not sent, with the reason |
+| **Calendar** | Syncing the account's calendars | Their events. An edit made meanwhile waits, and goes out when you switch the calendar back on |
+| **Contacts** | Syncing the account's address books | Their contacts. An edit waits the same way; a contact deleted outright comes back with the first sync |
+| **Tasks** | Syncing the account's Microsoft To Do lists | Their tasks. An edit waits the same way |
+
+**Tasks** is there for a Microsoft account only, since it is Microsoft To Do; see
+[Tasks](tasks.md#microsoft-to-do). It is off for an account connected before plMail had it, and
+switching it on asks Microsoft for the permission first.
+
+Changes you make to mail while receiving is off stay in plMail. When you switch it back on, the next
+sync reads the server again, and where the two disagree the server wins.
+
+An account whose sending is off cannot be the one new mail is sent from. If it was the primary, the
+primary moves to the first account that sends.
+
+A password account that was never given a server for one half — no incoming server on a relay, no
+SMTP server on a mailbox without one — shows **Set up…** instead of that switch. It opens the
+account form, where the half has the same switch; switch it on, fill in the server and save.
+
+On a Gmail or Outlook account, switching on something the account was not connected for needs
+the provider's permission first. The switch then says **Allow…** and opens the provider's consent
+screen; when you come back, it is on.
+
+**Remove synced mail from plMail** appears under the switches while receiving is off. It deletes this
+account's mail from plMail's database — threads, messages, attachments — and nothing on the server,
+whether receiving is on or off. It runs in the background. Folders and labels stay. If you switch
+receiving back on afterwards, plMail downloads the mailbox again from the start.
 
 ## Per-account settings
 
@@ -210,6 +315,10 @@ off by default, and all it bought was an organisation that existed only in plMai
 moment you opened Gmail. It only ever affects changes made from then on; labels that already exist
 are not pushed retroactively.
 
+A label deleted in Gmail stays in plMail's sidebar, empty: Gmail takes a deleted label off every
+mail, and plMail does the same for that account. Delete it here too if you no longer want it. Filing
+mail under it from plMail makes the label in Gmail again.
+
 On a plain IMAP account a label never creates, renames or deletes a folder on the server, and it
 never moves mail. Folders are made, renamed and deleted in the account's own folder list — see
 [Folders](#folders). Where a label goes instead is the next section.
@@ -219,13 +328,16 @@ never moves mail. Folders are made, renamed and deleted in the account's own fol
 IMAP has tags of its own: keywords, which a server keeps on each message beside `\Seen` and
 `\Flagged`, and which other mail apps show — Thunderbird as its tags, for one. **Labels as keywords**,
 at the top of an IMAP account's folder list, puts your labels there. It is off by default, and then
-a label on IMAP mail stays in plMail, as it always has.
+a label on IMAP mail stays in plMail, as it always has. Adding an IMAP account asks the same
+question.
 
 Switched on, putting a label on a conversation writes it to the server as a keyword on each of its
 messages, and taking it off removes it. A keyword set or cleared in another mail app puts the label
 on or takes it off here, within seconds when plMail is idling on the folder and at the next sync
-otherwise; a keyword plMail has not seen before becomes a new label. Labels still never move mail,
-and a label that is a folder on the account stays a folder.
+otherwise; a keyword plMail has not seen before becomes a new label. Capitals do not count, as they
+do not for IMAP: a keyword `paperless` that another tool sets puts your label **Paperless** on, not a
+second label beside it. Labels still never move mail, and a label that is a folder on the account
+stays a folder.
 
 Switching it on asks each folder whether the server keeps keywords there, and the list says what it
 answered: **This server keeps keywords**, **This server keeps no keywords** (labels then stay in
@@ -239,6 +351,8 @@ the same name. Keywords that mean something to mail apps — `$Junk`, `$NotJunk`
 `$MDNSent`, `$Phishing`, `$Important`, Thunderbird's `$label1`–`$label5` — are never read as labels.
 
 Only changes made after switching it on are written; labels already on mail are not pushed in bulk.
+The other way round, switching it on reads the keywords the account's mail already carries, once,
+in the background: mail that had a keyword before the switch went on gets its label too.
 
 ### Labels as Outlook categories
 
@@ -311,6 +425,11 @@ plMail stored from them before are removed over the next syncs; mail only they h
 over IMAP All Mail stays on, because archived mail lives there and nowhere else. Switching
 either back on fetches the copies it had removed again.
 
+Their labels leave the sidebar at the same time, since what they hold once the folder is off is
+only that leftover mail and not everything. In their place plMail switches on its own **All Mail**
+(see [Mail](mail.md)), which lists every conversation from every folder. Both labels stay in
+**Settings → Labels**, where they can be shown again.
+
 Nested folders are indented under their parent. A folder that only groups others and holds no mail
 of its own — Gmail's `[Gmail]`, for one — is listed greyed out with its switch off and disabled:
 the server will not open it, so there is nothing to fetch.
@@ -321,8 +440,11 @@ they do in the sidebar ("Drafts", "Trash"), so the same folder is not called two
 #### New folder
 
 **New folder** asks for a name and for where it goes: **Top level**, or inside any folder the
-server listed. plMail makes the folder on the server, so it appears in every mail app that reads the
-account, subscribes to it, and shows it in the sidebar like the account's other folders.
+server listed. It starts on the place you chose last time on that account, here or in **Make it a
+folder**, so a server whose own folders sit under the inbox is answered once. plMail makes the folder on the server, so it appears in every mail app that reads the
+account, subscribes to it, and shows it in the sidebar like the account's other folders. There a
+folder sits inside the folder it is in on the server, the Inbox included, and a folder with folders
+in it can be collapsed on its own.
 
 You type a name, never a path. Where the top level is and which character separates a folder from
 the folders inside it are the server's to say, and plMail asks it: on most servers the top level is
@@ -422,38 +544,60 @@ account settings, not here.
 
 ### Gmail collecting mail for another account (Gmailify)
 
-Gmail can fetch the mail of another address into your Gmail inbox. When that other address is
+Gmail can fetch the mail of another mailbox into your Gmail inbox. When that other mailbox is
 connected here as well, every message reaches plMail twice: once through Gmail and once through the
-other account's own IMAP sync. plMail files such mail under the other account and merges the two
+other account's own sync. plMail cannot tell this from the mail, so you say it: choose the Gmail
+account under **Does Gmail also receive mail to …?**, on the other account, when you add or edit it
+or on this page. It is on **No** unless you change it, and it is only there once a Gmail account
+is connected.
+
+With a Gmail account chosen, plMail files such mail under the other account and merges the two
 copies into one, so a message is listed once. The merged message is still the other account's: its
 IMAP folder decides whether it is in the Inbox, the bin or another folder, whatever Gmail did with
 its own copy. Labels you give it in Gmail show here, and archiving, starring or labelling it here
 is also sent to Gmail.
 
-Under each Gmail account on this page, **File mail for my other accounts under them** turns this
-on or off. It is on unless you turn it off. Turn it off once Gmail no longer collects that mail,
-typically after a domain has moved from Gmail to an IMAP provider of its own. Otherwise Gmail's old
-and late copies keep being matched to the other account. With it off:
+On **No**, each account lists everything in its own mailbox. Mail that is in both is listed twice.
 
-- The Gmail account keeps only mail addressed to itself. Mail it has for other addresses is not
-  stored again.
-- The other account's own copies stop following Gmail. They lose the labels Gmail put on them,
-  and a change you make to them is no longer sent to Gmail. The mail itself stays where its IMAP
-  folder has it. This runs in the background, so on a mailbox that has collected mail for years it
-  can take a few minutes after the switch is turned off.
-- Mail that Gmail filed under the other account, and that the other account's IMAP server never
-  had, stays as it is and keeps following Gmail. Gmail is the only place that mail exists.
+**An account with the same address as your Gmail account.** An address can be a mailbox, or only the
+name you sign in with. For such an account the question is **Does … also receive mail to …?**
 
-**Best turned off once Gmail has stopped collecting.** While Gmail still collects the other
-address's mail, plMail tells that mail apart by its recipients: a message whose To or Cc names the
-other address, and not the Gmail address, is left to the other account, even though Gmail stamps
-its own address on it as the place it was delivered. A message Bcc'd to the other address names
-nobody, so it looks like the Gmail account's own mail and is kept on both accounts. Mailing lists
-and newsletters often arrive that way. Stop the collecting in Gmail (Settings → Accounts → Check
-mail from other accounts) and those duplicates stop too.
+- The account shows the same mail you see in Gmail, for example because its server is
+  `imap.gmail.com`. It is the Gmail mailbox connected a second time: choose the Gmail account.
+- The account has its own mail, or none, as iCloud has when your Apple ID is your Gmail address. It
+  is a different mailbox: leave it on **No**. Choosing the Gmail account would file your Gmail mail
+  under it.
 
-Turning it back on changes nothing that is already stored. Mail that arrives afterwards is matched
-again, and so is an older message once Gmail reports a change to it.
+**Mail that is already listed twice** stays that way when you choose a Gmail account, until you press
+**Merge now** on this page. The merge runs in the background and shows with the other background
+work. Each message both accounts list stays on the other account and leaves the Gmail account in
+plMail; nothing is deleted at Gmail. These stay on both: pinned and snoozed mail, mail you sent, mail
+one of the two accounts wrote to the other, and mail that names the Gmail address among its
+recipients as well.
+
+**Gmail's mail is under the wrong account.** With the other account on **No**, this page says how
+many of its messages came from Gmail alone, and **Move to Gmail** gives them back to the Gmail
+account in the background. They keep their pins, snoozes and tabs, and nothing changes at Gmail. Mail
+the account fetched itself is not touched.
+
+**Setting it back to No** applies to mail that arrives from then on. The other account's own copies
+also stop following Gmail: they lose the labels Gmail put on them, and a change you make to them is
+no longer sent to Gmail. The mail itself stays where its IMAP folder has it. This runs in the
+background and can take a few minutes. Mail that Gmail filed under the other account, and that the
+other account's server never had, stays as it is and keeps following Gmail, which is the only place
+that mail exists.
+
+A message Bcc'd to the other address names nobody, so it looks like the Gmail account's own mail and
+is kept on both accounts. Mailing lists and newsletters often arrive that way. Stop the collecting in
+Gmail (Settings → Accounts → Check mail from other accounts) and those duplicates stop too.
+
+**Upgrading to v0.5.0.** Before, plMail guessed from the addresses, and a switch on the Gmail account
+turned that off. Accounts whose mail your Gmail account was already filing are set to that Gmail
+account by the update, unless its switch was off. Where several Gmail accounts collect for one
+account, or two collect for each other, one link is kept: the one with more mail. New mail of the
+others is listed twice, and so is that of a Gmail account that had not collected anything yet. One with the same address as the Gmail account and
+no mail on its own server is left on **No**. The update moves no mail: what was filed under the wrong
+account before stays there until you press **Move to Gmail**.
 
 **Mail moved by Gmail before v0.3.9.** Earlier versions moved the other account's copy wherever
 Gmail moved its own. Mail trashed or archived in Gmail showed in plMail's bin or archive, although
@@ -474,10 +618,11 @@ back by this. The IMAP sync only fetches mail newer than what it already has.
 Two settings hang off the alias list rather than off the account, because they are properties of the
 address people see rather than of the mailbox it lives in.
 
-**Compose defaults**, under the alias list on the same page, currently holds one control per
-address: what that address does when a sender asks to be told their mail was read. The default is
-**Never send**, and it is worth understanding before changing it — see
-[Read receipts](mail.md#read-receipts).
+**Compose defaults**, under **Settings → Reading & writing → Compose**, holds two settings per
+account, and lists the addresses that set them differently under **Addresses that differ**. The first is what that address does when a sender asks to be told their mail was read. The
+default is **Never send**, and it is worth understanding before changing it — see
+[Read receipts](mail.md#read-receipts). The second is **Always Bcc**, the addresses every mail from
+that account is copied to — see [Always Bcc](mail.md#always-bcc).
 
 **Settings → Signatures** is its own section. The account has a signature, and any of its addresses
 can either inherit it, replace it, or deliberately sign with nothing. The three states and what the

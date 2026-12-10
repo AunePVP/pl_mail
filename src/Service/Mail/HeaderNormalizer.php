@@ -12,7 +12,8 @@ use App\Domain\Helper\CharsetHelper;
  *
  * Without this the same header has a different key per provider: the Gmail and
  * Graph builders keep the wire casing ("List-Id"), while php-imap's
- * getAttributes() lowercases and turns dashes into underscores ("list_id").
+ * getAttributes() lowercased and turned dashes into underscores ("list_id"),
+ * which IMAP mail stored before #82 still carries.
  * Any header-based filter would then match on one account and silently not on
  * another — which is why mail rules had no header condition at all until now.
  *
@@ -96,9 +97,19 @@ final class HeaderNormalizer
      */
     public function key(string $name): string
     {
+        return self::canonicalName($name);
+    }
+
+    /**
+     * The same, for the one reader that is not handed this service:
+     * EmailFilterCompiler, which looks a header up by the name a filter was
+     * typed with (#903) and has to land on the key this class stored.
+     */
+    public static function canonicalName(string $name): string
+    {
         $name = strtolower(trim($name));
 
-        // php-imap reports "list_id"; the wire name is "List-Id".
+        // php-imap reported "list_id"; the wire name is "List-Id".
         $name = str_replace('_', '-', $name);
 
         return $name;

@@ -26,6 +26,21 @@ namespace App\Domain\Enum\Integration;
 enum Provider: string
 {
     case Nextcloud = 'nextcloud';
+
+    /**
+     * OpenCloud, the fork of ownCloud Infinite Scale (#476).
+     *
+     * Its own case rather than "Nextcloud, pointed elsewhere", although both
+     * speak the same WebDAV: the credential is an app token minted under
+     * OpenCloud's own sign-in, search is a REPORT rather than SEARCH, previews
+     * come from the DAV path itself, and there is no CalDAV or CardDAV behind
+     * the same address. Choosing Nextcloud for an OpenCloud server would fail at
+     * the first search and offer calendars that are not there.
+     *
+     * camelCase like the other two-word values; slug() makes it open_cloud for
+     * the tutorial partial.
+     */
+    case OpenCloud = 'openCloud';
     case Immich = 'immich';
 
     /**
@@ -45,6 +60,23 @@ enum Provider: string
     case GooglePhotos = 'googlePhotos';
     case OneDrive = 'oneDrive';
     case Dropbox = 'dropbox';
+
+    /**
+     * Any WebDAV file server that is not Nextcloud or OpenCloud: FileBrowser
+     * Quantum, a Synology box, `rclone serve webdav`, Apache mod_dav (#547).
+     *
+     * A protocol rather than a product, like CalDav, and for the same reason:
+     * there is no layout to know. The address the user types is the DAV
+     * collection itself — https://host/dav/files/ on FileBrowser Quantum —
+     * where the two products above put their files under a tree plMail builds
+     * from the username. That one difference is why choosing Nextcloud for a
+     * plain WebDAV server cannot work, and why this is not "Nextcloud without
+     * the share link".
+     *
+     * Lower-case 'webdav' like 'caldav', so slug() and transKey() answer the
+     * spelling a template name or a support ticket reaches for.
+     */
+    case WebDav = 'webdav';
 
     /**
      * Any RFC 4791 calendar server: Nextcloud, Radicale, Baïkal, Fastmail,
@@ -98,12 +130,14 @@ enum Provider: string
     {
         return match ($this) {
             self::Nextcloud    => 'Nextcloud',
+            self::OpenCloud    => 'OpenCloud',
             self::Immich       => 'Immich',
             self::Paperless    => 'Paperless-ngx',
             self::GoogleDrive  => 'Google Drive',
             self::GooglePhotos => 'Google Photos',
             self::OneDrive     => 'OneDrive',
             self::Dropbox      => 'Dropbox',
+            self::WebDav       => 'WebDAV',
             self::CalDav       => 'CalDAV',
             self::Ics          => 'Calendar feed',
             self::CardDav      => 'CardDAV',
@@ -115,6 +149,9 @@ enum Provider: string
     {
         return match ($this) {
             self::Nextcloud    => 'fa-solid fa-cloud',
+            // Not the same cloud as Nextcloud: someone moving from one to the
+            // other may have both connected for a while, side by side.
+            self::OpenCloud    => 'fa-solid fa-cloud-arrow-up',
             self::Immich       => 'fa-solid fa-images',
             // An archive box rather than a document glyph: the settings list
             // puts every service in one column, and a single sheet of paper
@@ -126,6 +163,9 @@ enum Provider: string
             self::GooglePhotos => 'fa-solid fa-photo-film',
             self::OneDrive     => 'fa-brands fa-microsoft',
             self::Dropbox      => 'fa-brands fa-dropbox',
+            // No brand mark for a protocol, as with CalDAV; a server is what
+            // the user is pointing at, usually one in their own cupboard.
+            self::WebDav       => 'fa-solid fa-server',
             // No brand mark exists for a protocol, so it takes the same
             // calendar glyph the calendar UI uses for a mirrored list.
             self::CalDav       => 'fa-solid fa-calendar-days',
@@ -150,12 +190,14 @@ enum Provider: string
     {
         return match ($this) {
             self::Nextcloud,
+            self::OpenCloud,
             self::Immich,
             self::Paperless,
             self::GoogleDrive,
             self::GooglePhotos,
             self::OneDrive,
-            self::Dropbox => ServiceKind::Files,
+            self::Dropbox,
+            self::WebDav  => ServiceKind::Files,
             self::CalDav,
             self::Ics     => ServiceKind::Calendar,
             self::CardDav => ServiceKind::Contacts,
@@ -181,12 +223,20 @@ enum Provider: string
             self::Nextcloud,
             self::CalDav,
             self::Ics          => true,
+            // OpenCloud serves files only: there is no CalDAV behind its DAV
+            // root. An install that adds a calendar server beside it is a
+            // CalDAV connection like any other.
+            self::OpenCloud,
             self::Immich,
             self::Paperless,
             self::GoogleDrive,
             self::GooglePhotos,
             self::OneDrive,
             self::Dropbox,
+            // A plain file server: whatever else runs on the same box is not
+            // reachable through this address, and guessing at it would
+            // offer calendars that are not there.
+            self::WebDav,
             self::CardDav      => false,
         };
     }
@@ -201,12 +251,14 @@ enum Provider: string
         return match ($this) {
             self::Nextcloud,
             self::CardDav      => true,
+            self::OpenCloud,
             self::Immich,
             self::Paperless,
             self::GoogleDrive,
             self::GooglePhotos,
             self::OneDrive,
             self::Dropbox,
+            self::WebDav,
             self::CalDav,
             self::Ics          => false,
         };
@@ -222,6 +274,10 @@ enum Provider: string
     {
         return match ($this) {
             self::Nextcloud,
+            // An app token from OpenCloud's auth-app service, sent as HTTP
+            // Basic with the username — the same shape as a Nextcloud app
+            // password, minted under whatever sign-in OpenCloud uses (OIDC).
+            self::OpenCloud,
             self::Immich,
             // Paperless mints per-user API tokens under the user's own profile,
             // the same shape as an Immich key — and it is self-hosted, which is
@@ -233,6 +289,11 @@ enum Provider: string
             // over CalDAV exists only at Google, and Google's calendars come
             // in through the mail grant instead.
             self::CalDav => AuthKind::AppPassword,
+            // HTTP Basic is the one authentication every WebDAV server
+            // speaks. FileBrowser Quantum takes an API token as the password
+            // and ignores the username, which is why the connect form leaves
+            // the username optional for this provider only.
+            self::WebDav => AuthKind::AppPassword,
             // The same answer as CalDAV, for the same reason, and usually for
             // the same server.
             self::CardDav => AuthKind::AppPassword,
@@ -306,7 +367,11 @@ enum Provider: string
                 Capability::Upload,
                 Capability::Thumbnail,
             ],
+            // OpenCloud has all of them, with one caveat the tutorial states:
+            // by default it refuses a public link without a password, and
+            // plMail does not invent one, so links need that policy off.
             self::Nextcloud,
+            self::OpenCloud,
             self::GoogleDrive,
             self::OneDrive,
             self::Dropbox => [
@@ -316,6 +381,17 @@ enum Provider: string
                 Capability::ShareLink,
                 Capability::Thumbnail,
                 Capability::Search,
+            ],
+            // Plain WebDAV has nothing past the file verbs. There is no public
+            // link in the protocol — a server that has one invents its own
+            // API for it — and no preview either, so the picker falls back to
+            // a file icon. No search: RFC 5323 SEARCH is optional and most of
+            // these servers (FileBrowser Quantum, rclone, mod_dav) do not
+            // implement it, so a search box would fail more often than not.
+            self::WebDav => [
+                Capability::Browse,
+                Capability::Download,
+                Capability::Upload,
             ],
             // Empty because a CalDAV connection holds no files, not because
             // nobody has filled it in. Capability is the file vocabulary
@@ -364,8 +440,10 @@ enum Provider: string
             // Self-hosted first, then the registered ones, which is also the
             // order an admin meets them in.
             self::Nextcloud,
+            self::OpenCloud,
             self::Immich,
             self::Paperless,
+            self::WebDav,
             self::CalDav,
             self::Ics,
             self::CardDav,

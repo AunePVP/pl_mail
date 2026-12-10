@@ -1,12 +1,18 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Form;
 
 use App\Domain\Enum\Account\IncomingProtocol;
 use App\Domain\Enum\Account\Pop3DeleteMode;
 use App\Domain\Helper\MailServerHost;
 use App\Entity\Mail\Account;
+use App\Entity\User\User;
+use App\Service\Gmail\GmailCollection;
+use App\Service\Mail\AccountServiceName;
 use App\Service\Mail\MailPresetProvider;
+use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\Form\AbstractType;
 use Symfony\Component\Form\Extension\Core\Type\CheckboxType;
 use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
@@ -22,11 +28,16 @@ use Symfony\Component\Validator\Constraints\NotBlank;
 use Symfony\Component\Validator\Constraints\Range;
 use Symfony\Component\Validator\Constraints\Url;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 class AccountType extends AbstractType
 {
     public function __construct(
         private readonly MailPresetProvider $presetProvider,
+        private readonly TranslatorInterface $translator,
+        private readonly GmailCollection $gmailCollection,
+        private readonly Security $security,
+        private readonly AccountServiceName $serviceName,
     )
     {
     }
@@ -41,6 +52,16 @@ class AccountType extends AbstractType
                 'placeholder' => 'account.form.preset.placeholder',
                 'choices'     => $this->presetProvider->choices(),
                 'autocomplete' => true,
+                // A preset is a starting point, not a commitment: the clear
+                // button takes it back, and the controller's apply() then
+                // offers every protocol again and drops the preset's note.
+                // Without it a chosen preset could only be swapped for
+                // another, never undone.
+                'tom_select_options' => [
+                    'plugins' => [
+                        'clear_button' => ['title' => $this->translator->trans('account.form.preset.clear')],
+                    ],
+                ],
                 'attr' => [
                     'class'                             => 'form-select',
                     'data-settings--imap-preset-target' => 'select',
@@ -48,12 +69,20 @@ class AccountType extends AbstractType
                     'data-presets'                      => json_encode($this->presetProvider->toClientArray(), JSON_THROW_ON_ERROR),
                 ],
             ])
+            // Fixed once the account exists (#666). Changing it renamed
+            // nothing: the address the account is shown and sends as is its
+            // primary alias, made from this field when the account was added,
+            // and the edit left that alias as it was. What people wanted was a
+            // different name, which is the nickname (Settings → Accounts).
+            // Disabled, so a submitted value is ignored, not merely hidden.
             ->add('email', TextType::class, [
                 'attr' => [
                     'placeholder' => 'you@example.com',
                     'class' => 'form-input',
                 ] + PasswordManagerIgnore::ATTR,
-                'label' => 'Account label',
+                'label'    => 'account.form.email',
+                'disabled' => $options['address_locked'],
+                'help'     => true === $options['address_locked'] ? 'account.form.email_locked' : null,
             ])
             ->add('username', TextType::class, [
                 'attr' => [
@@ -125,6 +154,25 @@ class AccountType extends AbstractType
                 'help'         => 'account.form.pop3.delete_help',
                 'attr'         => ['class' => 'form-select'],
             ])
+            ->add('labelsAsKeywords', ChoiceType::class, [
+                // IMAP only; hidden like pop3DeleteMode for the other two and
+                // kept on the form for the same reason. Asked when the account
+                // is added (#221, Adrian), so nobody has to find the switch in
+                // the account's folders to have their labels on the server.
+                // Only in plMail first: the default, and what an account that
+                // never answered has always had.
+                'choices' => [
+                    'account.form.imap.labels_local'    => 'local',
+                    'account.form.imap.labels_keywords' => 'keywords',
+                ],
+                'mapped'     => false,
+                'expanded'   => true,
+                'required'   => true,
+                'empty_data' => 'local',
+                'label'      => 'account.form.imap.labels_label',
+                'help'       => 'account.form.imap.labels_help',
+                'attr'       => ['class' => 'form-radio-group'],
+            ])
             ->add('jmapSessionUrl', UrlType::class, [
                 // Rendered only for a JMAP account, like pop3DeleteMode for a
                 // POP3 one. Mapped to the virtual property, which keeps it in
@@ -151,7 +199,10 @@ class AccountType extends AbstractType
                     'class' => 'form-input',
                 ] + PasswordManagerIgnore::ATTR,
                 'label' => 'IMAP host',
-                'constraints' => [new NotBlank(), self::hostConstraint()],
+                // Not NotBlank (#628): required only while receiving is
+                // switched on. See requiredWhile().
+                'required'    => false,
+                'constraints' => [self::requiredWhile('receiving', 'account.incoming_required'), self::hostConstraint()],
             ])
             ->add('imapPort', IntegerType::class, [
                 'attr' => [
@@ -161,7 +212,8 @@ class AccountType extends AbstractType
                     'class'       => 'form-input',
                 ],
                 'label' => 'account.form.port',
-                'constraints' => [new NotBlank(), new Range(min: 1, max: 65535)],
+                'required'    => false,
+                'constraints' => [self::requiredWhile('receiving', 'account.port_required'), new Range(min: 1, max: 65535)],
             ])
             ->add('imapEncryption', ChoiceType::class, [
                 'choices' => [
@@ -179,7 +231,7 @@ class AccountType extends AbstractType
                     'class' => 'form-input',
                 ] + PasswordManagerIgnore::ATTR,
                 'label' => 'SMTP host',
-                'constraints' => [self::hostConstraint()],
+                'constraints' => [self::requiredWhile('sending', 'account.smtp_required'), self::hostConstraint()],
             ])
             ->add('smtpPort', IntegerType::class, [
                 'required' => false,
@@ -202,14 +254,20 @@ class AccountType extends AbstractType
                     ],
                 'label' => 'SMTP encryption',
             ])
-            // ── A second password, for sending ─────────────────────────────
-            // Two fields, and the first is the one that decides. A server that
-            // wants a different password to send is rare, so the form shows
-            // one password field and a button; the button ticks this box and
-            // reveals the second field (see settings--smtp-password and
-            // account/_fields.html.twig).
+            // ── A second sign-in, for sending ──────────────────────────────
+            // A box and two fields, and the box is the one that decides. A
+            // server that wants a different username or password to send is
+            // rare, so the form shows one sign-in and a button; the button
+            // ticks this box and reveals a sending username and password (see
+            // settings--smtp-password and account/_fields.html.twig). Either
+            // left blank is the account's own (#660 added the username; the
+            // password came with #42).
             //
-            // The box is what is believed, not the field. A password manager
+            // Still named for the password it was added for: renaming it
+            // would change what the connection test posts for no reader's
+            // benefit.
+            //
+            // The box is what is believed, not the fields. A password manager
             // will fill a password input it can find whether or not it is on
             // screen, and a blank field on the edit form means "keep what is
             // stored" — so neither "has a value" nor "is blank" says whether
@@ -219,6 +277,18 @@ class AccountType extends AbstractType
                 'required' => false,
                 'label'    => 'account.form.smtp.separate',
             ])
+            // Not required, and blank means the account's username: a relay
+            // that only wants its own password needs nothing typed twice.
+            // Kept out of password managers' reach like the username above —
+            // one would fill it with the mailbox's address.
+            ->add('smtpUsername', TextType::class, [
+                'attr' => [
+                    'class'        => 'form-input',
+                    'autocomplete' => 'off',
+                ] + PasswordManagerIgnore::ATTR,
+                'label'    => 'account.form.smtp.username',
+                'required' => false,
+            ])
             ->add('smtpPassword', SecretType::class, [
                 'attr' => [
                     'placeholder'  => '••••••••',
@@ -227,6 +297,57 @@ class AccountType extends AbstractType
                 'label'        => 'account.form.smtp.password',
                 'required'     => false,
             ]);
+
+        // ── Receive, send, or both (#628) ──────────────────────────────────
+        // An explicit choice, drawn as a switch on the Incoming and the
+        // Outgoing heading; switched off, the section's fields fold away.
+        // Not mapped: on an account that exists, switching goes through
+        // AccountServiceSwitch, which the edit action calls with these
+        // values, because switching sending off can move the primary and
+        // switching receiving off hands back push. Only a new account, which
+        // has nothing to follow from yet, takes them straight onto its
+        // columns — below.
+        //
+        // Both on for a new account. The server fields are required only for
+        // a half that is on (requiredWhile()), and one half has to stay on.
+        $builder
+            ->add('receiving', CheckboxType::class, [
+                'mapped'   => false,
+                'required' => false,
+                'label'    => 'settings.accounts.services.mail',
+            ])
+            ->add('sending', CheckboxType::class, [
+                'mapped'      => false,
+                'required'    => false,
+                'label'       => 'settings.accounts.services.send',
+                'constraints' => [new Callback(static function (mixed $sending, ExecutionContextInterface $context): void {
+                    if (true !== $sending && true !== $context->getRoot()->get('receiving')->getData()) {
+                        $context->buildViolation('account.services_none')->addViolation();
+                    }
+                })],
+            ]);
+
+        $builder->addEventListener(FormEvents::POST_SET_DATA, static function (FormEvent $event): void {
+            $account = $event->getData();
+
+            if ($account instanceof Account) {
+                $event->getForm()->get('receiving')->setData($account->mailEnabled);
+                $event->getForm()->get('sending')->setData($account->sendEnabled);
+            }
+        });
+
+        $builder->addEventListener(FormEvents::POST_SUBMIT, static function (FormEvent $event): void {
+            $account = $event->getData();
+
+            if (false === $account instanceof Account || null !== $account->id) {
+                return;
+            }
+
+            $account->mailEnabled = true === $event->getForm()->get('receiving')->getData();
+            $account->sendEnabled = true === $event->getForm()->get('sending')->getData();
+        });
+
+        $this->addGmailCollection($builder);
 
         // ── The POP3 delete mode: a form field, a jsonb setting ────────────
         // Not a column, so it cannot be mapped. The value lives in the
@@ -239,6 +360,18 @@ class AccountType extends AbstractType
 
             if ($account instanceof Account) {
                 $event->getForm()->get('pop3DeleteMode')->setData($account->pop3DeleteMode);
+                $event->getForm()->get('labelsAsKeywords')->setData(true === $account->labelsAsKeywords ? 'keywords' : 'local');
+            }
+        });
+
+        // Labels as keywords: the same bag, the same one writer. The account's
+        // own getter answers false off plain IMAP, so a POP3 or JMAP account
+        // that carries the field's value back is not changed by it.
+        $builder->addEventListener(FormEvents::POST_SUBMIT, static function (FormEvent $event): void {
+            $account = $event->getData();
+
+            if ($account instanceof Account) {
+                $account->labelsAsKeywords = 'keywords' === $event->getForm()->get('labelsAsKeywords')->getData();
             }
         });
 
@@ -268,8 +401,12 @@ class AccountType extends AbstractType
         $builder->addEventListener(FormEvents::POST_SET_DATA, static function (FormEvent $event) use (&$stored): void {
             $account = $event->getData();
             $stored  = $account instanceof Account ? $account->smtpPassword : null;
+            $user    = $account instanceof Account ? $account->smtpUsername : null;
 
-            $event->getForm()->get('separateSmtpPassword')->setData(null !== $stored && '' !== $stored);
+            // Ticked for an account that has either of the two.
+            $event->getForm()->get('separateSmtpPassword')->setData(
+                (null !== $stored && '' !== $stored) || (null !== $user && '' !== trim($user)),
+            );
         });
 
         $builder->addEventListener(FormEvents::POST_SUBMIT, static function (FormEvent $event) use (&$stored): void {
@@ -279,12 +416,19 @@ class AccountType extends AbstractType
                 return;
             }
 
-            // Box clear: one password for both, whatever the hidden field
-            // was sent with.
+            // Box clear: one sign-in for both, whatever the hidden fields
+            // were sent with.
             if (true !== $event->getForm()->get('separateSmtpPassword')->getData()) {
+                $account->smtpUsername = null;
                 $account->smtpPassword = null;
 
                 return;
+            }
+
+            // Box ticked, username blank: the account's own. Stored as null
+            // rather than '' so "has none" has one spelling.
+            if (null !== $account->smtpUsername && '' === trim($account->smtpUsername)) {
+                $account->smtpUsername = null;
             }
 
             // Box ticked, field blank: keep the stored one — the same rule the
@@ -296,14 +440,98 @@ class AccountType extends AbstractType
         });
     }
 
+    /**
+     * Does Gmail collect this account's mail? (#842) Asked here, when the
+     * account is added, because nothing in the mail can say. Only of somebody
+     * with a Gmail account it could be.
+     *
+     * Not mapped, for receiving and sending's reason: on an account that exists
+     * the change goes through GmailCollection, which the edit action calls; a
+     * new one has no mail to unlink and takes it straight onto its column.
+     *
+     * @param FormBuilderInterface<mixed> $builder
+     */
+    private function addGmailCollection(FormBuilderInterface $builder): void
+    {
+        $user    = $this->security->getUser();
+        $account = $builder->getData();
+
+        if (false === $user instanceof User) {
+            return;
+        }
+
+        $carriers = $this->gmailCollection->carriersFor($account instanceof Account ? $account : new Account(), $user);
+
+        if ([] === $carriers) {
+            return;
+        }
+
+        $builder->add('gmailCollectedBy', ChoiceType::class, [
+            'mapped'                    => false,
+            'required'                  => false,
+            'label'                     => 'account.form.gmail.question_other_blank',
+            'placeholder'               => 'account.form.gmail.no_other',
+            'choices'                   => $carriers,
+            'choice_value'              => static fn (?Account $carrier): string => (string) $carrier?->id,
+            'choice_label'              => fn (Account $carrier): string => $this->translator->trans('account.form.gmail.yes_other', ['%account%' => $this->serviceName->title($carrier)]),
+            'choice_translation_domain' => false,
+            'data'                      => $account instanceof Account ? $account->gmailCollectedBy : null,
+            'attr'                      => ['class' => 'form-select'],
+        ]);
+
+        $builder->addEventListener(FormEvents::POST_SUBMIT, static function (FormEvent $event): void {
+            $account = $event->getData();
+
+            if ($account instanceof Account && null === $account->id) {
+                $account->gmailCollectedBy = $event->getForm()->get('gmailCollectedBy')->getData();
+            }
+        });
+    }
+
     public function configureOptions(OptionsResolver $resolver): void
     {
         $resolver->setDefaults([
-            'data_class' => Account::class,
+            'data_class'       => Account::class,
             'require_password' => true,
+            // The edit form: the address is shown, and not changed (#666).
+            'address_locked'   => false,
         ]);
 
         $resolver->setAllowedTypes('require_password', 'bool');
+        $resolver->setAllowedTypes('address_locked', 'bool');
+    }
+
+    /**
+     * Blank refused only while the half the field belongs to is switched on
+     * (#628): the incoming server and port while receiving is, the SMTP
+     * server while sending is. Switched off, the section is folded away and
+     * whatever it still holds is kept but not asked for.
+     *
+     * Read off the switch on the form, not off the account: on the edit form
+     * the account still carries the position from before the submit, and the
+     * switch is what the person is asking for. JMAP sends through its own
+     * server when it takes submissions, so an SMTP host is never required of
+     * it — Account::lacksServerFor() makes the same exception.
+     */
+    private static function requiredWhile(string $switch, string $message): Callback
+    {
+        return new Callback(static function (mixed $value, ExecutionContextInterface $context) use ($switch, $message): void {
+            $form = $context->getRoot();
+
+            if (true !== $form->get($switch)->getData()) {
+                return;
+            }
+
+            $account = $form->getData();
+
+            if ('sending' === $switch && $account instanceof Account && true === $account->isJmap()) {
+                return;
+            }
+
+            if (null === $value || '' === trim((string) $value)) {
+                $context->buildViolation($message)->addViolation();
+            }
+        });
     }
 
     /**

@@ -8,10 +8,13 @@ use App\Domain\Exception\GmailApiException;
 use App\Domain\Exception\GmailPermanentException;
 use App\Domain\Exception\GmailThrottledException;
 use App\Entity\Mail\Account;
-use App\Entity\User\User;
-use App\Repository\Mail\MessageRepository;
 use App\Entity\Mail\Message;
+use App\Entity\User\User;
 use App\Infrastructure\Messaging\Message\SyncGmailMessageBatchMessage;
+use App\Repository\Mail\GmailSkippedMessage\GmailSkippedMessageRepository;
+use App\Repository\Mail\Message\MessageImapRepository;
+use App\Repository\Mail\Message\MessageProviderIdRepository;
+use App\Repository\Mail\Message\MessageRepository;
 use App\Service\Gmail\GmailApiSyncer;
 use App\Service\Mail\GmailApiClient;
 use App\Service\Mail\MessageEraser;
@@ -260,6 +263,7 @@ final class GmailApiSyncerHistoryTest extends TestCase
         $gmailOnly                      = new Message();
         $gmailOnly->account             = $sibling;
         $gmailOnly->gmailId             = 'gone-2';
+        $gmailOnly->providerThreadKey   = 'gmail-thread';
         $gmailOnly->gmailCarrierAccount = $carrier;
 
         $erased = [];
@@ -280,6 +284,46 @@ final class GmailApiSyncerHistoryTest extends TestCase
         self::assertNull($imapCopy->gmailId);
         self::assertNull($imapCopy->gmailCarrierAccount);
         self::assertNull($imapCopy->gmailLabelIds);
+    }
+
+    /** @return iterable<string, array{string, string}> what each protocol's own copy is known by */
+    public static function ownCopiesWithoutAFolder(): iterable
+    {
+        yield 'JMAP'    => ['jmapId', 'jmap-1'];
+        yield 'Outlook' => ['graphId', 'graph-1'];
+        yield 'POP3'    => ['messageId', 'pop3@example.test'];
+    }
+
+    /**
+     * Only an IMAP folder made a row the account's own, so deleting the mail in
+     * Gmail took the only copy a POP3, JMAP or Outlook account had in plMail.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('ownCopiesWithoutAFolder')]
+    public function testACopyFetchedWithoutImapIsDetachedNotErased(string $property, string $value): void
+    {
+        $carrier = $this->account();
+
+        $copy                      = new Message();
+        $copy->account             = new Account();
+        $copy->gmailId             = 'gone-1';
+        $copy->gmailCarrierAccount = $carrier;
+        $copy->{$property}         = $value;
+        // JMAP and Graph file into conversations of their own; POP3 has none.
+        $copy->providerThreadKey   = 'messageId' === $property ? null : 'their-thread';
+
+        $erased = [];
+
+        $this->syncer(
+            $this->response(200, [
+                'history'   => [['messagesDeleted' => [['message' => ['id' => 'gone-1']]]]],
+                'historyId' => '67890',
+            ]),
+            rows: [$copy],
+            erased: $erased,
+        )->syncIncremental($carrier);
+
+        self::assertSame([], $erased);
+        self::assertNull($copy->gmailCarrierAccount);
     }
 
     /**
@@ -502,11 +546,12 @@ final class GmailApiSyncerHistoryTest extends TestCase
         $tokenManager = $this->createStub(OAuthTokenManager::class);
         $tokenManager->method('getValidAccessToken')->willReturn('test-token');
 
-        $messageRepository = $this->createStub(MessageRepository::class);
-        $messageRepository->method('findStoredGmailIdsForUser')->willReturnCallback(
+        $messageRepository  = $this->createStub(MessageRepository::class);
+        $messageProviderIds = $this->createStub(MessageProviderIdRepository::class);
+        $messageProviderIds->method('findStoredGmailIdsForUser')->willReturnCallback(
             static fn (User $user, array $ids): array => array_values(array_intersect($synced, $ids)),
         );
-        $messageRepository->method('findByGmailIdsForUser')->willReturn($rows);
+        $messageProviderIds->method('findByGmailIdsForUser')->willReturn($rows);
 
         $erased     = [];
         $dispatched = [];
@@ -538,19 +583,20 @@ final class GmailApiSyncerHistoryTest extends TestCase
         return new GmailApiSyncer(
             new GmailApiClient($client, $tokenManager, new \App\Service\Gmail\GmailQuotaPacer(new \Symfony\Component\Clock\MockClock())),
             $messageRepository,
+            $messageProviderIds,
             $this->createStub(EntityManagerInterface::class),
             $bus,
             new NullLogger(),
             $eraser,
             new \App\Service\Mail\SyncOrigin(),
-            $this->createStub(\App\Repository\Mail\GmailSkippedMessageRepository::class),
+            $this->createStub(GmailSkippedMessageRepository::class),
             new \App\Service\Gmail\GmailifyLinks(
-                $this->createStub(MessageRepository::class),
+                $this->createStub(MessageImapRepository::class),
                 new \App\Service\Gmail\GmailLabelPolicy(),
                 new \App\Service\Label\ThreadLabelSynchronizer($this->createStub(EntityManagerInterface::class)),
                 new \App\Jmap\State\StateManager(
                     $this->createStub(EntityManagerInterface::class),
-                    new \App\Jmap\State\ChangeLogRepository($this->createStub(\Doctrine\Persistence\ManagerRegistry::class)),
+                    new \App\Repository\Jmap\ChangeLog\ChangeLogRepository($this->createStub(\Doctrine\Persistence\ManagerRegistry::class)),
                 ),
                 $this->createStub(EntityManagerInterface::class),
             ),

@@ -28,6 +28,14 @@ batches of 50 and hands the raw RFC822 bytes forward, because each message is fe
 (`BODY.PEEK[]`) and parsed from those bytes — which is why IMAP is the only path that stores the
 original for free.
 
+**One parser for every message that arrives as bytes.** IMAP, POP3, JMAP `Email/import`,
+decryption and the backfills that re-read a stored original all go through `MessageParser`, which
+wraps zbateson/mail-mime-parser and hands back plMail's own `ParsedMessage`. Two rules there are
+plMail's and not the library's: a body is converted from its bytes by `CharsetHelper` rather than
+by the charset its part declares, because that declaration is often wrong, and a nameless text part
+marked as an attachment in a message with no body of its type is read as the body. Until #82 this
+was webklex/php-imap, and each of its parsing mistakes had a correction of its own in the sync.
+
 **Gmail has no `Mailbox` rows at all.** `GmailApiSyncer` plans work directly on the account
 and fans out `SyncGmailMessageBatchMessage` jobs of 100 ids each, listing at the API's page
 size of 500. The account's `gmailHistoryId` is snapshotted *before* any message is fetched,
@@ -78,6 +86,10 @@ The two are separate now. A sync arranges for new mail to be seen and stops; the
   `ImapMailboxImporter` walks that down fifty messages at a call. A page is found by asking
   the server which UIDs exist below the floor and taking out the ones already stored, so a
   message that is here is never fetched twice.
+- **The same import recovers mail below the mark.** A folder's sweep has every UID the server
+  lists, and `ImapMailRecovery` notes those below `lastSeenUid` that are not stored. One missing
+  from two sweeps opens the import again for exactly those UIDs. Mail purged here, mail flagged
+  `\Deleted` and a UID already asked for once are left out.
 - **Folders are read in the order somebody would ask for:** Inbox, Sent, Drafts, a person's own
   folders, the archive, and Spam and the bin last. `MailboxSpecialUse::importRank()` is the
   rule.
@@ -95,14 +107,23 @@ The two are separate now. A sync arranges for new mail to be seen and stops; the
   refusal is not an error anywhere on this path: a batch, an import page or a sync that meets
   one is put back to run when the account's minute is over.
 - **A Gmail message belongs to the mailbox it is in.** The batch handler gives a message to
-  another connected account only when that account has the better claim (Gmailify: a sibling
-  named in its headers); everything else in the mailbox is the Gmail account's, including mail
+  another connected account only when that account has the better claim (Gmailify: an account
+  whose owner said this Gmail account collects its mail, `Account::$gmailCollectedBy`, and which
+  is named in its headers); everything else in the mailbox is the Gmail account's, including mail
   sent from a "send mail as" address, mail forwarded in from an address not connected here and
   Gmail drafts, which arrive as drafts. The listing asks for Spam and Trash as well
   (`includeSpamTrash`), which `messages.list` otherwise leaves out and `messagesTotal` counts.
 - **A Gmail message that is looked at and not stored is written down.** The batch handler
   declines a chat — the one kind left with nowhere to go — and cannot store a message Gmail
-  lists and answers 404 for. Each gets a row
+  lists and answers 404 for, nor one the database refuses. A batch whose flush is refused is
+  put back as batches of one, and the one refused again on its own is recorded as unstorable,
+  with the error in the log: one message that does not fit no longer holds its 49 neighbours
+  back every hour. Only 404 and 410 are taken as Gmail's word that a message is gone. A 401 is
+  about the sign-in: the access token is replaced once and the messages asked for again, and
+  if that is refused too the job fails and nothing is recorded, as for a 403 only a reconnect
+  lifts. A quota refusal, any 5xx and a missing part are put back. Any other status, and an
+  answer that cannot be read, is asked for five times over two and a half hours before it is
+  recorded, with the status. Each gets a row
   in `gmail_skipped_message` (`App\Entity\Mail\GmailSkippedMessage`) with the reason, its labels
   and its address headers. The listing treats a recorded id like a stored one, so the message
   is not fetched again every hour and an import whose every outstanding message has an answer
@@ -143,8 +164,8 @@ chances to diverge, and anything wanting to react to new mail had to be wired in
 
 The precondition is stated in the docblock and is not negotiable: **the caller has already
 persisted and flushed every message.** Ids must exist before threading queries them, and
-`MailRuleEngine` matches in SQL against `search_vector`, a generated column, so a message
-that has not reached the database is invisible to the user's own rules.
+`MailRuleEngine` matches in SQL against `search_vector`, which a trigger builds as the row is
+written, so a message that has not reached the database is invisible to the user's own rules.
 
 Per message, in order:
 
@@ -344,8 +365,8 @@ collapses into one endless conversation.
 reply to what it answers, so on their own the result depends on sync order. Folders are synced
 one after the other, and replies in INBOX routinely arrive before the Sent Items message they
 answer; they found nothing, opened threads of their own, and stayed there (#172). After steps 2
-and 3, `adoptReplies()` asks `MessageRepository::findRepliesToForAccount()` for every message of
-the account whose `in_reply_to` or `thread_references` names this Message-ID, and
+and 3, `adoptReplies()` asks `MessageThreadingRepository::findRepliesToForAccount()` for every
+message of the account whose `in_reply_to` or `thread_references` names this Message-ID, and
 `ThreadMerger` folds each of their threads into this one. A GIN expression index,
 `idx_message_referenced_ids`, keeps that lookup from scanning the mailbox per message. Step 1
 skips it: a provider conversation id has already grouped the replies.
@@ -378,8 +399,11 @@ The cascade, in order, and the order is load-bearing:
    regardless of any bulk header.
 3. **Forums before Promotions.** Discussion lists also carry `List-Unsubscribe`, so testing
    Promotions first would file every mailing list as marketing.
-4. **Social by sender domain**, from a small high-signal `SOCIAL_DOMAINS` list.
-5. **Updates**, then Primary as the default.
+4. **Social by sender domain**, from a small high-signal `SOCIAL_DOMAINS` list, and also
+   before Promotions: a social network's mail platform adds `List-Unsubscribe` to every
+   notification, so with Promotions first the domain list would never match.
+5. **Promotions**, on `List-Unsubscribe`, `X-CSA-Complaints` or `Precedence: bulk`.
+6. **Updates**, then Primary as the default.
 
 `explain()` returns the same decision with the step that made it and the signal it matched
 on, recomputed on demand rather than stored — it reads only persisted data, so explaining a
@@ -558,12 +582,32 @@ provider flag as truth would make the two disagree in the more confusing directi
 `PostIngestPipeline` announces threads in a second pass rather than inside its loop, and why
 `MailChangeRecorder::emailChanged()` takes a nullable thread at all.
 
-**`search_vector` is a generated column and no PHP reads it.** It is mapped
-`insertable: false, updatable: false` purely so it stays in the schema; `idx_message_search_vector`
-is declared as a plain index and built `USING gin` by the migration, because Doctrine's
-comparator matches an index on its name and columns and never looks at the method. Dropping
-the declaration makes every schema diff ask to drop the index, and dropping the index turns
-search into a sequential scan without failing anything.
+**`search_vector` is kept by a trigger, and no PHP reads it.** `plmail_message_search_vector()`
+builds it on INSERT and on an UPDATE of the columns it reads. It used to be a generated column,
+and changing a generated column's expression rewrote the whole table inside the migration, so
+Version20261105120000 made it a plain column. It is mapped `insertable: false, updatable: false`
+purely so it stays in the schema; `idx_message_search_vector` is declared as a plain index and
+built `USING gin` by the migration, because Doctrine's comparator matches an index on its name
+and columns and never looks at the method. Dropping the declaration makes every schema diff ask
+to drop the index, and dropping the index turns search into a sequential scan without failing
+anything.
+
+**A NULL `search_vector` means "not indexed yet", and the trigger leaves it NULL.** After the
+column was rebuilt every row started out NULL. `SearchIndexRebuilder` fills them, newest first,
+from `app:search:index-pending` every minute, or all at once from `app:backfill html-body-text`.
+It sets the column to an empty vector, which tells the trigger to build it. On any other update
+a NULL row stays NULL: a vector built by a flag change would be built before the row's
+`body_html_text` was, and would take the row off the rebuild's list for good. Until a row is
+reached, full-text does not find it; the substring pass does.
+
+**`body_text` is the plain part the sender sent, and an HTML-only message has none.** Search
+reads `body_html_text` in its place: the words of the HTML body (`ReadableBody::htmlWordsOf()`),
+stored only where `body_text` does not hold them, and filled by `Message::deriveBodyHtmlText()`
+on every flush that changed a body. `search_vector`, the substring pass, the JMAP `body` filter
+and the snippets all read it. Filling `body_text` instead would have told the reply quote, JMAP's
+text part and the misfiled-body repair about a part the sender never wrote. Code that hands mail
+to a model reads `ReadableBody::of()`, not `bodyText`. Mail stored before the column existed gets
+it from the same rebuild (#477).
 
 **The `Archive` label is location bookkeeping, not a state.** "Archived" in the domain model
 means "carries no Inbox label"; the `Archive` label exists so the location-label invariant

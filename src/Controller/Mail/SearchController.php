@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Controller\Mail;
 
+use App\Service\Layout\WorkspaceScope;
 use App\Service\Ai\EmbeddingCatchUp;
 use App\Service\Ai\SemanticCoverage;
 use App\Service\Ai\SemanticQuery;
 use App\Domain\Enum\Mail\SearchSortOrder;
 use App\Entity\User\User;
-use App\Repository\Mail\MessageThreadRepository;
+use App\Repository\Mail\MessageThread\MessageThreadRepository;
+use App\Repository\Mail\MessageThread\MessageThreadSearchRepository;
 use App\Service\Mail\ThreadListRenderer;
 use App\Service\Mail\ThreadRows;
 use App\Service\Search\SearchQueryParser;
@@ -27,7 +29,7 @@ final class SearchController extends AbstractController
 {
     public function __construct(
         private readonly SearchQueryParser       $parser,
-        private readonly MessageThreadRepository $threadRepository,
+        private readonly MessageThreadSearchRepository $messageThreadSearchRepository,
         private readonly EntityManagerInterface  $em,
         private readonly ThreadListRenderer      $listRenderer,
         private readonly SemanticQuery           $semantic,
@@ -35,6 +37,7 @@ final class SearchController extends AbstractController
         private readonly EmbeddingCatchUp        $catchUp,
         private readonly SearchResultHighlights  $highlights,
         private readonly ThreadRows              $threadRows,
+        private readonly WorkspaceScope          $workspaceScope,
     ) {}
 
     #[Route('', name: '', methods: ['GET'])]
@@ -93,6 +96,12 @@ final class SearchController extends AbstractController
 
         $user = $this->getUser();
 
+        // `space:<workspace>` (#783): that workspace's accounts only. Search
+        // is otherwise over every account, whatever the workspace on screen.
+        if (null !== $parsed->space && $user instanceof User) {
+            $parsed->accountIds = $this->workspaceScope->forSpace($user, $parsed->space);
+        }
+
         // The session lock goes back NOW, before any of the slow work below.
         //
         // PHP holds an exclusive lock on the session file for the whole
@@ -146,7 +155,7 @@ final class SearchController extends AbstractController
         // it always was. See SemanticQuery.
         $semantic = $this->semantic->forQuery($user instanceof User ? $user : null, $parsed->freeText);
 
-        $results = $this->threadRepository->searchPage($user, $parsed, $page, sort: $sort, semantic: $semantic);
+        $results = $this->messageThreadSearchRepository->searchPage($user, $parsed, $page, sort: $sort, semantic: $semantic);
         $threads = $results->threads;
 
         // The list views have always preloaded and search never did, which is
@@ -171,7 +180,7 @@ final class SearchController extends AbstractController
         // `semantic_only` and for the same reason: a highlight is a property of
         // THIS search, and hanging it on the shared MessageThread entity would
         // leave it in Doctrine's identity map for every other list in the
-        // request to find. See MessageThreadRepository::searchPage().
+        // request to find. See MessageThreadSearchRepository::searchPage().
         $highlights = $this->highlights->forPage($threads, $parsed->freeText);
 
         // Through ThreadListRenderer, not $this->render(): a row whose subject

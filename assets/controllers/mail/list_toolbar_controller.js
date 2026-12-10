@@ -11,10 +11,11 @@
 import { Controller } from "@hotwired/stimulus";
 import * as Turbo from "@hotwired/turbo";
 import { jsonCsrfHeaders } from "../../csrf.js";
-import { clearSelection, enterView, restoreSelection, selection } from "../../mail_selection.js";
+import { clearSelection, enterView, restoreSelection, rowType, selectWholeView, selection, wholeView } from "../../mail_selection.js";
 import { announceWrite } from "../../mail_writes.js";
 import { askConfirm } from "../../confirm.js";
 import { requestFailed } from "../../request_errors.js";
+import { leavesList, takeOut } from "../../optimistic_rows.js";
 
 // Classes applied to the checkbox button in each state
 const CB_BASE   = "border-field-border bg-field";
@@ -37,6 +38,7 @@ export default class extends Controller {
         "viewBannerText",
         "viewBannerAction",
         "wholeView",        // "All N in this view", in the select menu
+        "tickedOnly",       // More-menu rows that never take a whole view: Star, Pin
     ];
 
     static values = {
@@ -68,8 +70,18 @@ export default class extends Controller {
      * Cleared by anything that changes what is selected, including a bulk
      * action finishing — a person who deleted everything and then clicks
      * Archive must not archive everything that arrived since.
+     *
+     * Kept in assets/mail_selection.js, not on this controller: this toolbar
+     * is a new one on every page of the list, and the flag used to be lost
+     * with the old one (#804).
      */
-    #allInView = false;
+    get #allInView() {
+        return wholeView();
+    }
+
+    set #allInView(on) {
+        selectWholeView(on);
+    }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────
 
@@ -78,8 +90,10 @@ export default class extends Controller {
         // a row checkbox changes.
         this._onRowChange    = this._rowsChanged.bind(this);
         this._onClickOutside = this._closeSelectMenu.bind(this);
+        this._onLabelView    = this._labelWholeView.bind(this);
 
         this.element.addEventListener("mail--list-toolbar:row-changed", this._onRowChange);
+        this.element.addEventListener("mail--label-menu:wholeView", this._onLabelView);
         document.addEventListener("click", this._onClickOutside, { capture: true });
 
         // This toolbar is inside the list frame, so it is a new one on every
@@ -93,6 +107,7 @@ export default class extends Controller {
 
     disconnect() {
         this.element.removeEventListener("mail--list-toolbar:row-changed", this._onRowChange);
+        this.element.removeEventListener("mail--label-menu:wholeView", this._onLabelView);
         document.removeEventListener("click", this._onClickOutside, { capture: true });
     }
 
@@ -232,6 +247,19 @@ export default class extends Controller {
     }
 
     /**
+     * Pins the ticked conversations, or unpins them if every one is pinned
+     * already (#654). Ticked rows only: a whole view pinned at once would put
+     * the whole view at the top, which is no top at all.
+     */
+    async pinSelected() {
+        if (true === this.#allInView) {
+            return;
+        }
+
+        await this._bulkPost("pin");
+    }
+
+    /**
      * Deletes the ticked conversations for good — offered only in Spam, where
      * it stands in for Delete.
      *
@@ -350,13 +378,33 @@ export default class extends Controller {
         await this._bulkPost("move-to", role ? { role } : { labelId });
     }
 
+    /**
+     * "Label as", for a whole-list selection (#804). The label menu sends the
+     * ticked rows itself; this is the one case it cannot, and hands over.
+     */
+    async _labelWholeView(event) {
+        const { labelId, attach } = event.detail ?? {};
+
+        if (!labelId || false === this.#allInView) {
+            return;
+        }
+
+        await this._bulkPost("label", { labelId, attach });
+    }
+
     // ── Private ───────────────────────────────────────────────────────────
 
-    /** All row checkboxes in the visible list */
+    /**
+     * All row checkboxes in the visible list.
+     *
+     * Not those of a row hidden while its action is under way (#335): it has
+     * left the list as far as the reader can see, and "select all" pressed in
+     * that moment must not reach it.
+     */
     _rowCheckboxes() {
         return Array.from(
             document.querySelectorAll(
-                "#message-list [data-controller~='mail--message-row'] input[type='checkbox']",
+                "#message-list [data-controller~='mail--message-row']:not([hidden]) input[type='checkbox']",
             ),
         );
     }
@@ -402,6 +450,15 @@ export default class extends Controller {
      * "1–5 of 5" and an emptied one never showed its empty state — the pager
      * and the placeholder belong to the LIST, and no row-shaped response
      * carries them. The bulk response refreshes the frame instead.
+     *
+     * The ticked rows an action takes out of this list are hidden before the
+     * request goes and put back, still ticked, if it fails (#335) — see
+     * assets/optimistic_rows.js. Not for a whole-view selection: that is
+     * answered by a background job that has not done anything yet when the
+     * response arrives (mail/_job_started.stream.html.twig), so the refresh
+     * that follows would draw the rows straight back, and they would then
+     * leave a second time as the job reached them. Those rows wait for the
+     * job, as they always have, and the toast says it started.
      */
     async _bulkPost(action, body = {}) {
         const ids = this.#allInView ? [] : this._selectedIds();
@@ -410,18 +467,27 @@ export default class extends Controller {
             return;
         }
 
+        const gone = false === this.#allInView && true === leavesList(action, body)
+            ? takeOut(this._checkedRows().map((cb) => cb.closest("li")))
+            : null;
+
+        let failed = false;
+
         // Holds the mail pane's refresh of the list frame for the duration —
         // see mail--mail-pane#hold. Without it the frame reloads mid-run and
-        // the rows being acted on are replaced underneath the request.
+        // the rows being acted on are replaced underneath the request — or,
+        // now, the hidden rows are drawn back before the answer is in.
         this.dispatch("writing");
 
         try {
-            const response = await fetch(`${STATUS_BASE}/bulk/${action}`, {
+            const send = (extra = {}) => fetch(`${STATUS_BASE}/bulk/${action}`, {
                 method: "POST",
                 headers: jsonCsrfHeaders(),
                 body: JSON.stringify({
                     ...body,
+                    ...extra,
                     ids,
+                    type: rowType(),
                     all: this.#allInView,
                     scope: this.viewScopeValue,
                     value: this.viewValueValue,
@@ -429,8 +495,31 @@ export default class extends Controller {
                 }),
             });
 
-            // Nothing moved, and the toast is the only thing that can say so.
+            let response = await send();
+
+            // The pin reminder (#654): the server asks instead of pinning, and
+            // a yes sends the same selection again, confirmed. A no is not a
+            // failure — nothing was meant to happen, so there is no toast.
+            if (409 === response.status && "pin" === action) {
+                const question = await response.json();
+                const confirmed = await askConfirm(question.reminder, {
+                    confirm: question.confirm,
+                    link: { href: question.settingsUrl, text: question.settings },
+                });
+
+                if (false === confirmed) {
+                    gone?.putBack();
+                    return;
+                }
+
+                response = await send({ confirmed: true });
+            }
+
+            // Nothing moved, and the toast is the only thing that can say so
+            // — together with the rows coming back where they were.
             if (requestFailed(response)) {
+                failed = true;
+                gone?.putBack();
                 return;
             }
 
@@ -446,17 +535,35 @@ export default class extends Controller {
             // nothing at all, silently. That is worth writing down, because it
             // looks exactly like a refresh that ran and found no changes.
         } catch {
+            failed = true;
+            gone?.putBack();
             requestFailed(null);
         } finally {
+            // After the rows are back, never before: the release re-reads the
+            // list, and it should find it as the server still has it.
             this.dispatch("written");
             announceWrite();
 
-            // The selection is spent either way. Leaving #allInView set is how
-            // a second click would act on everything that had arrived since —
-            // which is the shape of the desync that was reported, made worse.
+            // Leaving #allInView set is how a second click would act on
+            // everything that had arrived since — which is the shape of the
+            // desync that was reported, made worse. So that goes either way.
             this.#allInView = false;
-            clearSelection();
-            this._setAllRows(false);
+
+            // The ticks are spent by an action that ran. One that failed
+            // leaves them as they were, so the rows that came back are the
+            // rows that were chosen, and trying again is one click.
+            if (false === failed) {
+                clearSelection();
+                this._setAllRows(false);
+
+                // Hidden rows are not among _rowCheckboxes(). Most are gone by
+                // now; one the server kept (and drew again) is a new element,
+                // and this is for the rest.
+                gone?.rows.forEach((row) => {
+                    row.querySelectorAll("input[type='checkbox']").forEach((cb) => { cb.checked = false; });
+                });
+            }
+
             this._syncFromRows();
         }
     }
@@ -494,6 +601,43 @@ export default class extends Controller {
 
         this.#syncViewBanner(allChecked);
         this.#syncWholeViewEntry(all.length);
+        this.#syncTickedOnly();
+    }
+
+    /**
+     * Star and Pin, greyed while the whole view is selected (#804).
+     *
+     * Neither takes a whole view (BulkStatusController::EXPLICIT_ONLY), and
+     * both used to stay pressable and do nothing: no request, no toast, and a
+     * selection that still said "All 51". Disabled, with the reason on hover.
+     */
+    #syncTickedOnly() {
+        const off = this.#allInView;
+        const why = (this.i18nValue ?? {}).tickedOnly ?? "";
+
+        for (const row of this.tickedOnlyTargets) {
+            row.disabled = off;
+            row.toggleAttribute("aria-disabled", off);
+
+            if (true === off && "" !== why) {
+                row.title = why;
+            } else {
+                row.removeAttribute("title");
+            }
+        }
+    }
+
+    /**
+     * Whether this list names itself to the server at all.
+     *
+     * `*` is the layout's default, left by a list that has no scope the worker
+     * can resolve — one account's inbox, for one. "Select all N" there used to
+     * be offered, accepted and run as a job over nothing (#711); the server
+     * refuses it now, and this keeps the offer from being made in the first
+     * place rather than answered with an error.
+     */
+    #viewNamed() {
+        return "" !== this.viewScopeValue && "*" !== this.viewScopeValue;
     }
 
     /**
@@ -502,7 +646,8 @@ export default class extends Controller {
      * Rendered by the server for the total it knew, and the total moves: mail
      * arrives, a bulk action empties a page. Redrawn from the value the banner
      * reads, so the two cannot name different numbers, and hidden where the
-     * view fits on the page and "All" already means all of it.
+     * view fits on the page and "All" already means all of it — or where the
+     * list has no name the server could act on.
      */
     #syncWholeViewEntry(rowCount) {
         if (false === this.hasWholeViewTarget) {
@@ -511,12 +656,12 @@ export default class extends Controller {
 
         const entry = this.wholeViewTarget;
 
-        const fits = this.totalValue <= rowCount;
+        const offered = this.totalValue > rowCount && true === this.#viewNamed();
 
         // Both, as the actions wrapper does with `flex`: two display utilities
         // on one element are decided by stylesheet order, not by intent.
-        entry.classList.toggle("hidden", fits);
-        entry.classList.toggle("block", false === fits);
+        entry.classList.toggle("hidden", false === offered);
+        entry.classList.toggle("block", offered);
         entry.textContent = (entry.dataset.label ?? "").replace("%count%", String(this.totalValue));
     }
 
@@ -533,7 +678,9 @@ export default class extends Controller {
             return;
         }
 
-        const extendable = allChecked && this.totalValue > this._rowCheckboxes().length;
+        const extendable = allChecked
+            && this.totalValue > this._rowCheckboxes().length
+            && true === this.#viewNamed();
 
         this.viewBannerTarget.classList.toggle("hidden", false === (extendable || this.#allInView));
 

@@ -146,6 +146,9 @@ security:
                 # "where you were going", including the ones the code form's own
                 # layout makes. See the class for what that did.
                 authentication_required_handler: App\Security\TwoFactor\TwoFactorRequired
+                # Answers with a path, not an address built from the request's
+                # host — behind some proxies that host is the internal IP (#669).
+                success_handler: App\Security\TwoFactor\TwoFactorSucceeded
                 # Both are scheb's defaults, spelled out because
                 # templates/security/2fa_login.html.twig hard-codes the matching
                 # field ids for its label/autofocus wiring. Changing one here
@@ -175,6 +178,12 @@ security:
         # `client_error_report` limiter is the bound; see
         # App\Controller\Monitoring\ClientErrorController for what it keeps.
         - { path: ^/csp-report$, roles: PUBLIC_ACCESS }
+        # Libravatar (#642): a mail client anywhere asks for a picture by the
+        # hash of an address, and holds no session here. It answers only for
+        # users who opted in while the administrator has it on, and every
+        # other hash gets the same answer as an address that does not exist —
+        # see LibravatarController.
+        - { path: ^/avatar/, roles: PUBLIC_ACCESS }
         - { path: ^/gmail/push, roles: PUBLIC_ACCESS }
         # Covers /webhook/graph/notify and /webhook/graph/lifecycle for mail,
         # and /webhook/graph/calendar for a mirrored calendar's events. All

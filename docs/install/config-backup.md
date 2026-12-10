@@ -27,7 +27,7 @@ oppositely — it overwrites the operator's settings and it never overwrites a p
 | **The generated secrets file** | `APP_ENCRYPTION_KEY`, the VAPID keys, the OAuth client credentials, `APP_PUBLIC_URL` — `var/secrets/generated.env`, minted on first start and loaded by the entrypoint before anything else runs. (`APP_SECRET` and `MERCURE_JWT_SECRET` live here too but stay out of the backup — each machine keeps its own) | **Yes**, and the values take effect at the next container start |
 | **The secrets volume** | `jwt/private.pem`, `jwt/public.pem` — files beside that one, on the `app_secrets` volume every service mounts | **Yes.** Measured per file, per install |
 | **The database** | The Firebase project, the mail OAuth registrations, the integration provider settings, the assistant configuration, the chosen log level — everything an admin typed into a form rather than into a file | **Yes**, immediately |
-| **The database, again** | The users, and per user their mail accounts and credentials, aliases, integrations, filters, labels, inbox tabs, calendars and published links | **Yes**, immediately — but only ones this install does not already have. See [Users](#users) |
+| **The database, again** | The users, and per user their mail accounts and credentials, aliases, integrations, filters, labels, inbox tabs, unified inboxes, calendars and published links | **Yes**, immediately — but only ones this install does not already have. See [Users](#users) |
 
 **This is not the same claim plMail used to make.** Earlier versions listed every environment value
 as something only the operator could set, and printed two dozen lines to paste into `.env.local`.
@@ -91,7 +91,6 @@ VAPID_SUBJECT  VAPID_PUBLIC_KEY  VAPID_PRIVATE_KEY
 GOOGLE_OAUTH_CLIENT_ID  GOOGLE_OAUTH_CLIENT_SECRET
 GMAIL_PUBSUB_TOPIC  GMAIL_PUBSUB_VERIFICATION_TOKEN
 MICROSOFT_OAUTH_CLIENT_ID  MICROSOFT_OAUTH_CLIENT_SECRET  MICROSOFT_OAUTH_TENANT
-INTEGRATIONS_ALLOW_HTTP  INTEGRATIONS_ALLOWED_HOSTS
 APP_DEFAULT_TIMEZONE  APP_DB_LOG_LEVEL  DEFAULT_URI
 ```
 
@@ -180,6 +179,9 @@ inbox tabs           the tabs you made yourself, the order of every tab and
                      which built-in ones are switched off. Which mail is
                      filed in them is not carried — that is mail, and a
                      filter that files into one fills it again
+unified inboxes      their names, icons and order, the catch-all Other, and
+                     which inbox each mail account was put in — by the
+                     accounts' ids in this file, rewritten on import
 calendars            name, colour, time zone, role, and which mail account or
                      integration each one is a mirror of
 published links      calendar share links and booking pages, by token digest —
@@ -196,7 +198,7 @@ to the host that did the syncing; and **avatars, background images and a saved h
 signature**, which are filenames in a storage volume this file does not carry — restoring the name
 of a picture that is not there is worse than restoring nothing. Two read markers stay behind for the
 same reason a bookmark does not travel with a book: **when you last looked at the log page**, and
-**when you last dismissed the insight strip** (the choice to switch that strip off does travel).
+**when you last dismissed the Happening soon pane** (the choice to switch it off does travel).
 **Trusted image senders** — the addresses you have told plMail it may load pictures from — are not
 carried either; images go back to blocked, which is the safe direction, and the decision is one
 click each as the mail arrives. Soft-deleted users are not exported: `deletedAt` is a
@@ -367,7 +369,7 @@ the way out first rather than framing an empty list as work.
 Matched by email address. There are exactly two outcomes and no third.
 
 - **The address is not here** → the person is created, with their password hash, second factor,
-  recovery codes, app passwords, mailboxes, aliases, integrations, filters, labels, inbox tabs,
+  recovery codes, app passwords, mailboxes, aliases, integrations, filters, labels, inbox tabs, unified inboxes,
   calendars and published links. They can sign in immediately with the password they already know, their
   authenticator app keeps working, and their existing app passwords keep their JMAP clients
   connected.

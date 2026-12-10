@@ -10,7 +10,7 @@ use App\Entity\Mail\Mailbox;
 use App\Entity\Mail\Message;
 use App\Entity\User\User;
 use App\Infrastructure\Messaging\Message\ClassifyMailMessage;
-use App\Repository\Monitoring\MessengerQueueRepository;
+use App\Repository\Monitoring\MessengerQueue\MessengerQueueRepository;
 use App\Service\Mail\PostIngest\EnrichmentRouter;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -150,7 +150,7 @@ final class ForkLiveMailNoSelfWaitTest extends KernelTestCase
         $account->smtpEncryption = 'starttls';
         $account->password = 'x';
         $account->authType = 'password';
-        $account->isActive = true;
+        $account->mailEnabled = true;
         $this->em->persist($account);
 
         $this->mailbox = new Mailbox();

@@ -9,9 +9,10 @@ use App\Entity\Contacts\Contact;
 use App\Entity\Mail\Account;
 use App\Entity\Mail\UploadedBlob;
 use App\Entity\User\User;
-use App\Jmap\Account\AccountResolver;
+use App\Jmap\Account\JmapAccounts;
 use App\Jmap\Blob\BlobId;
 use App\Jmap\Protocol\Exception\MethodException;
+use App\Repository\Contacts\Contact\ContactRepository;
 use App\Service\Contacts\ContactPhotoStore;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -49,10 +50,11 @@ final class JmapContactPhotoController extends AbstractController
     ];
 
     public function __construct(
-        private readonly AccountResolver $accountResolver,
+        private readonly JmapAccounts $accounts,
         private readonly ContactPhotoStore $photos,
         private readonly UploadStorage $storage,
         private readonly EntityManagerInterface $entityManager,
+        private readonly ContactRepository $contactRepository,
     ) {
     }
 
@@ -107,7 +109,7 @@ final class JmapContactPhotoController extends AbstractController
         #[CurrentUser] User $user,
     ): Response {
         $contact = true === ctype_digit($contactId)
-            ? $this->entityManager->find(Contact::class, (int) $contactId)
+            ? $this->contactRepository->find((int) $contactId)
             : null;
 
         if (null === $contact || $contact->usr->id !== $user->id || null === $contact->photoPath || '' === $contact->photoPath) {
@@ -132,7 +134,8 @@ final class JmapContactPhotoController extends AbstractController
      * Contacts are user-scoped, so any of the user's accounts stages the
      * upload — the account is only the blob's namespacing, the same role it
      * plays in the generic upload endpoint. An explicit "accountId" form
-     * field wins; otherwise the first account answers. Returns a problem
+     * field wins; otherwise the first mail account, as the user ordered them,
+     * answers. Returns a problem
      * response instead of an account when the explicit id names nothing.
      */
     private function resolveAccount(Request $request, User $user): Account|JsonResponse|null
@@ -141,17 +144,17 @@ final class JmapContactPhotoController extends AbstractController
 
         if (is_string($accountId) && '' !== $accountId) {
             try {
-                return $this->accountResolver->resolve($user, $accountId);
+                $owner = $this->accounts->resolve($user, $accountId);
             } catch (MethodException) {
                 return $this->problem('accountNotFound', 'No such account.', Response::HTTP_NOT_FOUND);
             }
+
+            // The local account and a connection's file a blob under the
+            // first mail account, as JmapUploadController does.
+            return $owner->account ?? $this->accounts->primaryMailAccount($user);
         }
 
-        foreach ($user->accounts as $account) {
-            return $account;
-        }
-
-        return null;
+        return $this->accounts->primaryMailAccount($user);
     }
 
     private function problem(string $type, string $detail, int $status): JsonResponse

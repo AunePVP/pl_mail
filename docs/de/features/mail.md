@@ -1,4 +1,4 @@
-<!-- translated-from: features/mail.md sha1:bfa8370895bd295821b9a383b1b2e258cf4c1a07 -->
+<!-- translated-from: features/mail.md sha1:f23194a46a4ea303b2e94e42c67c850e1f7ea397 -->
 
 # Mail
 
@@ -16,7 +16,7 @@ gleich, wo es angekommen ist.
 
 | Eintrag | Was er auflistet |
 |---|---|
-| **Posteingang** | Alles, was noch im Posteingang liegt, über alle Konten hinweg, neueste Konversation zuerst |
+| **Posteingang** | Alles, was noch im Posteingang liegt, über alle Konten hinweg, neueste Konversation zuerst — oder eine Zeile je Posteingang, sobald du deine Konten auf mehrere verteilst (siehe [Mehrere Posteingänge](#mehrere-posteingänge)) |
 | **Ungelesen** | Jede ungelesene Konversation in einer Liste, egal wo sie abgelegt ist — aus, bis du es einschaltest |
 | **Markiert** | Konversationen mit mindestens einer markierten Nachricht |
 | **Zurückgestellt** | Konversationen, die auf ihre Weckzeit warten |
@@ -32,7 +32,7 @@ der Seitenleiste, schaltest du ihn wieder ein, ist sie zurück — beides sofort
 **Alle E-Mails** beginnen ausgeschaltet.
 
 **Zurückgestellt**, **Archiv**, **Spam** und **Papierkorb** warten hinter einer Zeile **Mehr**, und
-unter **Einstellungen → Allgemein → Seitenleiste** legst du fest, welche Zeilen das sind: Haken
+unter **Einstellungen → Allgemein → Layout & Bedienung** legst du fest, welche Zeilen das sind: Haken
 setzen, und der Ordner rutscht hinter „Mehr“; Haken entfernen, und er kommt zurück in die
 Seitenleiste selbst. Der **Posteingang** bleibt immer oben, ebenso **Alle E-Mails**, das nicht zur
 Wahl steht. Die übrigen Zeilen behalten auf beiden Seiten die Reihenfolge der Seitenleiste, und ohne
@@ -43,6 +43,25 @@ etwas zurückgestellt ist, egal wohin du sie legst. „Mehr“ ist aufgeklappt, 
 Seite darin befindest. Die Wahl wird an dein Konto gebunden, steckt in einer Konfigurationssicherung
 und zeigt sich nur in der vollen Seitenleiste: Die schmale Symbolleiste hat kein „Mehr“, ein
 dahinter versteckter Ordner fehlt dort also.
+
+**Die Breite der Seitenleiste** bestimmst du: Zieh den Rand zwischen Seitenleiste und Mail, oder geh
+mit Tab auf diesen Rand und nimm die Pfeiltasten; ein Doppelklick setzt die Standardbreite zurück. Sie
+reicht von 180 bis 480 Pixel und drückt die Mail nie schmaler als ein Handy. Die Breite wird an dein
+Konto gebunden und steckt in einer Konfigurationssicherung, sie ist also in der Mail, im Kalender, in
+den Einstellungen und im Adminbereich dieselbe, und auf deinen anderen Geräten auch. Für ein langes
+Label, das du nur ab und zu lesen willst, musst du sie nicht verbreitern: Ist ein Name abgeschnitten,
+lehnt sich die Seitenleiste über die Mail hinaus, solange der Zeiger oder der Tastaturfokus darauf
+liegt, gerade so weit wie der längste Name, und die Mail daneben bewegt sich nicht. Solange nichts
+abgeschnitten ist, passiert nichts, und **Lange Namen beim Darüberfahren zeigen** unter Einstellungen →
+Allgemein → Layout & Bedienung → Seitenleiste schaltet es aus. Die schmale Symbolleiste hat beides
+nicht. Hervorgehoben ist nur die Zeile, auf der du bist; ein übergeordnetes Label bleibt schlicht,
+während eines seiner Unterlabels offen ist.
+
+Jedes Konto in der Seitenleiste hat einen Punkt in seiner [Farbe](accounts.md#die-kontenliste). Bei
+vielen Konten, die du per [Spitzname](accounts.md#spitzname) unterscheidest, helfen die Punkte nicht
+mehr, und **Kontopunkte** an derselben Stelle schaltet sie aus. Das betrifft nur die Seitenleiste:
+Das Dreieck an Nachrichtenzeilen ist **Konto-Ecke** unter [Nachrichtenliste](#was-eine-listenzeile-zeigt),
+ein eigener Schalter.
 
 **Ungelesen** sammelt ungelesene Mails von überall — archivierte und gelabelte Konversationen
 eingeschlossen, ohne Kategorie-Tabs — und lässt nur weg, was du weggeräumt hast: Papierkorb, Spam
@@ -89,6 +108,11 @@ denen du landest. Genau darum zählt sie Konversationen und nicht ungelesene Nac
 Konversation mit drei ungelesenen Antworten ist eine Zeile, und ein Badge, den du anklickst, muss
 sagen, wie viele Zeilen er dir gibt.
 
+Denselben Filter hat jede dieser Listen in ihrer Werkzeugleiste, als **Ungelesene zeigen** — für
+eine Liste, deren Badge ausgeblendet ist oder auf dem gerade offenen Tab null zeigt. Gesendet,
+Papierkorb, Entwürfe und Spam haben ihn auch, obwohl dort selten etwas ungelesen ist; **Ungelesen**
+und eine Suche haben ihn nicht.
+
 Solange eine Liste eingegrenzt ist, sagt sie **Nur ungelesene**, mit **Alle anzeigen** daneben —
 sonst sieht eine gefilterte Liste aus wie eine, in der wirklich nichts liegt. Alles andere an der
 Ansicht übersteht den Filter: das Konto, auf das sie eingegrenzt war, die Sortierung, der Tab. So
@@ -97,8 +121,8 @@ bringt dich **Alle anzeigen** dorthin zurück, wo du warst, und nicht irgendwohi
 **Papierkorb** und **Entwürfe** sind keine Links, die Sammelzahl über **Labels** ebenfalls nicht.
 Die ersten beiden tragen eine Gesamtzahl statt eines Ungelesen-Zählers, dort wird also gar nicht
 nach Ungelesenem gefragt; die Sammelzahl steht für mehrere Listen auf einmal und hat keine einzelne,
-die sie öffnen könnte. Auch die Zahl an **Ungelesen** ist kein Link: In dieser Liste ist ohnehin
-jede Zeile ungelesen.
+die sie öffnen könnte. Die Zahl an **Ungelesen** gehört zum Link der Zeile selbst: In dieser Liste
+ist ohnehin jede Zeile ungelesen, die Zahl öffnet also dieselbe Liste wie die Zeile.
 
 Eine zugeklappte Überschrift **Labels** trägt das Ungelesene, das darunter verborgen ist, als
 Anzahl von Konversationen. Es ist bewusst nicht die Summe der einzelnen Zahlen: Eine Konversation
@@ -106,8 +130,38 @@ unter zwei Labels würde doppelt gezählt, und die Überschrift würde mehr vers
 Aufklappen zeigen kann. **Konten** bekommt keine solche Zahl, weil es keine ehrliche gibt — jene
 Zähler gelten je Konto, und geladen ist immer nur das eine, das du aufgeklappt hast.
 
+Ein Label mit Unterlabels klappt genauso zu, und es gilt dieselbe Regel: Zugeklappt zählt seine Zahl
+die Konversationen in ihm und in allen Labels darunter, jede einmal. Aufgeklappt zeigt wieder jedes
+Label seine eigene Zahl.
+
 Jede Liste umfasst fünfzig Konversationen pro Seite. **Neuer** und **Älter** in der
 Werkzeugleiste blättern.
+
+### Mehrere Posteingänge
+
+Ein **Posteingang** über alle Konten ist der Anfang für alle. Willst du Arbeit und Privates getrennt
+lesen, legt **Einstellungen → Posteingang → Kontogruppen** weitere an: eine Gruppe hinzufügen, ihr
+Namen und Symbol geben und mit **+ Konto hinzufügen** Konten hineinlegen. Jede Gruppe ist eine eigene
+Posteingangszeile in der Seitenleiste, in der Reihenfolge, in die du sie ziehst, mit eigenem
+Ungelesen-Zähler, eigenem „Neu“-Punkt und eigenen Tabs — die Tabs einer Gruppe zählen nur die Mail
+ihrer Konten, und **Alle auswählen** reicht darin nicht weiter. Die erste Gruppe ist die, die die
+einfache **Posteingang**-Adresse öffnet, und ein neues Konto landet dort, es sei denn, du hakst beim
+Hinzufügen andere Gruppen an. Gruppen sind auch das, was ein [Arbeitsbereich](workspaces.md) zeigt.
+
+Ein Konto kann in mehreren Gruppen sein. Nimmst du es aus seiner letzten heraus, landet es in
+**Sonstige**, dem Rest: den Konten, die in keiner deiner eigenen Gruppen sind. In Sonstige kannst du
+kein Konto legen und sie nicht umbenennen; legst du ein Konto in eine deiner Gruppen, verlässt es
+Sonstige. Sonstige erscheint in der Seitenleiste nur, solange sie ein eingeschaltetes Konto enthält;
+du kannst ihr ein anderes Symbol geben und sie verschieben, aber nicht löschen. Löschst du eine
+eigene Gruppe, wandern die Konten, die in keiner anderen Gruppe sind, nach Sonstige — in keinem Fall
+wird Mail gelöscht, eine Gruppe ist nur eine Art, sie aufzulisten. Lässt du den Namen leer, heißt die
+Gruppe in deiner Sprache **Posteingang**.
+
+**Ungelesen**, **Markiert**, **Zurückgestellt** und die übrigen Systemzeilen reichen über alle Konten,
+es sei denn, ein Arbeitsbereich beschränkt sie auf seine Gruppen, und der Browser-Tab zählt den
+Posteingang, den du offen hast. Jedes Konto behält unter **Konten** seinen eigenen Posteingang. Eine
+Konfigurationssicherung enthält die Gruppen und welche Konten in jeder sind. Apps auf dem Telefon
+können sie über JMAP lesen (`UnifiedInbox/get`); angeordnet werden sie nur hier.
 
 ## Tabs
 
@@ -118,15 +172,15 @@ die ohnehin schon gespeichert sind — darum braucht eine Neukategorisierung nie
 Synchronisierung.
 
 Die Tabs gibt es im Posteingang ganz oben, und du kannst sie auch im **Posteingang eines einzelnen
-Kontos** haben (Klick auf das Konto in der Seitenleiste): **Einstellungen → Mail → Kategorien**,
+Kontos** haben (Klick auf das Konto in der Seitenleiste): **Einstellungen → Posteingang → Kategorien & Sortierung**,
 **Tabs in jedem Konto**. Es ist aus, bis du es einschaltest; dann hat ein Outlook-Konto oder jedes
 andere sie auch, [eigene Tabs](#eigene-tabs) eingeschlossen. Ist es aus, zeigt die Seite eines Kontos
 seinen ganzen Posteingang als eine Liste. Den Schalter gibt es nur, solange **Tabs im Posteingang**
 an ist, und eine Konfigurationssicherung enthält ihn. Ein Tab ist da, solange er Mail enthält, und auf der Seite
 eines Kontos zählt er nur dessen Mail — ein eigener Tab, der nur in einem anderen Konto Mail
 enthält, fehlt auf dieser Seite also. Die Tabs auf
-der Kontoseite sind schlichter: keine „neu“-Markierungen, keine Absenderhinweise und keine
-Ungelesen-Färbung, denn die zählen alle Konten zusammen und würden dort das falsche Postfach
+der Kontoseite sind schlichter: eine Ungelesen-Zahl nur dieses Kontos, aber keine
+„neu“-Markierungen, keine Absenderhinweise und keine Ungelesen-Färbung, denn die zählen alle Konten zusammen und würden dort das falsche Postfach
 beschreiben. Eine Konversation auf einen Tab zu ziehen geht nur im Posteingang ganz oben.
 
 Ein Tab-Wechsel ersetzt den Eintrag im Browser-Verlauf, statt einen neuen anzulegen, so wie in Gmail. Die Zurück-Taste des Browsers verlässt darum den Posteingang, statt dich durch die Tabs zurückzuführen, die du dir angesehen hast. Für die Tabs auf der Seite eines Kontos gilt dasselbe.
@@ -216,7 +270,7 @@ Die fünf sind das, was plMail zu erkennen weiß. Willst du einen Tab für etwas
 erkennen kann — Pakete, Belege, die Mail eines Kunden —, leg ihn unten auf der Karte **Tabs** unter
 **Einstellungen → Kategorien** an: ein Name, sonst nichts. Er steht am Ende der Leiste, bis du ihn
 verschiebst. Ein eigener Tab enthält nichts, bis ein
-[Filter](filters.md#in-eigene-tabs-ablegen), dessen Aktion **In Kategorie ablegen** ist, Mail
+[Filter](filters.md#in-einen-tab-ablegen), dessen Aktion **In Kategorie ablegen** ist, Mail
 hineinlegt, und wie die anderen erscheint er im Posteingang nur, solange er Mail enthält. Ein Filter
 legt auch Gmail-Mail ab: Googles Kategorien haben Vorrang vor plMails eigener Sortierung, solange du
 nichts anderes sagst, aber einen Filter hast du selbst geschrieben, und er hat Vorrang vor beiden.
@@ -276,8 +330,10 @@ Das Fähnchen sagt, was angekommen ist, ohne dir gezeigt worden zu sein, und ein
 **Ungelesen-Zahl** neben dem Namen des Tabs sagt, in wie vielen Unterhaltungen dieser Kategorie
 Ungelesenes liegt. Die Zahl ist der Posteingangs-Badge der Seitenleiste, nach Tabs aufgeteilt — die
 Tabs ergeben zusammen also genau ihn. Sie steht auf jedem Tab, auch auf dem, auf dem du gerade bist,
-und ist bei null ausgeblendet. Abschalten lässt sie sich unter **Einstellungen → Erscheinungsbild →
-Nachrichtenliste**. (Frühere Versionen hielten diese Zahl von den Tabs fern, mit dem
+und ist bei null ausgeblendet. Wie die Badges der Seitenleiste ist sie ein Link: Ein Klick darauf
+öffnet den Tab mit nur seinen ungelesenen Unterhaltungen, ein Klick irgendwo sonst auf den Tab
+öffnet den ganzen Tab. Abschalten lässt sie sich unter **Einstellungen → Posteingang →
+Kategorien**. (Frühere Versionen hielten diese Zahl von den Tabs fern, mit dem
 Argument, Badge und fette Zeilen sagten Ungelesenes schon. Sie können aber nicht sagen, *wo*: Zeigt
 der Posteingangs-Badge 1, ist Primär geöffnet und leer, deutete nichts auf der Leiste auf den Tab
 mit der Post.) Die Leiste ist live — Fähnchen, Zahlen und Absendernamen aktualisieren sich an Ort und
@@ -316,6 +372,59 @@ bei deiner Administration unter [Gemeldete Mails](admin.md#gemeldete-mails), zus
 Urteilen und den Belegen dahinter — daraus wird eine Regel oder eine Anweisung geändert. Gesendet
 werden Absender, Betreff und die Entscheidung; die Nachricht selbst nicht.
 
+## Was eine Listenzeile zeigt
+
+**Einstellungen → Posteingang → Nachrichtenliste** entscheidet, was jede Zeile der Mailliste trägt.
+Jede Vorgabe ist das, was die Liste tat, bevor es die Option gab — es bewegt sich also nichts, bis du
+etwas änderst. Oben auf der Seite steht eine Vorschau: vier erfundene Unterhaltungen, von derselben
+Vorlage gezeichnet wie deine Liste, die sich beim Auswählen ändern. **Telefon**, **Schmal** und
+**Breit** stellen ein, wie breit die Vorschauliste ist, denn wie eine Zeile aufgebaut ist, hängt von
+der Breite der Liste ab.
+
+| Bedienelement | Was es tut |
+|---|---|
+| **Einzeilige Darstellung** | Wann eine Zeile Absender, Betreff und Vorschau in eine Zeile setzt. **Sobald sie passt** ab mittlerer Listenbreite, wie bei Gmail, mit etwas engeren Zeilen; **Nur bei breiten Listen** ab einer sehr breiten; **Nie**. Schmaler wird die Zeile gestapelt: drei Zeilen auf dem Handy, dazwischen Absender und Betreff über der Vorschau |
+| **Vorschau** | Was eine gestapelte Zeile von der Nachricht zeigt: **Keine**, **Hinter dem Betreff** in dessen eigener Zeile, **Eine Zeile** oder **Zwei Zeilen** darunter. Eine einzeilige Zeile zeigt die Vorschau immer hinter dem Betreff |
+| **Anhänge** | **Ausgeblendet**, eine **Büroklammer** oder **Chips**: bis zu drei Dateien mit Namen unter der Vorschau, dann „+N“. Ein Chip öffnet den Betrachter für PDF, Bild oder Video und lädt alles andere herunter |
+| **Labels** | **Vor dem Betreff** als Chips, als **Punkte** in der Farbe des Labels (der Name erscheint beim Überfahren), in einer **Eigenen Zeile** oder **Ausgeblendet** |
+| **Absender** | **Alle**, die in der Unterhaltung geschrieben haben, oder nur der **Zuletzt** schreibende. In Gesendet und Entwürfe nennt eine Zeile so oder so die Empfänger |
+| **Datum** | **Intelligent** — heute die Uhrzeit, in diesem Jahr der Tag, davor das ganze Datum — oder **Datum und Uhrzeit** in jeder Zeile |
+| **Anzahl der Nachrichten** | Die Zahl hinter dem Betreff einer Unterhaltung |
+| **Pfeil für Beantwortet** | Ein Pfeil vor dem Betreff, wenn die neueste Mail der Unterhaltung beantwortet ist. Standardmäßig aus |
+| **Stern** | Ob eine Unterhaltung ohne Stern ihren Umriss **Beim Überfahren** oder **Immer** zeigt |
+| **Absenderkreise** | Der farbige Kreis mit der Initiale des Absenders — siehe den Fallstrick unten, dieser hier verschwindet nicht |
+| **Konto-Ecke** | Das farbige Dreieck unten links in einer Zeile, das sagt, über welches Konto die Nachricht eingegangen ist. Standardmäßig an; gezeichnet wird es ohnehin nur in einer Liste, die mehrere Konten mischt |
+| **Ungelesene Zeilen** | **Dezent**, **Standard** oder **Stark** — wie laut die Liste sagt, dass eine Zeile ungelesen ist |
+
+**Ungelesene Zeilen** ändert den Farbton hinter der Zeile und den Akzentbalken daneben, und sonst
+nichts. Der fette Absender und der fette Betreff bleiben bei jeder Einstellung, und zwar mit Absicht:
+Fettschrift ist das Signal, das eine farbenblinde Leserin, eine lichtdurchlässige Fläche über einem
+Foto und einen Ausdruck übersteht. Dezent nimmt den Farbton ganz weg, Stark vertieft ihn und setzt
+einen Balken an die vordere Kante der Zeile.
+
+Zwei Vorschauzeilen sind die Obergrenze, weil eine gestapelte Zeile für zwei Platz hat. Die Knöpfe
+zum Archivieren, Löschen, als Spam Melden, Zurückstellen und Gelesen-Markieren erscheinen, wenn der
+Mauszeiger über einer Zeile steht; eine Einstellung, sie in jeder Zeile zu zeigen, gibt es nicht,
+denn in jeder Liste, die nicht sehr breit ist, verdrängen sie den Betreff.
+
+Die Ungelesen-Zahl neben dem Namen jedes Posteingangs-Tabs stellst du unter **Einstellungen →
+Posteingang → Kategorien** ein, neben den Tabs, die sie zählt.
+
+Diese Einstellungen gehören zu deinem Konto, nicht zum Browser, und standen früher auf der Seite
+Erscheinungsbild. Sie sagen, was eine Zeile dir mitteilt, nicht, wie die App aussieht — ein
+exportiertes Theme trägt sie deshalb nicht, ein Konfigurations-Backup schon. Die Android- und
+iOS-Apps haben ihre eigene Liste und lesen von hier nur Konto-Ecke, Absenderkreise, Hervorhebung
+ungelesener Zeilen und die Zahl der Vorschauzeilen.
+
+**Absenderkreise lassen sich nicht abschalten, nur leeren.** Dieser Kreis *ist* das Auswahlkästchen
+der Zeile: Das eigentliche Eingabefeld sitzt dahinter, und jede Sammelaktion in der Werkzeugleiste
+liest es. Ihn auszuschalten übermalt die Identität — Farbe und Buchstabe gehen — und lässt einen
+schlichten umrandeten Kreis an derselben Stelle stehen, sodass Auswahlfläche und Geometrie der Zeile
+genau dort bleiben, wo sie waren.
+
+**Die Konto-Ecke taucht nur in einer Liste auf, die Konten mischt.** Auf einer Installation mit einem
+einzigen Konto wurde sie nie gezeichnet, und sie einzuschalten lässt sie nicht erscheinen.
+
 ## Die Markierung „Neu“
 
 Eine Konversation ist **neu**, bis ihre Zeile dir *gezeigt* wurde. Nicht geöffnet — gezeigt.
@@ -348,7 +457,7 @@ eine Konversation, in der etwas gefunden wurde, zeigt ihre Karten außerdem in e
 **In dieser Konversation gefunden** über den Nachrichten.
 
 Mail im Spam ergibt keine Karten, auch nicht Mail, die du später dorthin verschiebst: Ihre Karten
-verschwinden aus dem Panel und aus der Leiste über der Mailliste, und eine Spam-Konversation zeigt
+verschwinden aus dem Panel und aus dem Bereich „Steht bald an“, und eine Spam-Konversation zeigt
 keine über ihren Nachrichten — eine gefälschte Versandbenachrichtigung ist genau das, was Spam
 nachahmt. **Kein Spam** (oder das Verschieben in den Posteingang) holt sie zurück. Der Papierkorb ist
 etwas anderes: Wer eine Versandbestätigung löscht, hält das Paket nicht auf, also bleiben ihre Karten.
@@ -358,7 +467,7 @@ einen Link in den eigenen Tracker und nirgends eine Sendungsnummer — genau das
 Und ein Liefertag, der in Worten statt in Ziffern steht ("Arriving today", "Ankunft Montag"), wird
 gegen den Eingang der Mail aufgelöst und nie gegen die Uhr: Wer eine alte Mail noch einmal liest,
 landet auf demselben Tag wie beim ersten Mal. "Heute" ist der Tag, der in deinem Kalender stand, als
-die Mail ankam, in der Zeitzone aus **Einstellungen → Allgemein** (oder der Vorgabe der Installation, wenn du
+die Mail ankam, in der Zeitzone aus **Einstellungen → Allgemein → Sprache & Region** (oder der Vorgabe der Installation, wenn du
 nie eine gewählt hast). Eine Mail, die früh morgens in Sydney oder abends in Los Angeles ankommt,
 landet so nicht einen Tag daneben. Gelesen werden die Amazon-Shops amazon.de, amazon.com, amazon.fr,
 amazon.co.uk, amazon.ca, amazon.com.au, amazon.in und amazon.sg, und der Button einer Karte öffnet
@@ -383,27 +492,45 @@ eine Zustellung, die noch kommt. Und eine Nummer, die als etwas anderes beschrif
 "Order number", "Reference" oder "Bestellnummer", gilt nicht als Sendungsnummer, auch wenn sie so
 aussieht.
 
-### Die Leiste über der Mailliste
+### Der Bereich „Steht bald an“
 
-Datierte Insights erscheinen außerdem als Band direkt über der Mailliste — höchstens drei, das
-Nächste zuerst, jeweils mit dem, was es ist, wann es ist, und der einen Schaltfläche, die sich
-lohnt (**Verfolgen**, oder die Sache auf GitHub). Es ist dieselbe Menge, die auch das Radar-Panel
-führt, nur dort gesagt, wo du ohnehin bist: Das Panel beantwortet "Was steht an?", wenn du danach
-suchst — das Band sagt dir, dass ein Paket in Zustellung ist, wenn du nicht gesucht hast.
+Datierte Insights erscheinen außerdem im Bereich **Steht bald an**: höchstens drei, das Nächste
+zuerst, jeweils mit dem, was es ist, wann es ist, und der einen Schaltfläche, die sich lohnt
+(**Verfolgen**, oder die Sache auf GitHub). Es ist dieselbe Menge, die auch das Radar-Panel führt,
+nur dort gesagt, wo du ohnehin bist: Das Panel beantwortet "Was steht an?", wenn du danach suchst,
+der Bereich sagt dir, dass ein Paket in Zustellung ist, wenn du nicht gesucht hast.
 
-Das Band hält sich selbst aktuell. Findet ein Durchlauf etwas Neues, aktualisiert es sich an Ort
+Er ist ein Bereich wie die anderen in einem [Arbeitsbereich](workspaces.md): teile ihn, verschiebe
+ihn, setz ihn neben die Liste oder unter den Kalender, oder schließ ihn über sein `⋯`-Menü. Auch ein
+Arbeitsbereich ohne Mailliste kann ihn zeigen. Er zeigt die Konten des Arbeitsbereichs: in einem
+Arbeitsbereich mit [Kontogruppen](workspaces.md#konten-seitenleiste-und-was-neu-ist) nur deren
+Insights, in einem, der alle Konten zeigt, die aller Konten. Neue Konten und Arbeitsbereiche, die
+gespeichert wurden, bevor er ein Bereich war, haben ihn über der Mailliste, wo er früher als Leiste
+stand.
+
+**Solange er nichts zu sagen hat, nimmt er keinen Platz ein.** An einem gewöhnlichen Tag ohne
+Anstehendes klappt er weg, und die Bereiche daneben füllen seinen Platz; sobald etwas auftaucht,
+kommt er von selbst zurück, in der Größe, die du ihm gegeben hast. Im Bearbeitungsmodus ist er immer
+zu sehen, damit du ihn dort verschieben oder schließen kannst. Auf dem Telefon ist er ein Tab, mit
+einem Zähler für seine Karten, und nur, solange er welche hat.
+
+Der Bereich hält sich selbst aktuell. Findet ein Durchlauf etwas Neues, aktualisiert er sich an Ort
 und Stelle, ohne Neuladen und ohne dass du auf einer bestimmten Seite sein musst.
 
-**Das ✕ am Band heißt "gerade nicht", nicht "nie".** Blendest du es aus, bleibt es weg, bis ein
-Insight auftaucht, das es dir noch nie gezeigt hat — ein Paket, das morgen losgeht, holt es zurück,
-das eben Weggewischte bleibt fort. Dauerhaft ist das Ausblenden einer einzelnen Karte über ihr
-`⋮`-Menü, und wenn die letzte Karte geht, geht das Band mit. Ganz loswerden kannst du es mit einem
-Schalter unter **Einstellungen → Radar**; der blendet nur das Band aus — die Fakten werden weiter
-gelesen und landen weiter im Radar-Panel und in der Konversation.
+**Das ✕ in seiner Kopfzeile heißt "gerade nicht", nicht "nie".** Es blendet die Karten aus, bis ein
+Insight auftaucht, das der Bereich dir noch nie gezeigt hat: Ein Paket, das morgen losgeht, holt ihn
+zurück, das eben Weggewischte bleibt fort. Dauerhaft ist das Ausblenden einer einzelnen Karte über
+ihr `⋮`-Menü, und wenn die letzte Karte geht, klappt der Bereich weg. Ganz loswerden kannst du ihn,
+indem du ihn schließt, oder mit dem Schalter unter **Einstellungen → Radar**, der ihn überall leer
+lässt; die Fakten werden so oder so weiter gelesen und landen weiter im Radar-Panel und in der
+Konversation.
 
-Das Band nimmt Höhe und nie Breite: Keine Spalte gibt dafür ein Pixel her, es wird erst geholt,
-wenn die Mail schon auf dem Schirm ist, und an einem gewöhnlichen Tag, an dem es nichts zu sagen
-gibt, ist es gar nicht da.
+**Wieder zeigen** unter **Einstellungen → Radar** nimmt das ✕ zurück, sodass die ausgeblendeten
+Karten zurückkommen, ohne auf eine neue zu warten; die Schaltfläche ist da, solange etwas so
+ausgeblendet ist. Willst du den Bereich auf dem Bildschirm behalten, aber klein, minimier ihn
+stattdessen (`⌥ M`, oder **Minimieren** in seinem `⋯`-Menü): Er klappt auf eine Zeile zusammen, etwa
+*3 stehen an · als Nächstes: Paket — Heute · 14:00*, und ein Klick öffnet ihn wieder. Siehe
+[Arbeitsbereiche → Minimiert, ausgeblendet und bei Bedarf](workspaces.md#minimiert-ausgeblendet-und-bei-bedarf).
 
 Das Auslesen ist deterministisch und lokal. Es läuft auf deinem eigenen Server, gegen
 Absender-Domains, Header und feste Muster — Sendungsnummern, Flugcodes, `#123` —, ohne
@@ -461,6 +588,32 @@ gelöschten Nachrichten, von überall sonst nur die anderen. Absender, Vorschau,
 Nachrichten in der Zeile gehören zum selben Teil, ebenso ihre Knöpfe: Im Posteingang ist sie Post mit
 **Löschen**, im Papierkorb gelöschte Post mit **In den Posteingang** und **Endgültig löschen**. Eine
 Konversation, die ganz im Papierkorb liegt, wird überall vollständig gezeigt.
+
+### Einzelne E-Mails statt Konversationen
+
+Wenn du lieber jede E-Mail für sich siehst, schalte die Konversationsansicht aus: **Konversationsansicht**
+unten im Sortiermenü jeder Liste, `t` oder **Einstellungen → Posteingang → Nachrichtenliste →
+Konversationsansicht**. Der Wechsel wirkt sofort, in der Liste, die du gerade ansiehst, und du kannst
+jederzeit hin und her wechseln.
+
+Ist sie aus, hat jede Liste eine Zeile pro E-Mail, mit dem Datum dieser E-Mail:
+
+- **Jede E-Mail steht dort, wo sie abgelegt ist.** Deine eigenen Antworten stehen unter Gesendet,
+  nicht im Posteingang neben der Mail, auf die sie antworten, und eine E-Mail einer Konversation, die
+  im Papierkorb landet, verlässt die Liste, während der Rest der Konversation bleibt.
+- **Eine geöffnete Zeile zeigt diese E-Mail**, mit derselben Leiste und denselben Antwortknöpfen wie
+  eine Konversation. **Ganze Konversation zeigen** darüber öffnet den Rest.
+- **Alles, was du mit einer Zeile machst, betrifft diese E-Mail:** Archivieren, Löschen, Markieren,
+  gelesen und ungelesen, Labels, Verschieben nach, Anheften und Zurückstellen, aus der Zeile, der
+  Leiste, mit einer Wischgeste, der Tastatur, über eine Auswahl oder indem du sie auf einen Ordner,
+  ein Label, Markiert oder Ungelesen ziehst. Spam steht unter Verschieben nach.
+- **Die Zähler für Ungelesenes zählen E-Mails**, die Zahl neben einem Ordner ist also, wie viele
+  fette Zeilen er zeigt.
+- **Kategorie-Tabs bleiben Sache der Konversation.** Eine E-Mail steht im Tab ihrer Konversation, und
+  Mail in einen anderen Tab zu verschieben verschiebt die Konversation.
+
+Beim Wechseln geht nichts verloren: Eine Anheftung oder Zurückstellung aus der einen Ansicht zeigt
+sich in der anderen (siehe [Anheften](#anheften) und [Zurückstellen](#zurückstellen)).
 
 **Original anzeigen** setzt die Nachricht aus der gespeicherten Header-Zuordnung und dem
 dekodierten Text wieder zusammen — ein roher RFC-822-Blob wird nicht aufbewahrt — und stellt
@@ -546,6 +699,47 @@ löst das nicht aus — nur die Nachrichten selbst.
 Es ist die Darstellung eines Modells, nicht die Mail. Die Zeile darunter sagt das, und die
 Nachrichten stehen direkt darunter.
 
+### Eine Nachricht übersetzen
+
+Wo die Administration das Übersetzen eingeschaltet hat, steht im **⋮**-Menü einer Nachricht
+**Übersetzen**. Damit wird diese eine Nachricht in deine Sprache übersetzt: in die Sprache, in der
+plMail läuft, oder in die, die du unter **Einstellungen → Assistent → Übersetzen in** gewählt hast —
+dort gibt es viel mehr Sprachen als Oberflächen von plMail. Übersetzt wird erst, wenn du darum bittest.
+
+Die Übersetzung tritt an die Stelle der Nachricht, auf einem Blatt mit gestricheltem violettem Rand
+und einem Etikett **KI-Übersetzung** an der Ecke, damit sie nie für das gehalten wird, was der
+Absender geschrieben hat. Zeigst du auf das Blatt, nennt es das Modell, das übersetzt hat. Darüber,
+unter dem Absender, steht ein Schalter **Original · Deutsch** und **Englisch · KI**: Die gedrückte
+Hälfte ist die, die du liest, und ein Klick auf die andere schaltet um, so oft du willst. Die Sprache
+der Nachricht ist die, die das Modell beim Übersetzen nennt; nennt es keine, steht im Schalter nur
+**Original**. Die Übersetzung kommt Stück für Stück an; wie
+lange das dauert, hängt von der Maschine ab, auf der das Modell läuft, und auf einer ohne
+Grafikkarte braucht eine lange Nachricht Minuten. Du musst nicht warten: Verlässt du die Nachricht,
+wird sie trotzdem fertig übersetzt und öffnet sich beim nächsten Mal übersetzt.
+
+Einmal geschrieben, wird die Übersetzung aufbewahrt, und die Nachricht öffnet sich ohne Wartezeit als
+Übersetzung. Ändert sich die Nachricht selbst danach, sagt das Blatt das, und neben dem Schalter
+erscheint **Noch einmal übersetzen**.
+
+Eine Nachricht, die schon in deiner Sprache ist, wird nicht übersetzt: Das Modell hört auf, sobald
+es die Sprache genannt hat, eine Zeile unter dem Absender sagt, dass es nichts zu übersetzen gibt,
+und die Nachricht bleibt, wie sie ist. Auch das wird aufbewahrt, eine neue Anfrage kostet also nichts.
+
+Geschickt wird der eigene Text der Nachricht, als reiner Text:
+
+- **Ohne die früheren Nachrichten, die sie zitiert.** Die hast du schon, jede lässt sich für sich
+  übersetzen, und sie jedes Mal mitzuschicken, würde jede Antwort in einem langen Gespräch langsamer
+  machen. Das Blatt sagt, wenn etwas weggelassen wurde. Eine Weiterleitung ohne eigenen Text wird
+  ganz geschickt.
+- **Bis etwa 6.000 Zeichen.** Eine längere Nachricht wird von ihrem Anfang her übersetzt, und das
+  Blatt sagt das.
+
+Die Übersetzung ist reiner Text: Layout, Bilder und Links bleiben im Original. Antworten und
+Weiterleiten zitieren immer das Original, nie die Übersetzung.
+
+Es ist die Übersetzung eines Modells, und kleine Modelle machen Fehler, die sich gut lesen — ein
+Wochentag, eine Zahl, ein Name. Wo es darauf ankommt, sieh ins Original oder frag beim Absender nach.
+
 ## Labels
 
 Labels legst du selbst an, über **Label erstellen** in der Seitenleiste oder unter
@@ -573,6 +767,39 @@ Ordner tragen. Ordner legst du in der eigenen Ordnerliste des Kontos an, benenns
 löschst sie dort, nie dadurch, dass du ein Label anlegst oder umbenennst; siehe
 [Ordner](accounts.md#ordner).
 
+### Labels nach Konto
+
+Ein Label mit demselben Namen auf mehreren Konten ist in plMail ein einziges Label: „Sport“ auf zwei
+Gmail-Konten steht einmal in der Liste, und wenn du es öffnest, siehst du die Mail beider Konten.
+Schalte **Labels nach Konto** unter **Einstellungen → Labels** ein, um Labels stattdessen unter ihrem Konto
+aufzulisten. Jedes Konto in der Seitenleiste zeigt dann alle seine Labels neben seinen Ordnern,
+verschachtelt wie auf dem Konto selbst; ein Label trägt seinen Farbpunkt, ein Ordner keinen. Der
+Bereich LABELS behält nur Labels, die noch auf keinem Konto sind, und fehlt, solange es keine gibt.
+
+- Ein Label unter einem Konto zeigt die Mail dieses Kontos mit dem Label, und seine Zahl ungelesener
+  Mails ist die dieses Kontos.
+- Ein Label, das auch auf anderen Konten ist, trägt ein Verknüpfungszeichen; fährst du mit der Maus
+  darüber, nennt es die anderen. Umbenennen oder Löschen unter **Einstellungen → Labels** betrifft
+  alle davon.
+- Der Stift neben einem Label benennt es **nur für dieses Konto** um. Das Label dieses Kontos und seine
+  Mail wandern zu einem Label mit dem neuen Namen, und das Label wird auf dem Mailserver umbenannt;
+  die anderen Konten behalten den alten Namen. Darunter verschachtelte Labels dieses Kontos gehen mit.
+  Ein Filter, der nur auf diesem Konto läuft und das Label vergibt, vergibt jetzt das neue, und wenn
+  du für das Label Benachrichtigungen bekommst, bekommst du sie auch für das neue. Eine Farbe, die du
+  dort ohne neuen Namen änderst, gilt für das Label auf allen Konten.
+- Benennst du ein Label so wie ein anderes Label, schließt es sich diesem an, sofern das andere noch
+  nicht auf diesem Konto ist. Ein Label, das du für ein Konto umbenannt hast, ist nach dem
+  Zurückbenennen wieder ein einziges Label; das geht auch unter **Einstellungen → Labels**.
+- **Neues Label…** am Ende der Liste eines Kontos legt ein Label nur auf diesem Konto an. Gmail und
+  Outlook bekommen es sofort, nicht erst, wenn es zum ersten Mal auf Mail gesetzt wird.
+
+Eine Konversation auf ein Label unter einem Konto zu ziehen vergibt das Label, wie unter LABELS; auf
+einen Ordner verschiebt sie. Beides nimmt nur Konversationen dieses Kontos an.
+
+In der Seitenleiste können mehrere Konten gleichzeitig aufgeklappt sein, und jedes bleibt offen, bis
+du es zuklappst. Die Schaltfläche neben **Konto hinzufügen** in der Überschrift KONTEN klappt alle auf,
+oder alle zu, sobald jedes offen ist.
+
 In einer geöffneten Konversation zeigt jede Nachricht ihre Labels. Ein Ordner, in dem sie liegt,
 trägt einen Ordner und hat kein ×, denn Mail aus einem Ordner zu nehmen ist ein Verschieben; ein Label
 hat ein ×, das es von dieser Nachricht nimmt.
@@ -598,6 +825,7 @@ oder eine Outlook-Kategorie ist eine Markierung und kein Ort, deshalb fragt das 
 und verschiebt nichts.
 
 Um ein Label auf einem Konto zum Ordner zu machen, öffne das Label und wähle unter **Wo dieses Label liegt** erst **Pro Konto ändern** und dann **Zum Ordner machen**. Das geht auf einfachen IMAP- und auf Outlook-Konten.
+Auf IMAP fragt der Dialog, wohin der Ordner kommt, **Oberste Ebene** oder in einen beliebigen Ordner des Kontos, und startet mit dem Ort, den du dort zuletzt gewählt hast; ein Label unter einem, das dort schon Ordner ist, kommt in diesen Ordner, und der Dialog sagt das.
 Nachrichten mit diesem Label auf diesem Konto werden in den neuen Ordner verschoben, außer denen in Papierkorb, Spam, Gesendet und Entwürfe; der Dialog nennt vorher die Anzahl. Auf Outlook wird die gleichnamige Kategorie entfernt.
 
 **Zum Label machen** tut das Gegenteil, bei einem Ordner ohne Unterordner. Wähle, wohin seine Nachrichten sollen; plMail verschiebt sie, löscht den Ordner auf dem Server und setzt das Label wieder als Markierung an diese Nachrichten.
@@ -646,6 +874,12 @@ die Labels wieder her, die jede Konversation vorher hatte — bei einer gemischt
 nicht dasselbe wie die Aktion umzukehren: Eine schon archivierte Konversation, die mit angehakt
 war, bleibt archiviert. Für eine Aktion, die im Hintergrund über eine ganze Ansicht lief, gibt es
 kein Rückgängig.
+
+Archivieren, Löschen, Verschieben, Wiederherstellen und Zurückstellen nehmen die Konversation aus der
+Liste, sobald du sie wählst, ohne auf den Server zu warten. Lehnt der Server ab oder ist er nicht
+erreichbar, kommt die Konversation an ihren Platz zurück, angehakt, wenn sie es war, und eine
+Meldung sagt, was schiefging. Ausgenommen ist eine Aktion über eine ganze Ansicht: Diese Zeilen
+bleiben, bis der Hintergrundjob sie verschoben hat.
 
 ## Suche
 
@@ -770,8 +1004,22 @@ Spam stehen daneben unter **Mehr**. Neben der Auswahl aller Konversationen steht
 Eine Auswahl gehört zur Liste, nicht zur Seite: Was du anhakst, bleibt angehakt, wenn du
 weiterblätterst, und die Zahl neben den Aktionen zählt alles mit. In einer Liste, die länger als
 eine Seite ist, bietet das Menü außerdem **Alle … in dieser Ansicht** an — das wählt jede
-Unterhaltung darin aus. **Keine** leert jede Seite, und in einer anderen Liste beginnst du wieder
-ohne Auswahl.
+Unterhaltung darin aus. In Suchergebnissen ist das jede Unterhaltung, die die Wörter der Suche
+gefunden haben; eine, die nur wegen ähnlicher Bedeutung dabei ist, bleibt außen vor. Der eigene
+Posteingang eines einzelnen Kontos bietet es nicht an. Die Auswahl bleibt auch auf den anderen
+Seiten bestehen, und **Label vergeben**, **Verschieben nach**, **Archivieren**, **Löschen**, als
+gelesen oder ungelesen markieren und Zurückstellen laufen dann im Hintergrund über alles.
+**Markieren** und **Anheften** wirken nur auf angehakte Unterhaltungen und sind solange
+ausgegraut. **Keine** leert jede Seite, und in einer anderen Liste beginnst du wieder ohne Auswahl.
+
+Um mehrere Konversationen am Stück auszuwählen, klickst du einen Avatar an, hältst dann Umschalt
+gedrückt und klickst einen anderen: Beide und jede Konversation dazwischen auf der Seite sind
+ausgewählt. Die Reihe beginnt immer bei dem Avatar, den du zuletzt ohne Umschalt angeklickt hast.
+Ein weiterer Umschalt-Klick macht sie also länger oder kürzer, und was sie nicht mehr umfasst,
+bekommt seinen vorherigen Zustand zurück. Ein erneuter Umschalt-Klick auf den Avatar, bei dem die
+Reihe endet, entfernt alle Haken der Reihe, ein weiterer setzt sie wieder. Das geht in beide Richtungen und lässt,
+was du auf anderen Seiten ausgewählt hast, wie es ist. Umschalt auf dem Rest der Zeile öffnet die
+Mail wie bisher.
 
 Markieren, **Archivieren**, **Löschen**, **Label vergeben**, **Als gelesen markieren** /
 **Als ungelesen markieren** und **Zurückstellen** gelten für eine ganze Konversation oder für
@@ -791,24 +1039,27 @@ Meldung zur Synchronisierung sagt, wann ein Lauf beginnt und endet.
 Auf dem Telefon lässt sich eine Zeile auch wischen. Zieh sie nach rechts, und geschieht, was die
 Richtung rechts eingestellt hat; standardmäßig wird sie als gelesen markiert, oder als ungelesen,
 wenn sie schon gelesen ist. Zieh sie nach links, und standardmäßig wird sie archiviert. Was jede Richtung
-tut, stellst du unter **Einstellungen → E-Mail → Wischgesten** ein (siehe unten). Über ein Drittel der Zeilenbreite wartet die Aktion hinter der Zeile, und Drücken führt
+tut, stellst du unter **Einstellungen → Allgemein → Layout & Bedienung** ein (siehe unten). Über ein Drittel der Zeilenbreite wartet die Aktion hinter der Zeile, und Drücken führt
 sie aus. Über zwei Drittel, oder ein schneller Wisch über das erste Drittel, geschieht sie beim
 Loslassen. Ein Tippen irgendwo anders schließt eine offene Zeile, und dieses Tippen tut sonst nichts.
 Gelesen / ungelesen und Archivieren gibt es nur bei normalen Mails: nie bei einem Entwurf und nie im
-Archiv, im Papierkorb oder bei Spam. Stern gibt es bei jeder Zeile, auch bei Entwürfen. Ohne Berührung erledigen das
+Archiv, im Papierkorb oder bei Spam. Löschen gibt es dort, wo der Löschen-Knopf der Zeile ist: nie im
+Archiv, im Papierkorb oder bei Spam, aber auch bei einem Entwurf. Stern gibt es bei jeder Zeile, auch bei Entwürfen. Ohne Berührung erledigen das
 Kontrollkästchen der Zeile (ihr Avatar) und die Leiste dieselbe Arbeit, **Archivieren** und **Mehr**
 für eine Auswahl eingeschlossen.
 
-Jede Richtung hat ihre eigene Einstellung unter **Einstellungen → E-Mail → Wischgesten**, je eine
-Auswahl für rechts und für links. Zur Wahl stehen Gelesen / ungelesen, Archivieren, Stern und Nichts.
-Beide Richtungen dürfen auf dasselbe gesetzt sein. Löschen gehört nicht dazu (siehe *Fallstricke*). Ein Stern ist auf der Zeile ein Schalter: Ein zweiter Wisch nimmt ihn wieder weg, wie bei Gelesen /
-ungelesen; Archivieren bietet sein **Rückgängig** an.
+Jede Richtung hat ihre eigene Einstellung unter **Einstellungen → Allgemein → Layout & Bedienung**, je eine
+Auswahl für rechts und für links. Zur Wahl stehen Gelesen / ungelesen, Archivieren, Stern, Löschen und
+Nichts. Beide Richtungen dürfen auf dasselbe gesetzt sein. Löschen verschiebt die Unterhaltung in den
+Papierkorb, endgültig gelöscht wird dabei nichts, und seine Fläche ist auf beiden Seiten rot. Ein Stern
+ist auf der Zeile ein Schalter: Ein zweiter Wisch nimmt ihn wieder weg, wie bei Gelesen / ungelesen;
+Archivieren und Löschen bieten ihr **Rückgängig** an.
 
 Auf dem Telefon öffnet auch ein längeres Drücken einer Zeile ihre Aktionen. Halte eine Zeile etwa eine
 halbe Sekunde still, und von unten erscheint ein Aktionsblatt mit allem, was die Zeile anbietet:
 auswählen, als gelesen oder ungelesen markieren, archivieren, markieren, verschieben (nur eine
 Unterhaltung, nicht eine einzelne Nachricht), mit Labels versehen, auf später legen, als Spam markieren, löschen und, im Papierkorb oder im Spam, in den
-Posteingang zurückholen und, wenn du unter **Einstellungen → E-Mail → Entsorgen → Knöpfe zum sofortigen
+Posteingang zurückholen und, wenn du unter **Einstellungen → Posteingang → Entsorgen → Knöpfe zum sofortigen
 Löschen** eingeschaltet hast, endgültig löschen. Die Einträge sind die, die auch die eigenen Knöpfe der
 Zeile anbieten, an denselben Stellen, und jeder tut, was sein Knopf tut. **Verschieben**, **Labels** und
 **Später** öffnen ihre Auswahl über dem Blatt, wie in der Leiste. Das Blatt schließt sich bei einem
@@ -828,10 +1079,13 @@ kennen:
 | Taste | Wirkung |
 |---|---|
 | `j` / `k` | In einer Liste nach unten und nach oben. Ist eine Unterhaltung geöffnet: die nächste oder vorherige öffnen. |
+| `↓` / `↑` | Ebenfalls in einer Liste nach unten und nach oben, aber nur, solange die Liste die Tastatur hat: Eine Zeile ist per Klick oder `Tab` hervorgehoben, oder sonst ist nichts geöffnet. In einer geöffneten Unterhaltung scrollen sie diese, wie überall sonst auch. |
 | `o` oder `Enter` | Die hervorgehobene Unterhaltung öffnen. `u` führt zurück zur Liste. |
 | `x` | Die hervorgehobene Unterhaltung auswählen. `*` dann `a` wählt die Seite aus, `*` dann `n` hebt die Auswahl auf. |
 | `e` · `#` · `!` | Archivieren · löschen · als Spam markieren. |
 | `s` · `Shift`+`i` · `Shift`+`u` | Markieren · als gelesen markieren · als ungelesen markieren. |
+| `p` | Anheften oder lösen. |
+| `t` | Zwischen Konversationen und einzelnen E-Mails wechseln. |
 | `l` · `v` · `b` | Label vergeben · verschieben nach · zurückstellen. |
 | `r` · `a` · `f` | Antworten · allen antworten · weiterleiten, in einer geöffneten Unterhaltung. |
 | `c` · `/` | Neue Nachricht schreiben · suchen. |
@@ -847,7 +1101,7 @@ nichts, wo es diesen Knopf nicht gibt: Im Papierkorb gibt es kein Archivieren, a
 stumm. Tasten werden in Ruhe gelassen, solange du irgendwo tippst, solange ein Dialog oder ein Menü
 offen ist und immer dann, wenn Strg, Alt oder ⌘ gedrückt ist.
 
-Sie sind für alle eingeschaltet. Unter **Einstellungen → Tastenkürzel** schaltest du sie
+Sie sind für alle eingeschaltet. Unter **Einstellungen → Allgemein → Layout & Bedienung** schaltest du sie
 für dich aus.
 
 ### Als Spam markieren
@@ -893,7 +1147,7 @@ der Anbieter. Ein Filter ist der Weg, es hier dauerhaft zu machen.
 
 Mail im Spam und im Papierkorb lässt sich endgültig löschen — das einzige Löschen in plMail, das
 kein Verschieben ist. Es gibt kein Rückgängig, deshalb sind die Knöpfe dafür **aus, bis du sie
-einschaltest**: **Einstellungen → E-Mail → Entsorgen**, **Knöpfe zum sofortigen Löschen**. Das ist
+einschaltest**: **Einstellungen → Posteingang → Entsorgen**, **Knöpfe zum sofortigen Löschen**. Das ist
 eine Entscheidung für dein eigenes Konto, und eine Konfigurationssicherung enthält sie.
 
 Ist sie an, hat jede Zeile im Spam und im Papierkorb neben **In den Posteingang** einen Knopf
@@ -930,19 +1184,34 @@ Papierkorb nicht, und `#` tut dort nichts; die Flamme mit ihrer Frage ist der ei
 eine Auswahl zu löschen. Ist sie aus, funktioniert `#` im Spam wie überall sonst und tut im
 Papierkorb nichts, der kein **Löschen** hat.
 
-## Der Lesebereich
+## Wann Öffnen als gelesen markiert
 
-**Einstellungen → Lesebereich** legt fest, wohin die Nachricht kommt, die du öffnest: **Aus** oder
-**Rechts**. Aus
-ist, wie plMail immer funktioniert hat — Liste und geöffnete Nachricht wechseln sich auf derselben
-Fläche ab, und der Zurück-Pfeil bringt dich zur Liste. Rechts stellt die Nachricht neben die Liste,
-sodass du eine Unterhaltung lesen und den Rest des Postfachs gleichzeitig sehen kannst. Aus ist die
-Voreinstellung, und an deinem Postfach ändert sich nichts, bis du Rechts wählst.
+Standardmäßig wird eine Konversation in dem Moment als gelesen markiert, in dem sie sich öffnet.
+**Einstellungen → Lesen & Schreiben → Lesen → Als gelesen markieren** bietet zwei andere
+Möglichkeiten, damit du ungelesene Mail durchgehen kannst, ohne über alles auf einmal zu entscheiden:
 
-Steht der Lesebereich rechts, bleibt die Liste beim Öffnen stehen, wo sie ist. Die geöffnete Zeile
-ist mit einem Farbton und einem Balken an der vorderen Kante markiert, und der Bereich neben der
-Liste sagt *Wähle eine Unterhaltung aus, um sie hier zu lesen*, bis du eine öffnest. Der
-Zurück-Pfeil schließt die Nachricht und lässt die Liste, wie sie war.
+- **Nach einigen Sekunden** markiert sie erst, wenn sie so lange offen war — fünf, solange du nichts
+  anderes einstellst, höchstens 300. Schließt du sie vorher oder öffnest die nächste, bleibt sie
+  ungelesen, steht weiter in einer Liste **Nur ungelesene** und zählt weiter mit.
+- **Nie** überlässt gelesen und ungelesen dir: den Schaltflächen, `Shift`+`i` und `Shift`+`u`,
+  einem Wisch.
+
+Schaltflächen und Tasten funktionieren gleich, egal was du wählst. Die Einstellung gilt für diese
+Seite; die Android- und die iOS-App entscheiden selbst.
+
+## Die Nachricht neben der Liste
+
+Wohin eine geöffnete Unterhaltung kommt, hängt von deinem Arbeitsbereich ab (siehe
+[Arbeitsbereiche](workspaces.md)). Ist ein Bereich **Nachricht** darin, öffnet sie sich dort, neben
+oder unter der Liste, sodass du eine Unterhaltung lesen und gleichzeitig den Rest des Postfachs sehen
+kannst. Ohne ihn wechseln sich die Liste und die geöffnete Nachricht auf demselben Platz ab, und der
+Zurück-Pfeil bringt dich zur Liste zurück — so, wie plMail immer funktioniert hat, und so, wie es ein
+Telefon oder ein Fenster unter 1024 Pixeln Breite unabhängig vom Arbeitsbereich macht.
+
+Mit einem Bereich Nachricht bleibt die Liste beim Öffnen stehen, wo sie ist. Die geöffnete Zeile ist
+mit einem Farbton und einem Balken an der vorderen Kante markiert, und der Bereich Nachricht sagt
+*Wähle eine Unterhaltung aus, um sie hier zu lesen*, bis du eine öffnest. Der Zurück-Pfeil schließt
+die Nachricht und lässt die Liste, wie sie war.
 
 Die geöffnete Nachricht bleibt auch stehen, während du dich in der Liste bewegst. Wählst du einen
 anderen Ordner, wechselst du den Kategorie-Tab, blätterst um, sortierst oder suchst, ändert sich,
@@ -950,33 +1219,12 @@ was die Liste zeigt, und die Konversation, die du gerade liest, bleibt, wo sie i
 der nächsten suchen kannst, ohne diese zu verlieren. Solange die Liste einen Ordner zeigt, in dem die
 Nachricht nicht liegt, ist keine Zeile markiert, und die Markierung kommt zurück, wenn du in ihren
 Ordner zurückkehrst. Der Zurück-Pfeil schließt die Nachricht dann und lässt dich in dem Ordner, zu dem
-du gewechselt hast. Bei einem Bereich nach dem anderen (siehe unten) hat die Nachricht die Liste
-verdeckt, deshalb schließt die Wahl eines Ordners sie und zeigt die neue Liste, wie es immer war.
+du gewechselt hast. Bei einem Bereich nach dem anderen hat die Nachricht die Liste verdeckt, deshalb
+schließt die Wahl eines Ordners sie und zeigt die neue Liste, wie es immer war.
 
-**Der Trenner** dazwischen wird mit der Maus gezogen, oder mit den Pfeiltasten bewegt, sobald er den
-Fokus hat (zwei Prozent pro Schritt; Pos1 und Ende springen an die Enden). Ein Doppelklick setzt ihn
-auf die Voreinstellung zurück. Gespeichert wird der Anteil der Nachricht an der **Postfachkarte** —
-Liste und Nachricht zusammen, ohne Seitenleiste und ohne angedockten Kalender — als Prozentwert
-zwischen 25 und 75, anfangs 55. Es ist ein Prozentwert und keine Breite in Pixeln, weil sich die
-Karte jedes Mal ändert, wenn der Kalenderbereich geöffnet, geschlossen oder gezogen wird, und ein
-Anteil in all diesen Fällen seine Bedeutung behält. Er wird für dein Konto gespeichert, nicht für den
-Browser. Du stellst ihn im Postfach selbst ein, an echter Post, und in den Einstellungen gibt es
-dafür keinen Regler.
-
-**Er weicht aus, wenn der Platz fehlt.** Rechts ist eine Vorliebe, kein Versprechen: gezeichnet wird
-es nur, solange die Postfachkarte mindestens 52rem breit ist (832 Pixel bei der Standardschrift-
-größe). Ein schmales Fenster, ein Telefon oder ein breites Fenster mit angedocktem Kalender neben
-der Post fallen auf ein Fenster nach dem anderen zurück, ohne dass du etwas umstellen musst. Jeder
-Bereich behält außerdem eine Mindestbreite, sodass 75 % auf einer gerade eben breiten Karte nachgeben,
-bevor die Liste zum Streifen wird.
-
-Der Lesebereich gehört nicht zu einem exportierten Farbschema, obwohl er verändert, wie das Postfach
-aussieht: Wo eine Nachricht gezeichnet wird, ist eine Entscheidung über das Postfach und nicht Teil
-eines Erscheinungsbilds, das jemand teilen könnte, und ein importiertes Farbschema ordnet die Post,
-in der es landet, nicht um. **Auf Standard zurücksetzen** auf der Seite Darstellung lässt ihn aus
-demselben Grund in Ruhe.
-Eine Konfigurationssicherung enthält ihn dagegen, sodass eine Wiederherstellung das Postfach so
-zurückbringt, wie du es eingerichtet hattest.
+Öffnest du eine Unterhaltung über ihre eigene Adresse — ein Lesezeichen, einen Link —, während ein
+Bereich Nachricht im Arbeitsbereich ist, steht der Posteingang daneben, mit der Unterhaltung
+markiert, wenn sie auf dieser Seite ist.
 
 **Tasten und angehakte Zeilen.** Neben der Liste können eine Auswahl und eine geöffnete
 Unterhaltung gleichzeitig zu sehen sein. Eine Taste gilt trotzdem zuerst der Auswahl: `e` mit zwei
@@ -1007,11 +1255,32 @@ nur für diese Mail und **Bilder von … immer anzeigen**, das sich den Absender
 Unter der Mail eines vertrauten Absenders steht das dann, mit **Nicht mehr anzeigen**, um es
 zurückzunehmen. Mail, die du selbst gesendet hast, zeigt ihre Bilder ohne Nachfrage.
 
+Manche Absender verwenden nie zweimal dieselbe Adresse: Stripes Belege kommen von
+`invoice+statements+acct_…@stripe.com`, jedes Mal einer anderen. Für solche bietet die Leiste auch
+**Bilder von allen bei** der Domain des Absenders **immer anzeigen** an. Bei gmail.com, outlook.com
+und den anderen Anbietern, bei denen jeder eine Adresse haben kann, fehlt das Angebot, denn alle bei
+diesen Domains sind alle.
+
+**Einstellungen → Lesen & Schreiben → Lesen** listet unter **Absender, deren Bilder immer angezeigt
+werden** jeden Absender auf, dem du vertraut hast, jeden mit eigenem Entfernen-Knopf und **Alle
+entfernen** darüber. Das Feld über der Liste trägt Einträge von Hand ein, auch mehrere auf einmal,
+getrennt durch Kommas oder Leerzeichen. Ein Eintrag kann sein:
+
+- eine Adresse, `news@example.com`;
+- eine ganze Domain, `*@example.com` (oder einfach `example.com`), und zwar genau diese Domain,
+  nicht ihre Subdomains;
+- ein Muster, `invoice+*@stripe.com`, in dem jedes `*` vor dem `@` für beliebige Zeichen steht. Es
+  vertraut Stripes Belegen, ohne allem anderen zu vertrauen, was Stripe schickt. Der Teil hinter
+  dem `@` ist nie ein Muster.
+
+Vertrauen mehrere Einträge einem Absender, nennt die Zeile unter der Mail den engsten, und **Nicht
+mehr anzeigen** entfernt alle, damit die Bilder wirklich wegbleiben.
+
 Angezeigte Bilder kommen immer über plMail, und nur über eine verschlüsselte Verbindung: Ein Bild,
 das die Mail mit `http://` verlinkt, wird mit `https://` geholt. Der seltene Server, der so nicht
 antwortet, hinterlässt ein leeres Feld.
 
-**Einstellungen → Mail → Bilder**, **Externe Bilder immer anzeigen**, schaltet die Nachfrage für
+**Einstellungen → Lesen & Schreiben → Lesen**, **Externe Bilder immer anzeigen**, schaltet die Nachfrage für
 alle Absender ab. Es ist aus, bis du es einschaltest. Absender können dann sehen, dass du ihre Mail
 geöffnet hast, aber nicht deine Adresse: Die Bilder holt plMail und reicht sie an dich weiter, nie
 dein Browser. Die Absender, denen du einzeln vertraut hast, bleiben so oder so erhalten; schaltest
@@ -1021,6 +1290,47 @@ Einstellung.
 Mail im **Spam** bleibt blockiert, egal was du wählst, auch von vertrauten Absendern: Eine als Spam
 abgelegte Mail ist dein Anbieter, der bezweifelt, dass sie von dem kommt, der sie zu sein vorgibt.
 **Bilder anzeigen** ist dort trotzdem da, um die Bilder einer Mail von Hand zu laden.
+
+## Absenderbilder
+
+Der Kreis neben jedem Absender zeigt ein Bild, wenn plMail eins hat, und sonst den Anfangsbuchstaben.
+In der Reihenfolge, in der plMail sucht:
+
+1. **Jemand auf diesem Server** zeigt das Profilbild, das er sich selbst ausgesucht hat.
+2. **Einer deiner Kontakte** zeigt das Foto auf seiner Karte, egal ob du es hier hinzugefügt hast
+   oder ob es aus deinem CardDAV-, Google- oder Outlook-Adressbuch kam.
+3. **Das Logo einer Firma** (BIMI), das ihre Domain für ihre Mails veröffentlicht. Nur an einer Mail,
+   von der dein Mailserver gesagt hat, dass sie wirklich von dieser Domain kommt, damit ein
+   gefälschter Absender es nie trägt, und nur für Domains, deren DMARC-Richtlinie Server anweist,
+   Fälschungen abzulehnen. plMail prüft das Markenzertifikat nicht, das Gmail und Apple Mail
+   verlangen, deshalb erscheinen hier manche Logos, die dort nicht erscheinen würden.
+4. **Gravatar oder Libravatar**, das Bild, das jemand bei einem dieser Dienste ausgesucht hat. Eine
+   Domain mit eigenem Libravatar-Server wird zuerst gefragt.
+5. **Das Symbol der Website** des Absenders, das größte Symbol, das seine Seite angibt. Nie für
+   Adressen bei Mailanbietern wie Gmail, deren Symbol nichts über die Person sagt.
+
+Die ersten beiden liegen schon auf dem Server und werden immer gezeigt. Die anderen drei werden im
+Internet nachgeschlagen, und nur, wenn die Administration das unter **Admin → Absenderbilder**
+erlaubt. Dann hat **Einstellungen → Lesen & Schreiben → Lesen → Absenderbilder** für jedes einen
+Schalter. Firmenlogos und Website-Symbole sind zu Beginn an, weil sie von der Domain des Absenders
+kommen, die ohnehin weiß, dass sie dir geschrieben hat. Gravatar ist zu Beginn aus: Es würde einen
+Hash jeder Adresse, von der du Mail bekommst, an eine Firma schicken, die weder du noch der Absender
+ist.
+
+Beim Lesen wird nichts geladen. Das Nachschlagen läuft im Hintergrund, einmal pro Absender für alle
+auf dem Server, und ein gefundenes Bild ersetzt den Anfangsbuchstaben auf dem Bildschirm, sobald es
+da ist. Was gefunden wurde, wird etwa einmal im Monat neu geprüft, und Absender, die ein halbes Jahr
+nicht geschrieben haben, werden vergessen. Dein Browser spricht nie mit diesen Diensten; die Bilder
+kommen von plMail.
+
+Dein eigenes Bild kann auch den umgekehrten Weg gehen. Wenn die Administration Libravatar
+ausliefert, hat **Einstellungen → Profil** einen Schalter **Mein Bild über Libravatar teilen**, aus,
+bis du ihn einschaltest. Eingeschaltet zeigen Mailprogramme und Websites, die Libravatar nutzen, das
+Bild, das du hier ausgesucht hast, neben deinen Adressen. Wer eine deiner Adressen kennt, kann es dann
+abrufen.
+
+Mail in **Spam** oder im **Papierkorb** löst nie ein Nachschlagen aus. Die Domain eines Spammers nach
+ihrem Logo zu fragen, würde ihr verraten, dass die Adresse gelesen wird, genau wie ein externes Bild.
 
 ## Zurückstellen
 
@@ -1041,14 +1351,62 @@ geweckte Konversation wird als **ungelesen** markiert — das ist der Sinn der F
 eine Konversation, die in dem Zustand wiederkommt, in dem du sie verlassen hast, hast du
 bereits zu überscrollen gelernt. Der Lesestatus, den sie hatte, ist tatsächlich verloren.
 
+Ist die [Konversationsansicht aus](#einzelne-e-mails-statt-konversationen), stellt Zurückstellen
+diese eine E-Mail zurück: Sie verlässt den Posteingang mit ihrer eigenen Weckzeit, und der Rest ihrer
+Konversation bleibt. In der Konversationsliste zurückstellen stellt jede E-Mail darin zurück.
+**Zurückholen** nimmt alles zurück, was die E-Mail weggelegt hat; eine E-Mail, die zurückgestellt ist,
+weil ihre ganze Konversation es ist, holt also die ganze Konversation zurück.
+
 Die Liste Zurückgestellt ist nach der letzten Nachricht der Konversation sortiert, wie jede
 andere Liste auch, und nicht nach der Weckzeit.
+
+## Anheften
+
+Eine angeheftete Konversation bleibt oben in jeder Ordner- oder Labelliste, in der sie steht,
+über einer dünnen Linie, egal wie die Liste sortiert ist. Du heftest sie mit der Reißzwecke
+neben dem Stern in ihrer Zeile an, mit demselben Knopf in der Leiste einer geöffneten
+Konversation, mit `p`, mit einer Wischgeste (wenn du unter **Einstellungen → Allgemein → Layout &
+Bedienung** Anheften für eine wählst) oder über einer Auswahl unter **Mehr** mit **Anheften**.
+Derselbe Klick löst sie wieder.
+
+Beim Anheften rückt die Zeile sofort nach oben, und der Rest der Liste bleibt, wo er war, damit
+du bei der Zeile weitermachen kannst, bei der du warst.
+
+Ist die [Konversationsansicht aus](#einzelne-e-mails-statt-konversationen), gehört die Anheftung der
+E-Mail: Nur diese E-Mail rückt nach oben. Jede Ansicht zeigt die Anheftungen der anderen. Eine
+Konversation mit einer angehefteten E-Mail ist in der Konversationsliste angeheftet, und eine
+angeheftete Konversation setzt ihre neueste empfangene E-Mail (nicht deine Antwort) oben in die
+E-Mail-Liste. Lösen löst alles, was diese Zeile angeheftet hat: Eine Konversation zu lösen löst ihre
+E-Mails, und eine E-Mail zu lösen, die wegen ihrer Konversation oben steht, löst die Konversation.
+
+**Einstellungen → Posteingang → Nachrichtenliste → Angeheftete Konversationen** bietet drei
+Einstellungen:
+
+- **Erinnern ab**, 20, solange du es nicht änderst, über alle deine Konten gezählt. Darüber
+  fragt dich das Anheften, ob du wirklich noch eine anheften willst, mit einem Link zu dieser
+  Einstellung. Es verweigert nie. 0 schaltet die Erinnerung ab.
+- **Anheften gilt**: für immer oder eine Zahl von Tagen. Eine abgelaufene Anheftung verlässt die
+  Spitze von selbst. Eine Änderung gilt nur für neue Anheftungen.
+- **Angeheftet lassen, wenn eine Konversation verschoben wird**, an, solange du es nicht
+  ausschaltest. Archivieren zählt als Verschieben. In den Papierkorb oder in Spam verschieben
+  löst die Anheftung immer, und Rückgängig stellt sie wieder her.
+
+Eine Anheftung gehört plMail und wird nie auf den Mailserver geschrieben: IMAP, Gmail und Outlook
+haben nichts, worin sie gespeichert werden könnte. Verschieben in einem anderen Mailprogramm löst
+nie eine Anheftung. `app:mail:unpin-ended` räumt alle 15 Minuten abgelaufene Anheftungen ab, so
+erfahren die Apps davon; die Listen im Web zeigen sie ab dem Moment nicht mehr oben, in dem sie
+ablaufen.
 
 ## Anhänge
 
 Anhänge erscheinen als Chips unter der Nachricht, bei Bildern mit einer Vorschau. Ein Klick
 lädt sie herunter; nur Bilder werden je eingebettet ausgeliefert, damit per E-Mail geliefertes
 HTML niemals auf plMails eigener Herkunft laufen kann.
+
+**Eine Datei ist ein Anhang, außer die Nachricht zeigt sie an Ort und Stelle.** Ein Bild, das das
+HTML der Nachricht über seine `cid:` einbettet, bleibt im Text; jeder andere Teil erscheint als Chip,
+egal, wie das Mailprogramm des Absenders ihn markiert hat. Apple Mail markiert angehängte Dateien
+als „inline“, und vor #753 wurden sie nirgends angezeigt.
 
 **Ein PDF öffnet sich in einem Leser**, statt heruntergeladen zu werden — Seiten, Zoom, und der
 Download-Knopf bleibt in der Werkzeugleiste. Gezeichnet wird das Dokument von plMails eigenem Code
@@ -1103,6 +1461,11 @@ Fenster formatierten Text, Kontakt-Vervollständigung in den Adressfeldern und e
 öffnet sich mit der Adresse, an die die Mail gerichtet war; siehe
 [Konten und Aliase](accounts.md).
 
+**Zieh an der linken oberen Ecke**, um das angedockte Fenster größer oder kleiner zu machen; ein
+Doppelklick auf die Ecke stellt die Standardgröße wieder her. Die Größe bleibt **auf diesem Gerät** gespeichert, im Browser, sodass der
+Laptop und der große Bildschirm daneben jeweils ihre eigene haben. Auf dem Handy füllt das Fenster
+immer den ganzen Bildschirm.
+
 Die Vervollständigung bietet ausschließlich **deine eigenen** gesammelten Kontakte an. Auf einer
 Installation mit mehreren Personen sind die Korrespondenten der einen für die andere unsichtbar, und
 eine Adresse, die zu einem anderen Konto gehört, lässt sich auf keinem Weg auf deinen Entwurf
@@ -1148,6 +1511,25 @@ mit Anhang fragt also nicht. Alle Gründe kommen als eine Frage, und **Trotzdem 
 Auf dem Telefon bricht die Werkzeugleiste um, statt aus dem Bild zu scrollen, und die Sendepille
 wandert hinauf in die Kopfzeile des Fensters, dorthin, wo früher der Knopf saß.
 
+### Text einfügen
+
+Beim Einfügen bleibt, was du kopiert hast, und die Seite, von der es kommt, bleibt draußen. Fett,
+kursiv, unterstrichen, durchgestrichen, hoch- und tiefgestellt, Textfarbe, Hervorhebung, Schriftart
+und -größe kommen mit, ob die Quelle sie mit Tags, mit Inline-Styles oder mit einem eigenen
+Stylesheet auszeichnet (Google Docs, Word, Pages und TextEdit machen es jeweils anders). Das Layout
+der Quelle kommt nicht mit: Abstände, Zeilenabstand, Breiten, ihr Stylesheet und ihre Klassennamen,
+und schlicht schwarzer Text oder ein weißer Hintergrund, die auf einem dunklen Bildschirm schwarz
+blieben. Zeilen, die in der Quelle direkt untereinander standen, tun das auch hier, und eine leere
+Zeile bleibt eine leere Zeile.
+
+Manche Apps legen zusätzlich ein Bild des Kopierten in die Zwischenablage. Ist Text da, wird der Text
+eingefügt; das Bild nur dann, wenn sonst nichts da ist, etwa bei einem Bildschirmfoto, und es landet
+dann wie jedes andere Bild in der Nachricht.
+
+**Als reinen Text einfügen** in der Formatierungsleiste fügt nur die Wörter ein, Zeile für Zeile, in
+der Formatierung an der Cursorposition. Auf einer Tastatur macht Strg+Umschalt+V (⌘⇧V auf dem Mac)
+dasselbe.
+
 ### Emoji
 
 Der Smiley öffnet den vollständigen Unicode-Satz, mit Kategorien, Suche, Hauttönen und den zuletzt
@@ -1174,6 +1556,66 @@ die Empfängerin sieht also das Bild und keinen kaputten Verweis zurück auf plM
 Anhänge und werden auch nicht als solche gezählt: Eine Nachricht, deren einziges Bild du in den
 Text gesetzt hast, trägt keine Büroklammer.
 
+### Bilder kleiner senden
+
+Fotos vom Handy sind jeweils mehrere Megabyte groß, und schon ein paar davon machen eine Nachricht
+größer, als die meisten sie verschicken wollten. Sobald der Entwurf ein Bild enthält, angehängt oder
+im Text, erscheint über den Anhängen die Zeile **Bildgröße**: **Original**, **Groß** (2048 Pixel an
+der längsten Seite), **Mittel** (1280) und **Klein** (800), daneben die Größe der ganzen Nachricht.
+
+Sie steht zu Beginn auf Original, es wird also nichts kleiner, solange du keine Größe wählst. Die
+gewählte Größe gilt für jedes Bild im Entwurf und auch für Bilder, die du danach hinzufügst. Dateien,
+die keine Bilder sind, bleiben, wie sie sind, ebenso ein Bild, das schon kleiner ist als die gewählte
+Größe, ein GIF, ein SVG oder ein HEIC-Foto. Du kannst die Größe ändern oder zu Original zurück, bis du
+sendest: plMail behält jedes Bild so, wie du es hochgeladen hast, und verkleinert jedes Mal von dort
+aus.
+
+Das Verkleinern erledigt dein Browser, auch in einem verschlüsselten Entwurf. Er dreht ein Handyfoto
+zuerst richtig herum, und die kleinere Kopie behält keine Metadaten des Fotos, sein GPS-Standort geht
+also nicht mit hinaus. Original sendet die Datei genau so, wie du sie hochgeladen hast.
+
+Sobald etwas kleiner ist, zeigt die Zeile, um wie viel: die Größe der Nachricht vorher und nachher,
+zum Beispiel „14,5 MB → 1,7 MB“.
+
+**Anpassen** (der Knopf mit den Reglern neben den Größen) stellt Größe und Qualität getrennt ein.
+**Längste Seite** reicht von 640 bis 4096 Pixel, oder **Jedes Foto in seiner Größe lassen**
+komprimiert die Fotos, ohne sie zu verkleinern. **Qualität** reicht von 40 bis 100 %, darunter
+steht, wie das aussieht. Die festen Größen verwenden 85 %. Während du die Regler bewegst, schätzt
+das Feld, was die Fotos ergeben; die genauen Größen siehst du nach **Auf alle Bilder anwenden**.
+Werte, die einer festen Größe entsprechen, wählen diese; alles andere erscheint als eigene Wahl
+**Eigene** in der Zeile, die Werte daneben („1600 px · 70 %“), und gilt genauso für Bilder, die du
+später hinzufügst. Die Qualität gilt für JPEG und WebP; PNG-Bilder sind verlustfrei und werden nur
+mit ihrer Pixelgröße kleiner.
+
+### Bilder verkleinern, zuschneiden und drehen
+
+Klicke ein Bild an, das du in den Text gesetzt hast, um es auszuwählen. Es bekommt einen Rahmen mit
+vier Griffen und darunter eine Leiste:
+
+- Ziehst du an einem Eckgriff, stellst du ein, wie breit das Bild angezeigt wird, und es behält
+  seine Form. Mehr tut das nicht: Das Bild behält seine Pixel.
+- **Klein**, **Mittel** und **Groß** legen fest, mit wie vielen Pixeln dieses eine Bild
+  hinausgeht – 800, 1280 oder 2048 an der längsten Seite, wie dieselben Stufen in der Zeile
+  **Bildgröße** –, und **Originalgröße** schickt es so, wie du es hochgeladen hast. Sie ändern die
+  Datei, nicht wie groß das Bild angezeigt wird. Ein Bild ohne eigene Größe geht mit der Größe aus
+  der Zeile hinaus; wählst du danach eine Größe in der Zeile, gilt sie wieder für alle Bilder.
+- Die beiden Pfeile drehen das Bild um eine Vierteldrehung nach links oder rechts.
+- **Zuschneiden** öffnet das ganze Bild in einem eigenen Fenster. Zieh den Rahmen oder seine Ecken
+  über den Teil, den du behalten willst, und drück **Zuschneiden**. **Ganzes Bild** nimmt den
+  Zuschnitt wieder zurück.
+
+Die Empfängerin sieht das Bild in der Breite, die du gewählt hast, und bekommt nur, was du behalten
+hast: Ein zugeschnittenes oder gedrehtes Bild ist ein neues Bild und nicht das alte mit einem
+versteckten Teil. Die Breite legt nur fest, wie groß das Bild angezeigt wird; wie viele Pixel
+hinausgehen, bestimmt die eigene Größe des Bildes, sonst die Zeile **Bildgröße**. plMail behält das
+Bild so, wie du es hochgeladen hast, bis du sendest, und macht jede Änderung von dort aus. Ein
+Zuschnitt lässt sich also wieder erweitern, und ein auf Klein gestelltes Bild wird ohne
+Schärfeverlust wieder zur Originalgröße. Strg+Z (⌘Z auf dem Mac) nimmt eine Änderung zurück wie
+jede andere.
+
+Mit Escape oder einem Klick irgendwo anders lässt du das Bild wieder los. Bilder in einer zitierten
+Nachricht und in deiner Signatur bearbeitest du hier nicht, ebenso wenig GIF-, SVG- und HEIC-Bilder.
+
 ### Links
 
 Der Linkknopf öffnet ein kleines Feld für die **URL** und eines für den **Text**, wobei der Text
@@ -1185,6 +1627,37 @@ stillschweigend zu verschwinden.
 Klickst du einen Link an, der schon im Editor steht, zeigt dasselbe Feld sein anderes Gesicht: die
 Adresse sowie **Öffnen**, **Ändern** und **Entfernen**. Es schließt sich mit Escape, bei einem
 Klick daneben und sobald der Cursor den Link verlässt.
+
+### E-Mail-Links
+
+Ein `mailto:`-Link öffnet das Verfassen-Fenster von plMail, mit allem, was der Link mitbringt: die
+Empfänger in **An**, **Cc** und **Bcc**, den **Betreff** und den **Text** über deiner Signatur.
+Gespeichert wird erst, wenn du tippst, wie bei jeder neuen Nachricht, also hinterlässt ein
+versehentlich geöffneter Link keinen Entwurf. Will ein Link etwas anderes festlegen, etwa den
+Absender oder die Unterhaltung, auf die er antwortet, wird er ohne das geöffnet.
+
+- **In einer Mail, die du liest**, öffnet ein Klick auf einen `mailto:`-Link das Fenster unten
+  rechts statt des Mailprogramms deines Rechners. Strg- oder ⌘-Klick oder das Menü des Links tun
+  weiterhin, was der Browser tut.
+- **Auf anderen Websites** landen Links bei plMail, sobald dieser Browser sie dorthin schicken soll:
+  **Einstellungen → Lesen & Schreiben → Verfassen → E-Mail-Links → plMail verwenden**. Der Browser fragt an
+  der Adresszeile nach; **Zulassen** macht plMail dort auch gleich zum Standard, und plMail erfährt
+  nicht, ob du zugestimmt hast. Jeder Browser und jedes Gerät wird für sich eingestellt, und ändern
+  oder rückgängig machen kannst du es in den Einstellungen des Browsers (in Chrome unter
+  `chrome://settings/handlers`, in Firefox unter **Einstellungen → Anwendungen → mailto**). Jeder
+  Link öffnet plMail in einem neuen Tab: Eine Website kann keinen schon offenen Tab nach vorne holen,
+  auch keinen angepinnten.
+- **Als App installiert** bietet sich plMail in Chrome oder Edge ohne diesen Knopf für E-Mail-Links
+  an. Ein Link öffnet sich dann im plMail-Fenster, das schon offen ist, unten rechts, statt in einem
+  neuen Fenster. Links aus anderen Programmen erreichen die App erst, wenn sie das
+  Standard-Mailprogramm des Systems ist, und darum bitten kann eine Web-App das System nicht; in der
+  App zeigt **E-Mail-Links** statt des Knopfs die Schritte für dein System (auf dem Mac: Mail →
+  **Einstellungen → Allgemein → Standard-E-Mail-Programm** → plMail; unter Windows:
+  **Einstellungen → Apps → Standard-Apps** → MAILTO → plMail).
+- **Die Apps für Android und iOS** nehmen E-Mail-Links an wie jede Mail-App; siehe
+  [Clients](clients.md).
+
+Bist du abgemeldet, führt der Link über die Anmeldung, und das Fenster öffnet sich danach.
 
 ### Signatur
 
@@ -1242,9 +1715,33 @@ Eine Weiterleitung nimmt die Anhänge des Originals mit, schon angehängt und wi
 entfernbar; Bilder, die zum Text gehören, bleiben im Zitat. Eine Antwort nimmt sie nicht mit.
 
 Eine Weiterleitung öffnet mit dem Original hinter der Kapsel **Zitierten Text anzeigen**. Wenn du
-es lieber gleich ausgeklappt siehst: Der Schalter steht unter **Einstellungen → Allgemein →
+es lieber gleich ausgeklappt siehst: Der Schalter steht unter **Einstellungen → Lesen & Schreiben →
 Verfassen** — eingeklappt bleibt die Vorgabe. So oder so zählt das Zitat als Inhalt der Nachricht:
 Eine Weiterleitung ohne ein eigenes Wort darüber wird nicht als leere Mail hinterfragt.
+
+### Immer Bcc an
+
+Wenn jede Mail zusätzlich in einem anderen Postfach von dir landen soll (als Sicherung oder als
+Beleg, dass sie raus ist), stell **Immer Bcc an** unter **Einstellungen → Lesen & Schreiben →
+Verfassen → Standards fürs Verfassen** ein. Jedes Konto ist dort eine Zeile mit einer kurzen
+Zusammenfassung; klapp sie auf, um seine Liste einzustellen. Adressen kommen als Chips hinzu, mit
+denselben Kontaktvorschlägen wie im Schreibfenster, bis zu zehn je Liste, und jede Änderung ist
+sofort gespeichert.
+
+Darunter listet **Adressen, die abweichen** nur die Absendeadressen, die ihrem Konto nicht folgen.
+**Ausnahme hinzufügen für…** wählt eine aus. Ihr „Immer Bcc an“ ist dann **Wie das Konto** oder
+**Eigene Liste**, die auch leer sein kann, dann wird Mail von dieser Adresse gar nicht kopiert.
+**Ausnahme entfernen** lässt die Adresse wieder in allem ihrem Konto folgen.
+
+Die Adressen stehen im **Bcc**, sobald das Schreibfenster aufgeht: bei einer neuen Nachricht, einer
+Antwort, „Allen antworten“ und beim Weiterleiten. Du siehst sie dort und kannst eine für eine
+einzelne Nachricht herausnehmen. Eine Adresse, an die die Nachricht schon über An oder Cc geht, kommt
+nicht noch einmal dazu, und keine Adresse bekommt eine Kopie an sich selbst. Wechselst du **Von**,
+werden die Kopien der alten Adresse gegen die der neuen getauscht. Was du selbst ins Bcc getippt
+hast, bleibt. Ein Entwurf, den du wieder öffnest, behält das Bcc, mit dem er gespeichert wurde.
+
+Die JMAP-Identitäten tragen dieselbe Liste als `bcc`, damit die Apps Mail an dieselben Stellen
+kopieren können.
 
 ### Später senden
 
@@ -1254,7 +1751,7 @@ entfällt der dritte Eintrag, denn ein Menü, das denselben Zeitpunkt unter zwei
 ein Menü, bei dem man nachsehen muss.
 
 Jede Zeit wird auf **deiner** Uhr gelesen — Zeitzone und 12- oder 24-Stunden-Format aus
-**Einstellungen → Allgemein**, nicht aus dem Browser — und das Menü sagt, welche Zone es meint. Ein
+**Einstellungen → Allgemein → Sprache & Region**, nicht aus dem Browser — und das Menü sagt, welche Zone es meint. Ein
 Laptop, der noch auf der Zeit eines anderen Kontinents steht, verschiebt deinen Morgen nicht.
 
 Die Untergrenze ist **eine Minute**: Darunter ist „planen“ nur „senden“ mit schlechterem
@@ -1286,6 +1783,17 @@ die Nachricht *ist*, statt wie sie aussieht:
 Verschlüsselung. Der Knopf wird benannt statt versteckt, denn ein Schloss, das nichts tut, ist die
 eine Lüge, die ein Mailprogramm nicht erzählen darf.
 
+### Die Knöpfe anordnen
+
+Die Knöpfe hinter **Senden** können in jeder Reihenfolge stehen. **Weitere Optionen → Knöpfe
+anordnen** zeigt sie alle, auf so vielen Zeilen wie nötig, mit gestricheltem Rand: Zieh einen an die
+Stelle, an der du ihn haben willst, oder gib einem den Fokus und verschieb ihn mit den Pfeiltasten.
+**Fertig** behält die Reihenfolge, **Zurücksetzen** stellt die ursprüngliche wieder her, und Escape
+lässt alles, wie es war. Solange du anordnest, verschiebt ein Druck auf einen Knopf ihn, statt zu
+tun, was er sonst tut. Die Reihenfolge gilt für dich, in jedem Schreibfenster und auf jedem Gerät,
+auf dem du dich anmeldest, und Knöpfe, die nicht passen, wandern weiterhin vom rechten Ende deiner
+Reihenfolge in die **⋮**.
+
 ## Lesebestätigungen
 
 Eine Lesebestätigung ist eine Nachricht, die an den Absender zurückgeht und sagt, dass seine Mail
@@ -1305,7 +1813,7 @@ da, wenn du sie willst, und nicht im Weg, wenn nicht.
 
 ### Um eine gebeten werden
 
-**Einstellungen → Aliase → Standards fürs Schreiben**, je Adresse. Drei Betriebsarten:
+**Einstellungen → Lesen & Schreiben → Verfassen → Standards fürs Verfassen**, je Konto und für jede Adresse unter **Adressen, die abweichen**. Drei Betriebsarten:
 
 | Betriebsart | Was dein Postfach tut |
 |---|---|
@@ -1367,7 +1875,7 @@ wird.
 ## Senden rückgängig machen
 
 Auf Senden zu drücken reiht die Nachricht mit **zehn Sekunden** Verzögerung ein. Was das Fenster
-währenddessen tut, wählst du unter **Einstellungen → Allgemein → Verfassen → Beim Senden**:
+währenddessen tut, wählst du unter **Einstellungen → Lesen & Schreiben → Verfassen → Beim Senden**:
 
 - **Schließen**, die Vorgabe. Das Fenster schließt sich, sobald der Server die Nachricht hat, und
   eine Einblendung **Wird gesendet…** mit einem Knopf **Rückgängig** zählt den Abbruch herunter.
@@ -1442,6 +1950,24 @@ nicht raus.
 - [JMAP](../internals/jmap.md) — dieselben Operationen, wie ein Client sie sieht.
 
 ## Fallstricke
+
+**Eine Adresse unter „Immer Bcc an“ kann verhindern, dass eine Mail verschlüsselt wird.** Das
+Schreibfenster verschlüsselt von selbst nur, wenn jeder Empfänger einen Schlüssel hat, und S/MIME
+nur, wenn es gar kein Bcc gibt. Eine Sicherungsadresse im Bcc ist ein Empfänger wie jeder andere.
+Gib ihr einen Schlüssel oder nimm sie bei Mails, die du verschlüsselst, aus dem Bcc.
+
+**„plMail verwenden“ für E-Mail-Links braucht HTTPS und einen Browser, der es erlaubt.** Browser
+lassen eine Web-App `mailto:`-Links nur über HTTPS (oder auf `localhost`) übernehmen, also ist der
+Knopf bei einer Installation über einfaches HTTP ausgeschaltet und sagt, warum. Safari und jeder
+Browser unter iOS können E-Mail-Links gar nicht an eine Web-App geben; die plMail-App für iOS kann
+es. Hat der Browser gefragt und du hast „Nein“ gesagt, sieht plMail das nicht.
+
+**Links landen nach „plMail verwenden“ trotzdem nirgends.** Chrome fragt nur einmal. Steht plMail
+schon in seiner Liste, ist aber nicht der Standard, zeigt ein weiterer Druck auf den Knopf keine
+Nachfrage, und ein Link aus einem anderen Programm holt Chrome nach vorne und bleibt dort stehen.
+Öffne `chrome://settings/handlers` und wähle im ⋮-Menü von plMail **Als Standard festlegen**. Ein
+Link aus einem anderen Programm geht außerdem an das zuletzt benutzte Chrome-Profil, und das muss
+das sein, in dem plMail eingerichtet ist.
 
 **Der Abbruch verschwindet zwei Sekunden vor der Nachricht.** Der Sendeauftrag wird zehn Sekunden
 zurückgehalten, das Fenster bietet *zum Abbrechen klicken* aber nur acht Sekunden lang an und
@@ -1552,15 +2078,16 @@ Die Änderung an dieser Zeile kommt, wenn du sie schließt. Eine Zeile, die nur 
 ein langes Drücken in das Aktionsblatt geöffnet hat, wird wie gewohnt neu gezeichnet. Eine
 Aktualisierung, die die Zeile entfernt, nimmt sie von der Liste und schließt das Blatt mit ihr.
 
-**Löschen ist kein Wisch.** Ein voller Zug hat kein Tippen davor, und eine Zeile im Papierkorb hat
-kein eigenes Rückgängig. Das Löschen bleibt daher bei den Knöpfen der Zeile und im Papierkorb, wo
-zuerst getippt werden muss. Auch unter **Einstellungen → E-Mail → Wischgesten** ist Löschen keine
-Wahl: Ein dafür gespeicherter Wert gilt als Standard der Richtung, sodass auch ein wiederhergestelltes
-Backup es nicht zurückbringt.
+**Ein Wisch kann Mail in den Papierkorb legen, aber nie endgültig löschen.** Ein voller Zug hat kein
+Tippen davor, also geht ein Wisch, der auf Löschen gestellt ist, nur bis in den Papierkorb, und die
+Meldung danach bietet **Rückgängig** an, wie der Löschen-Knopf der Zeile und das Aktionsblatt auch.
+Endgültig löschen bleibt bei den Knöpfen im Papierkorb, wo zuerst getippt werden muss. Löschen ist
+nie der Standard einer Richtung: Unter **Einstellungen → Allgemein → Layout & Bedienung** ist es eine Wahl, und
+niemand bekommt es, ohne es auszuwählen.
 
 **Ein längeres Drücken öffnet das Blatt, und Zeilen werden auf dem Telefon nicht gezogen.** Unterhalb des
 Tablet-Breakpunkts ist eine Unterhaltung kein natives Ziehen: Ziehen per HTML5 hat mit dem Finger nie
 funktioniert, und das Abschalten verhindert, dass iOS eine Zeile während der halben Sekunde anhebt. Mit der
 Maus lässt sich eine Zeile wie bisher ziehen. Das Blatt bietet Löschen an einer Zeile im Posteingang an, wie
-es der eigene Knopf der Zeile tut, und hat kein Rückgängig, so wie dieser Knopf.
+es der eigene Knopf der Zeile tut, und bietet Rückgängig an, so wie dieser Knopf.
 

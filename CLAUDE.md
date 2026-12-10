@@ -65,6 +65,15 @@ etwas so ist und welcher Fehler damit schon einmal behoben wurde. Lies sie, bevo
   das nächste Update brächte dieselben Konflikte noch einmal.
 - Was ein Nutzer merkt, bekommt einen Eintrag in `changelog.d/` wie im Original beschrieben
   (changelog.d/README.md), mit Präfix `fork-` im Dateinamen.
+- Zwei Tests des Originals, an denen Fork-Änderungen gern hängen bleiben: Wer eine englische Seite
+  unter `docs/` ändert, ändert auch die deutsche unter `docs/de/` und trägt in deren erster Zeile den
+  neuen `sha1` der englischen ein (`DocumentationCoverageTest`). Wer einen Schlüssel in
+  `translations/messages.en.yaml` ergänzt, ergänzt ihn in jeder Sprache dort, seit v0.5.0 auch in
+  `messages.ja.yaml` (`CatalogueParityTest`). Eigene Texte gehören deshalb nach Möglichkeit in
+  `translations/fork.*.yaml`, die der Test nicht prüft.
+- Das Original hat seit v0.5.0 eine eigene CLAUDE.md für die Arbeit dort (Milestone-Branches, erst
+  Issue, dann PR). Sie gilt im Fork nicht; bei einem Update bleibt diese Datei hier (FORK.md →
+  Abweichung 6).
 - Update vom Original: siehe FORK.md → „Update vom Original“.
 
 ## iOS-App

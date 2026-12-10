@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service\Mail;
 
+use App\Service\Layout\WorkspaceScope;
 use App\Domain\Enum\Integration\Capability;
 use App\Domain\Helper\AddressHelper;
 use App\Entity\Integration\Integration;
@@ -11,8 +12,8 @@ use App\Entity\Mail\Account;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
-use App\Repository\Integration\IntegrationRepository;
-use App\Repository\Mail\AccountRepository;
+use App\Repository\Integration\Integration\IntegrationRepository;
+use App\Repository\Mail\Account\AccountRepository;
 
 /**
  * The questions a compose window has to answer that are not about HTTP.
@@ -34,6 +35,7 @@ final readonly class ComposeWindow
         private AccountRepository     $accounts,
         private IntegrationRepository $integrations,
         private SignatureProvider     $signatures,
+        private WorkspaceScope        $workspaceScope,
     ) {}
 
     /**
@@ -53,10 +55,23 @@ final readonly class ComposeWindow
      */
     public function defaultAccountFor(User $user): ?Account
     {
+        // In a workspace of some accounts (#783), the first of them that can
+        // send, in the user's own order. Every account is still in the From
+        // list; this is only where it starts.
+        $scope = $this->workspaceScope->accountIds($user);
+
+        if (null !== $scope) {
+            foreach ($this->accounts->findForUserOrdered($user) as $account) {
+                if (true === $account->sendEnabled && true === in_array((int) $account->id, $scope, true)) {
+                    return $account;
+                }
+            }
+        }
+
         $primary = $this->accounts->findOneBy([
-            'usr'       => $user,
-            'isActive'  => true,
-            'isPrimary' => true,
+            'usr'         => $user,
+            'sendEnabled' => true,
+            'isPrimary'   => true,
         ]);
 
         if (null !== $primary) {
@@ -65,8 +80,8 @@ final readonly class ComposeWindow
 
         return $this->accounts->findOneBy(
             [
-                'usr'      => $user,
-                'isActive' => true,
+                'usr'         => $user,
+                'sendEnabled' => true,
             ],
             ['sortOrder' => 'ASC'],
         );
@@ -76,7 +91,7 @@ final readonly class ComposeWindow
      * The body a brand-new message opens with: somewhere to write, then the
      * signature.
      *
-     * Empty when the sender signs with nothing — a lone `<p><br></p>` would be
+     * Empty when the sender signs with nothing — a lone `<div><br></div>` would be
      * a body that is not empty, and the editor's placeholder ("Write your
      * message…") only shows for a genuinely empty one.
      */
@@ -84,7 +99,7 @@ final readonly class ComposeWindow
     {
         $signature = $this->signatures->blockFor($account, $account->displayAddress);
 
-        return '' === $signature ? '' : '<p><br></p>' . $signature;
+        return '' === $signature ? '' : '<div><br></div>' . $signature;
     }
 
     /**

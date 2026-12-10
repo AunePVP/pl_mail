@@ -8,30 +8,32 @@ use App\Domain\Enum\Account\AuthType;
 use App\Domain\Enum\Account\MailProvider;
 use App\Domain\Enum\Mail\CategoryFiling;
 use App\Domain\Enum\Mail\LabelRole;
+use App\Entity\Label\Label;
 use App\Entity\Mail\Account;
 use App\Entity\Mail\InboxCategory;
-use App\Entity\Label\Label;
 use App\Entity\Mail\Message;
 use App\Entity\Rule\MailRule;
 use App\Entity\User\User;
 use App\Jmap\Query\CompiledFilter;
 use App\Jmap\Query\EmailFilterCompiler;
-use App\Repository\Label\LabelRepository;
-use App\Repository\Mail\InboxCategoryRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Rule\MailRuleRepository;
+use App\Repository\Label\Label\LabelRepository;
+use App\Repository\Mail\InboxCategory\InboxCategoryRepository;
+use App\Repository\Mail\Message\MessageFilterRepository;
+use App\Repository\Rule\MailRule\MailRuleRepository;
+use App\Service\Mail\MessageCategorizer;
 use App\Service\Rule\RuleCategoryFiler;
 use App\Service\Rule\RuleConditions;
 use App\Service\Rule\RuleMessageCheck;
 use App\Tests\Support\Mail\BuildsThreaderWithoutDatabase;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\Translation\IdentityTranslator;
 
 /**
  * "Test my filters on this message" reports what the engine would do, in the
  * engine's order, and does none of it.
  *
- * Matching itself is Postgres's (MessageRepository::matchingIds), so it is
+ * Matching itself is Postgres's (MessageFilterRepository::matchingIds), so it is
  * stubbed here by subject: what is under test is the walk — order, account
  * scope, Spam, stop-after — and the File in category verdict, which goes
  * through RuleCategoryFiler::check() and must agree with what file() would
@@ -149,7 +151,7 @@ final class RuleMessageCheckTest extends TestCase
 
         // "Matches" when the rule's subject condition is in the message's
         // subject — standing in for the SQL this cannot run.
-        $messages = $this->createStub(MessageRepository::class);
+        $messages = $this->createStub(MessageFilterRepository::class);
         $messages->method('matchingIds')->willReturnCallback(
             static fn (array $ids, CompiledFilter $filter): array => str_contains(
                 (string) $message->subject,
@@ -169,8 +171,9 @@ final class RuleMessageCheckTest extends TestCase
             $ruleRepository,
             $messages,
             new RuleConditions(new EmailFilterCompiler(), $labels),
-            new RuleCategoryFiler($categories, $this->threaderWithoutDatabase(), new NullLogger()),
+            new RuleCategoryFiler($categories, $this->threaderWithoutDatabase(), new MessageCategorizer(), new NullLogger()),
             $categories,
+            new IdentityTranslator(),
             new NullLogger(),
         )->check($message);
     }

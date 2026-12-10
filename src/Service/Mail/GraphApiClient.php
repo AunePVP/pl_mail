@@ -7,6 +7,7 @@ namespace App\Service\Mail;
 use App\Domain\Exception\GraphApiException;
 use App\Domain\Exception\GraphResyncRequiredException;
 use App\Domain\Exception\GraphThrottledException;
+use App\Domain\Exception\GraphUnavailableException;
 use App\Entity\Mail\Account;
 use App\Service\Graph\GraphCategoryColorMapper;
 use App\Service\OAuth\OAuthTokenManager;
@@ -186,8 +187,18 @@ final class GraphApiClient
         foreach ($names as $name) {
             try {
                 $folder = $this->getWellKnownFolder($account, $name);
-            } catch (GraphApiException) {
-                // 404 for a folder this mailbox does not have. Not an error.
+            } catch (GraphApiException $e) {
+                // A throttle or a server fault is not an answer. Taken as one,
+                // a 429 on `inbox` said "this mailbox has no Inbox", and the
+                // folder syncer then filed the real Inbox as a custom folder
+                // called "Inbox" for that run. Only a refusal about the folder
+                // itself — 404 for one this mailbox does not have, and the
+                // 400/403 some mailboxes give for the recoverable-items ones —
+                // means it is not there.
+                if ($e instanceof GraphThrottledException || 500 <= $e->getStatus()) {
+                    throw $e;
+                }
+
                 continue;
             }
 
@@ -1246,12 +1257,40 @@ final class GraphApiClient
         }
 
         if (429 === $status || 503 === $status) {
-            $retryAfter = $response->getHeaders(false)['retry-after'][0] ?? null;
+            $headers    = $response->getHeaders(false);
+            $retryAfter = $headers['retry-after'][0] ?? null;
+            $retryAfter = null !== $retryAfter && ctype_digit(trim($retryAfter)) ? (int) trim($retryAfter) : null;
 
-            throw new GraphThrottledException(
-                $body,
-                null !== $retryAfter ? (int) $retryAfter : null,
-            );
+            // Said in words, and not just the body. Outlook answers a throttled
+            // personal mailbox with an EMPTY body, and that body used to be the
+            // whole message: the log line read `"error": ""`, with nothing to
+            // say what had happened or which limit it was. The request id is
+            // what Microsoft asks for when one of these is to be looked into.
+            $message = sprintf('Graph answered %d (throttled)', $status);
+
+            if (null !== $retryAfter) {
+                $message .= sprintf(', retry after %d s', $retryAfter);
+            }
+
+            $requestId = $headers['request-id'][0] ?? null;
+
+            if (null !== $requestId && '' !== $requestId) {
+                $message .= ', request-id ' . $requestId;
+            }
+
+            if ('' !== trim($body)) {
+                $message .= ': ' . $body;
+            }
+
+            throw new GraphThrottledException($message, $retryAfter);
+        }
+
+        // Microsoft's side, not ours (#603). The same wording as any other
+        // failure, so a search of old logs still finds these, and a class of
+        // its own so the end of the retry ladder can tell an outage from a
+        // fault. GraphRetryStrategy has already repeated a GET twice by now.
+        if (true === in_array($status, GraphUnavailableException::STATUSES, true)) {
+            throw new GraphUnavailableException(sprintf('Graph request failed with %d: %s', $status, $body), $status);
         }
 
         throw new GraphApiException(sprintf('Graph request failed with %d: %s', $status, $body), $status);

@@ -15,7 +15,7 @@ use App\Domain\Interface\IntegrationDriverInterface;
 use App\Domain\Interface\SearchableDriverInterface;
 use App\Domain\Interface\TimelineDriverInterface;
 use App\Entity\Integration\Integration;
-use App\Repository\Integration\IntegrationProviderConfigRepository;
+use App\Repository\Integration\IntegrationProviderConfig\IntegrationProviderConfigRepository;
 use App\Service\Integration\IntegrationUrlValidator;
 use DateTimeImmutable;
 use Symfony\Component\Mime\Part\DataPart;
@@ -227,6 +227,7 @@ final readonly class ImmichDriver implements IntegrationDriverInterface, Searcha
                 label: $at->format('Y'),
                 count: $count,
                 title: $at->format('F Y'),
+                month: $at->format('Y-m'),
             );
         }
 

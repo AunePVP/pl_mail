@@ -5,14 +5,16 @@ declare(strict_types=1);
 namespace App\Controller\Integration;
 
 use App\Controller\ChecksCsrf;
-use App\Domain\Helper\AvatarStorage;
-use App\Domain\Helper\InlineDisposition;
 use App\Controller\Mail\ComposeAttachmentController;
 use App\Domain\Enum\Integration\Capability;
 use App\Domain\Exception\IntegrationException;
+use App\Domain\Helper\AvatarStorage;
+use App\Domain\Helper\InlineDisposition;
 use App\Entity\Integration\Integration;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessagePart;
+use App\Repository\Mail\MessagePart\MessagePartRepository;
+use App\Repository\Mail\Message\MessageRepository;
 use App\Security\Voter\OwnershipVoter;
 use App\Service\Integration\IntegrationFilePicker;
 use App\Service\User\AvatarFromIntegration;
@@ -21,6 +23,7 @@ use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
@@ -71,6 +74,8 @@ final class FilePickerController extends AbstractController
         private readonly IntegrationFilePicker  $picker,
         private readonly AvatarFromIntegration  $avatars,
         private readonly EntityManagerInterface $em,
+        private readonly MessagePartRepository $messagePartRepository,
+        private readonly MessageRepository $messageRepository,
     ) {
     }
 
@@ -248,6 +253,55 @@ final class FilePickerController extends AbstractController
     }
 
     /**
+     * The bytes of one picture, for "Attach inline" in the compose picker.
+     *
+     * The compose window turns them into a File and places it like a picture
+     * from the disk (IntegrationFilePicker::inlineImage says why). Always a
+     * download of untyped bytes, with the real type in a header of its own,
+     * for the reason thumbnail() gives: the type comes from the service, and a
+     * response that renders in our origin must not take it on trust.
+     */
+    #[Route('/{id}/inline-image', name: 'inline_image', methods: ['GET'])]
+    public function inlineImage(Integration $integration, Request $request): Response
+    {
+        $this->assertUsable($integration, Capability::Download);
+
+        $fileId = (string) $request->query->get('file', '');
+
+        if ('' === $fileId) {
+            throw $this->createNotFoundException();
+        }
+
+        try {
+            $file = $this->picker->inlineImage($integration, $fileId, ComposeAttachmentController::MAX_ATTACHMENT_BYTES);
+        } catch (IntegrationException) {
+            return new Response(null, Response::HTTP_BAD_GATEWAY);
+        }
+
+        if (null === $file) {
+            return new Response(null, Response::HTTP_UNSUPPORTED_MEDIA_TYPE);
+        }
+
+        $response = new Response($file->contents, Response::HTTP_OK, [
+            'Content-Type'           => 'application/octet-stream',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'no-store',
+            'X-File-Type'            => $file->mime,
+            'X-File-Name'            => rawurlencode($file->filename),
+            // Said outright: the compose window's placeholder shows the
+            // download as a percentage of it, and without it the response
+            // goes out chunked and the ring can only spin.
+            'Content-Length'         => (string) strlen($file->contents),
+        ]);
+        $response->headers->set('Content-Disposition', $response->headers->makeDisposition(
+            ResponseHeaderBag::DISPOSITION_ATTACHMENT,
+            'image',
+        ));
+
+        return $response;
+    }
+
+    /**
      * Send an attachment the other way: out of a message and into a service.
      *
      * AttachmentResolver is what makes this work for provider-hosted mail —
@@ -395,7 +449,7 @@ final class FilePickerController extends AbstractController
      */
     private function ownedPart(int $id): MessagePart
     {
-        $part = 0 === $id ? null : $this->em->find(MessagePart::class, $id);
+        $part = 0 === $id ? null : $this->messagePartRepository->find($id);
 
         if (null === $part) {
             throw $this->createNotFoundException();
@@ -424,7 +478,7 @@ final class FilePickerController extends AbstractController
      */
     private function draft(int $id): Message
     {
-        $message = 0 === $id ? null : $this->em->find(Message::class, $id);
+        $message = 0 === $id ? null : $this->messageRepository->find($id);
 
         if (null === $message) {
             throw $this->createNotFoundException();

@@ -1,4 +1,5 @@
 import { test, expect } from "./support/test";
+import { INBOX_LINK } from "./support/sidebar";
 
 /**
  * The application-wide tooltip.
@@ -90,7 +91,7 @@ test.describe("tooltips", () => {
 
         // Scoped to the desktop sidebar: the mobile drawer holds a second copy
         // of every one of these links, and it is not the one on screen here.
-        await page.locator('#sidebar a[href="/mail/inbox"]').first().hover();
+        await page.locator(INBOX_LINK).hover();
         await page.waitForTimeout(400);
 
         await expect(page.locator(".app-tooltip")).toBeHidden();
@@ -107,7 +108,7 @@ test.describe("tooltips", () => {
 
         await page.evaluate(() => document.documentElement.classList.add("sidebar-rail"));
 
-        const inbox = page.locator('#sidebar a[href="/mail/inbox"]').first();
+        const inbox = page.locator(INBOX_LINK);
 
         // useInnerText, because the point is what is *rendered*: the label is
         // still in textContent, just `display: none`. That distinction is the
@@ -204,12 +205,16 @@ test.describe("tooltips", () => {
         // aria-label rather than title: the controller MOVES `title` to
         // `data-tooltip` the first time an element is hovered, so a title
         // selector stops matching after the hover it is meant to set up.
-        const trash = dock.locator('[aria-label="Delete draft"]').first();
+        // The paperclip rather than the trash can this used to hover: the
+        // action bar folds its rightmost icons into ⋮ when they do not fit
+        // (compose--action-overflow), and at the dock's width the trash can
+        // is one of them. The paperclip is the last to fold.
+        const trash = dock.locator('[aria-label="Attach files"]').first();
         await trash.hover();
 
         const tip = page.locator(".app-tooltip");
         await expect(tip).toBeVisible();
-        await expect(tip).toHaveText("Delete draft");
+        await expect(tip).toHaveText("Attach files");
 
         await page.keyboard.press("Control+Enter");
 

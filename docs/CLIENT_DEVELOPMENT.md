@@ -46,8 +46,9 @@ whether it belongs in the server or the client.
 **The calendar was the example of exactly this, and it is now the example of it working.** This
 section used to say there was no JMAP calendar API and that a `using` containing a calendar URN was
 rejected outright. There is one: `Calendar/get`, `CalendarEvent/get`, `CalendarEvent/query` and
-`CalendarEvent/set`, under `urn:plmail:params:jmap:calendars`, advertised in `Capability::SUPPORTED`
-and served from exactly one account. See [JMAP](internals/jmap.md) for the id spaces and the two
+`CalendarEvent/set`, under `urn:ietf:params:jmap:calendars` in the draft's shape, advertised in
+`Capability::SUPPORTED` and served from the account that owns each calendar — a mail account,
+a connection (`c<id>`) or `local`; read every account that lists the capability. See [JMAP](internals/jmap.md) for the id spaces and the two
 things that surprise people — a `CalendarEvent` id is the *series* rather than a dated occurrence,
 and `CalendarEvent/query` requires a date window.
 
@@ -56,9 +57,9 @@ precisely so the API can be JSCalendar, and the shape of the methods (`Calendar/
 `CalendarEvent/query`, `/changes` against the existing `StateManager`) is settled. Two things to
 know before you ask:
 
-- JMAP for Calendars is still an IETF **draft**, so when this ships it will advertise a vendor URN
-  (`urn:plmail:params:jmap:calendars`), following the precedent already set by
-  `urn:plmail:params:jmap:push`. Do not hard-code the draft's URN.
+- JMAP for Calendars is still an IETF **draft**, and plMail follows it under its own URN,
+  `urn:ietf:params:jmap:calendars`. A vendor `urn:plmail:params:jmap:calendars` in plMail's own
+  shape went in #879. When the draft changes, the server and the apps change with it.
 - Do **not** read `calendar_event.jscalendar` through some side channel, and do not reconstruct
   recurrence client-side. Occurrences are materialised server-side to a bounded horizon for good
   reasons (an unbounded `FREQ=DAILY` has no last instance), and a client that expands rules itself
@@ -210,8 +211,11 @@ import. The web UI lets users export/import this as a file.
 The same capability carries one boolean that is not an appearance property: **`inboxTabs`**. A user
 can switch the inbox's category tabs off, and then wants one list. `Thread.category` is served
 either way, because mail is still filed in the background, so the category cannot tell you this. If
-you draw tabs from it, draw none when `inboxTabs` is `false`. It is read-only here and, like the
-compact `appearance` beside it, a hint that can be stale in a cached Session.
+you draw tabs from it, draw none when `inboxTabs` is `false`. Here it is, like the compact
+`appearance` beside it, a hint that can be stale in a cached Session. `Appearance/get` serves the
+current value as the `inboxTabs` property of the singleton, and `Appearance/set` changes it (a JSON
+boolean). It is the web's "Inbox tabs" switch, stored with the category
+settings rather than the appearance, and switching it moves no mail between categories.
 
 ### Inbox tabs (`urn:plmail:params:jmap:inboxtabs`)
 
@@ -237,6 +241,238 @@ account; every account answers with the same list.
 
 Creating, renaming, switching and ordering tabs is done on the web today. `Thread.category` and
 `threadCategory` are unchanged, and `inboxTabs` above still says whether to draw tabs at all.
+
+### Unified inboxes (`urn:plmail:params:jmap:unifiedinboxes`)
+
+The user's inboxes as the web's sidebar draws them (#265): one or more named lists, each over a set
+of accounts, plus **Other**, which holds the accounts the user took out of their own. Advertised at
+the top of the Session, with `icons` (every icon name an inbox can carry), and on every account;
+every account answers with the same list.
+
+- **`UnifiedInbox/get`** (`accountId` required) lists every inbox in the sidebar's order. A
+  UnifiedInbox is `{ id, name, icon, sortOrder, isOther, accountIds }`. `name` is null for an inbox
+  the user did not name: call it "Inbox", or for Other "Other", in your own language. `icon` is a
+  Font Awesome solid icon name from the capability's `icons`; map it to your own set. `accountIds`
+  are the accounts whose Inbox it lists, **a list**, and an account can be in several inboxes
+  (account groups, #783) — except Other, which holds only the accounts in none of the others.
+- Draw an inbox the way the web does: the Inbox of its accounts as one list, with the tabs counted
+  over those accounts only. The web leaves Other out while none of its accounts is switched on.
+- **`UnifiedInbox/changes`** is the standard /changes, and push `StateChange` carries a
+  `UnifiedInbox` state. An account added or removed changes which inbox lists it without a change
+  here: fetch the inboxes again when the Session's accounts change.
+
+Creating, naming and ordering inboxes, and moving an account between them, is done on the web today.
+
+### Pins (`urn:plmail:params:jmap:pins`)
+
+A pinned conversation or email is drawn at the top of every mailbox list it is in (#654, #615). A
+pin belongs to plMail: no mail server stores it. It is kept where it was made, on a conversation
+(from the conversation list) or on one email (from the email list, see
+[List view](#list-view-urnplmailparamsjmaplistview)), and each list shows both.
+
+- **Keyword `$pinned`** is on an email that is pinned on its own, or that is the newest received
+  email (not filed as Sent or Drafts) of a pinned conversation. So a conversation is pinned when any
+  of its emails carries it: in a conversation list, show it pinned if any of its emails does.
+- **Setting `$pinned`** with `Email/set` pins that email. **Clearing it** takes off whatever pinned
+  that email, the conversation's pin included, as the web's thumbtack does. To unpin a
+  conversation from a conversation list, clear it on every email of it that carries it. The emails
+  whose keyword changes come back in your next `Email/changes`. `hasKeyword: "$pinned"` filters by
+  it.
+- **`Email/query` sort property `pinned`** is 1 for an email carrying `$pinned`. Sort
+  `[{ "property": "pinned", "isAscending": false }, { "property": "receivedAt", "isAscending": false }]`
+  to page a mailbox pinned-first, as the web does; with `collapseThreads` the pinned email
+  represents its conversation.
+- **The capability**, at the top of the Session only, carries the user's choices:
+  `{ reminderAt, durationDays, keepOnMove, pinnedCount }`. `reminderAt` is how many pins the user
+  wants before being asked "pin anyway?" (0 is never). `pinnedCount` is how many they have,
+  conversations and emails together, as of the Session. Ask the question yourself before you set
+  `$pinned`: the server never refuses a pin. `durationDays` (null for forever) is applied by the
+  server when the pin is made.
+- A pin ends on its own after `durationDays`. The server clears ended pins every 15 minutes, and
+  they arrive as `Email/changes` like any other keyword change.
+- A mailbox change made with `Email/set` follows `keepOnMove` for that email's own pin, as a move
+  on the web does. Moving into Trash or Spam always takes the pin off.
+
+### List view (`urn:plmail:params:jmap:listview`)
+
+Whether the user reads mail as conversations or as single emails (#615), switched on the web from
+any list's sort menu or Settings, and whether labels are listed under each account (#690). At the
+top of the Session only: `{ "conversationView": true, "labelsByAccount": false }`.
+
+- `true`: list with `Email/query` and `collapseThreads: true`, one row per conversation.
+- `false`: list with `collapseThreads: false`, one row per email, and act on that email alone.
+  The mailbox filters already match each email by its own mailboxes, so your own replies are in
+  Sent and not in the Inbox. Unread counts are counted in emails.
+
+**`labelsByAccount`** (#698). `false`: one list of labels, each label's Mailboxes on every account
+collapsed into one row by `Mailbox.labelId`; a rename through `Mailbox/set` renames the label on
+every account. `true`: each account lists its own labels, nested, beside its folders, and the
+merged list keeps only labels on no account. A label is shared when the same `labelId` is on more
+than one account; mark it. Rename one from under an account for that account alone:
+
+```json
+["Mailbox/set", {"accountId": "1", "update": {"42": {"name": "Trips", "plmail:renameScope": "account"}}}, "r"]
+```
+
+Where the label is on other accounts too, this account's part is split off as a label of its own;
+where another label already has the name, this account's part joins it ("Flights2" back to
+"Flights"), and a name a label on this account already has is refused. The Mailbox keeps its id,
+and its `labelId` changes when it joins or splits. Such an update takes `name`, `parentId` and
+`color` only. `"label"`, or no scope at all, renames the label everywhere. A Mailbox created with
+`Mailbox/set` is bound to the account it is sent to straight away and reaches its provider, as
+"New label…" under an account does on the web.
+
+Like the other hints at the top of the Session, these are as of the Session: fetch the Session
+again when they change.
+
+### Remote images (`urn:plmail:params:jmap:remoteimages`)
+
+Whose remote images load without asking ([#934](https://github.com/karatektus/pl_mail/issues/934)):
+the same list as the web's "Always show images from this sender", per **user**, so the phone and
+the browser agree. At the top of the Session: `{ "alwaysShowImages": false }`, the user's switch
+to load every message's images.
+
+- **`TrustedImageSender/get`** (no `accountId`) returns every entry as `{ id, address, kind }`.
+  `kind` is `address` (that sender), `pattern` (a `*` in the local part, matching anything there,
+  everything else literal) or `domain` (`address` is `*@domain`). A sender's images load when an
+  entry of either kind matches its address, compared in lower case.
+- **`TrustedImageSender/set`**: `create` with `{ "address": … }` trusts an address, a pattern or a
+  domain (`*@x.org`, `@x.org` and `x.org` all mean the domain); trusting it twice answers with the
+  entry already there. `destroy` removes one entry. plMail's `distrust`, a list of addresses, is
+  the reader's "Stop showing": every entry that trusts the sender goes, and their ids are in
+  `destroyed`. Entries are not updated.
+
+The state token is a hash of the list: when it moves, read the list again.
+
+### Saving attachments to integrations (`urn:plmail:params:jmap:integrations`)
+
+The web reader's "Save to…" ([#936](https://github.com/karatektus/pl_mail/issues/936)): the
+**server** uploads an email's attachment to one of the user's connections — Paperless-ngx,
+Nextcloud, WebDAV, a photo library, any provider that can take an upload — so the bytes never pass
+through the client. Per **user**; the Session entry is an empty object.
+
+- **`Integration/get`** (no `accountId`) returns the connections "Save to…" offers: active and able
+  to take an upload. Each is `{ id, name, provider, providerName, destinationKind, acceptedTypes,
+  defaultDestination, lastDestination, isHealthy, lastError }`. `destinationKind` is `folder`,
+  `album` or `tag`. `acceptedTypes` is null for "anything" or a list of media-type patterns
+  (`["image/*", "video/*"]` for a photo library): do not offer an attachment of another type.
+  `defaultDestination` is the one configured in the web's settings; `lastDestination` is where the
+  last chosen save went. No credentials or hosts are included.
+- **`Integration/upload`** takes `{ accountId, integrationId, blobIds, destination? }`. `blobIds`
+  are attachments' `blobId`s from `Email/get` in that account. Without `destination` each goes to
+  the connection's default, as a save without the picker does on the web; with one (a folder, album
+  or tag id) it is checked against the service first and remembered as `lastDestination`. The
+  response lists `uploaded` blobIds and `notUploaded` as SetErrors: `notFound` (not an attachment
+  of this account), `unsupportedType` (a type the service refuses) or `serverFail` with the
+  service's reason. The call returns when the uploads are done.
+
+The other direction, the web composer's "Attach from…"
+([#938](https://github.com/karatektus/pl_mail/issues/938)): the server fetches a file from a
+connection into the account, and the client attaches it like anything it uploaded. `Integration/get`
+lists every connection that can do either; `canUpload` marks those "Save to…" offers and
+`canAttach` those the picker offers. `canThumbnail` says its files have previews, and
+`isMediaLibrary` that it is a photo library (Immich, Google Photos), which the web's picker draws as
+a grid of photos rather than a list of names.
+
+- **`Integration/browse`** takes `{ integrationId, folderId?, cursor?, query? }` and returns one
+  folder: `entries`, each `{ id, name, kind, isFolder, size, type, modifiedAt }`, plus `breadcrumb`
+  (root first), `shortcuts`, `nextCursor` for the next page and `canSearch`. Without `folderId` it
+  is the root; `query` searches within the folder where `canSearch`. Ids are opaque. Open a folder
+  (a person in a photo library is one too) by passing its `id` as `folderId`. A service that cannot
+  be reached is a `serverFail` with its reason. `buckets` is the web picker's date bar, a photo
+  library's months newest first, each `{ cursor, label, count, title, month }` (`month` is `2026-07`, `title` its English name):
+  pass `folderId: "timeline"`
+  with a bucket's `cursor` to open the library at that month. It is empty in a folder, an album, a
+  person and a search.
+- **Previews** ([#943](https://github.com/karatektus/pl_mail/issues/943)): the capability's
+  `thumbnailUrl` is a template like `downloadUrl`, with `{integrationId}` and `{fileId}` (the
+  entry's `id`, URL-encoded). `GET` it with the usual credential; it answers an image, or 404 when
+  the file has no preview, so draw your own icon then.
+- **`Integration/fetch`** takes `{ accountId, integrationId, fileIds }` and stores each file as an
+  upload of that account, exactly what `POST /jmap/upload` would make of it. `created` maps each
+  file id to `{ blobId, type, size, name }`; put the `blobId` in an `Email/set` attachment as with
+  any upload. `notCreated` has `tooLarge` (over the composer's attachment limit) or `serverFail`.
+
+### AI features (`urn:plmail:params:jmap:ai`)
+
+The web's AI features, for an app ([#946](https://github.com/karatektus/pl_mail/issues/946)):
+writing help in the composer, a summary of a conversation and translating a message. The **server**
+makes every model call; the host, the model and any key stay there. Per **user**: the Session entry
+is `{ "features": { … } }`, one key for each feature this person may use. A feature switched off —
+by the installation or in the person's own Settings → AI — is absent, so offer only what is listed.
+A server without the capability has none of this. Ignore feature keys you do not know: more will
+come, and each will use the same object.
+
+Every feature runs as an **`AiJob`**, because a model can take a minute to answer and a phone does
+not hold a connection that long. Start one, then poll it.
+
+- **`AiJob/set`** `{ accountId, create: { "k1": { feature, input, onlyStored? } } }`. `feature` is a
+  key of `features`, `input` what that feature takes (below), with ids from `accountId`. `created`
+  holds the whole job: often already `done`, when the answer was stored (a message translated
+  before, on the web or another phone). Otherwise the work starts once the response has gone.
+  `onlyStored: true` never asks the model: it answers what is stored, even out of date, or a
+  `failed` job with `error: "notStored"`. `notCreated` SetErrors: `forbidden` (switched off),
+  `notFound` (an id not in this account) or `invalidProperties` with a `reason`: `unknownFeature`,
+  `unknownTask`, `tooShort`, `empty`, `encrypted`, `invalid`. `destroy: [id]` stops a job: the model
+  call is dropped and nothing is stored.
+- **`AiJob/get`** `{ accountId, ids }` returns `{ id, feature, status, text, result, error, created }`
+  per job. `status` is `waiting` (the model is loading or reading — say so, it can take half a
+  minute), `generating` (writing; `text` is what it has written so far), `done` (`result` is the
+  answer) or `failed` (`error` is a kind, such as `timeout`, `unreachable` or `no_answer`; show a
+  generic "could not answer"). Poll every second or two until `done` or `failed`. A job is kept for
+  an hour.
+
+The features, and what each takes and gives:
+
+| `feature` | capability | `input` | `result` |
+|---|---|---|---|
+| `writing` | `tasks` (`reply`, `shorten`, `formal`, `proofread`), `systemPrompt` (the person's note, to prefill an editable box), `readsReply` | `task`, `draft`, `subject`, `inReplyToEmailId`, `systemPrompt` | `{ text }` |
+| `summary` | `minMessages` | `threadId`, `full` | `{ text, fresh, partial, full }` |
+| `translation` | `language` (the person's choice, or null) | `emailId`, `language` (your interface language) | `{ text, from, fromLabel, alreadyInTarget, partial, leavesOutQuote, fresh }` |
+
+- **Writing** answers in plain text for the composer to insert or to replace the draft with. The
+  conversation is read on the server from `inReplyToEmailId`, as deep as the person's setting says.
+  Leave `systemPrompt` out to use their saved note; send `""` to set it aside for this attempt.
+  Nothing is saved.
+- **Summary** is stored per conversation and shared with the web. Open a thread with
+  `onlyStored: true` to show a stored one; `fresh: false` means the conversation has moved on, so
+  offer to summarise again. `partial` means the model saw only the recent part of a long
+  conversation; offer `full: true` then, which reads all of it on the server's worker and can take
+  minutes. `full` in the result says a summary of the whole conversation is what is shown.
+- **Translation** is stored per message and language, and shared with the web. `fromLabel` names
+  the source language in `language`. `alreadyInTarget` with an empty `text`: the message is in the
+  reader's language and nothing was translated. `partial`: only the beginning of a long message was
+  translated; `leavesOutQuote`: the quoted history of a reply was left out.
+
+Everything a model wrote is marked as such, as the web marks it: the violet-to-blue gradient means
+AI, a translation is shown on a dashed violet sheet with an "AI" mark in its lower right corner, and
+"Show original" is always one tap away.
+
+### Notification settings (`urn:plmail:params:jmap:notifications`)
+
+Which mail is worth a notification, chosen once per **user** and not per device: the same switches
+on the web, in every browser and in your app. The server applies them to browser pushes itself. Your
+app still receives every `StateChange` (it needs them to sync) and applies them before it rings.
+
+- **`NotificationSettings/get`** (no `accountId`; the singleton id is `"singleton"`) returns
+  `{ id, scopes, skipRead }`. `scopes` is the list of switches that are **on**, always spelled out:
+  `["category:primary"]` for a user who never chose. A key is `category:<built-in>`,
+  `tab:c<id>` for a tab of the user's own (the `InboxTab` id after the prefix), or
+  `label:<labelId>` (`Mailbox.labelId`, so one switch covers the label in every account).
+  `skipRead` is the browsers' "Only notify for unread mail"; an app that already knows what is read
+  has no need for it.
+- **`NotificationSettings/set`** `update: { "singleton": { "scopes": [...], "skipRead": bool } }`.
+  `scopes` replaces the whole list; a key that could never be a scope is `invalidProperties`. A key
+  for a tab or label that no longer exists is kept and simply never matches. `create` and `destroy`
+  are refused with `singleton`.
+- The state is a hash of the object, not a sequence: there is no `/changes`. Read it again when you
+  open your notification screen and on each sync.
+- The Session's capability carries `scopePrefixes` and `defaultScopes`.
+
+Which scopes one message falls under: the tab the web shows it in when it is in the Inbox
+(`Thread.inboxTab`; `category:primary` for everything in the Inbox when `inboxTabs` is false), plus
+`label:<id>` for each label without a role. Where the inbox has no tabs the Inbox label also counts.
+Sent mail and drafts fall under nothing.
 
 > **This IS reachable over JMAP.** `Appearance/get` and `Appearance/set` serve the singleton object
 > (id `"singleton"`, no `accountId` — it hangs off the `User`), and the Session's appearance
@@ -521,7 +757,8 @@ paths**, and always re-read `apiUrl` etc. from here:
         "projectId": "plmail-abc123",
         "applicationId": "1:1234567890:android:0123456789abcdef",
         "apiKey": "AIza…",
-        "senderId": "1234567890"
+        "senderId": "1234567890",
+        "packageName": "de.pluetzner.plmail"
       }
     }
   },
@@ -617,6 +854,15 @@ can actually *send* never leaves the server. If the instance registered several 
 the one published is `de.pluetzner.plmail` (the Play Store app) where present, then
 `de.plmail.google` (the APKs released on GitHub), and the first registered client otherwise.
 
+`packageName` is the fifth value and the only one that is not an input to `FirebaseOptions`: it is
+the Android package the other four were registered against, published so a client can compare it
+with its own. Firebase binds a `mobilesdk_app_id` to one package and refuses a registration from
+any other, so an instance whose project registers a package your build does not use is complete,
+valid, reported live by the admin page — and incapable of delivering anything. Compare it before
+you call `register()` and say both names; the failure is otherwise indistinguishable from a broken
+Firebase. **Treat an absent or empty `packageName` as unknown, not as a mismatch**: every server
+older than this field publishes four values and nothing else.
+
 For (1) this repository can supply the push service too, so a self-hoster does not have to find one:
 
 ```bash
@@ -683,20 +929,23 @@ Everything registered in [`src/Jmap/Method/`](../src/Jmap/Method/):
 |---|---|
 | `Core/echo` | |
 | `PushSubscription/get` / `PushSubscription/set` | No `accountId`; per-user. |
-| `Mailbox/get` / `Mailbox/query` / `Mailbox/changes` / `Mailbox/set` | |
-| `Email/get` / `Email/query` / `Email/changes` / `Email/set` | |
+| `Mailbox/get` / `Mailbox/query` / `Mailbox/changes` / `Mailbox/set` | `Mailbox/set` takes `"plmail:renameScope": "account"` to rename for one account; see [List view](#list-view-urnplmailparamsjmaplistview). |
+| `Email/get` / `Email/query` / `Email/changes` / `Email/set` | `/get` carries two plMail extensions, each only when asked for by name: `replyFrom` and `senderPicture`. |
 | `Thread/get` / `Thread/changes` | `/get` carries four plMail extensions: `snoozedUntil`, `category`, `inboxTab`, `isNew`. |
 | `Thread/set` | plMail extension. `snoozedUntil`, `isNew`, `inboxTab`, and the instruction `moveTo` — see [Moving](#moving-threadset-moveto) and §4. |
 | `InboxTab/get` / `InboxTab/changes` | `urn:plmail:params:jmap:inboxtabs`. The user's tabs, the same on every account. See [Inbox tabs](#inbox-tabs-urnplmailparamsjmapinboxtabs). |
+| `UnifiedInbox/get` / `UnifiedInbox/changes` | `urn:plmail:params:jmap:unifiedinboxes`. The user's unified inboxes and their accounts, the same on every account. See [Unified inboxes](#unified-inboxes-urnplmailparamsjmapunifiedinboxes). |
 | `SearchSnippet/get` | |
-| `Calendar/get` | `urn:plmail:params:jmap:calendars`. One account serves calendars. |
+| `Calendar/get` | `urn:ietf:params:jmap:calendars`, in the draft's shape. Each calendar is in its owner's account: a mail account, a connection (`c<id>`) or `local`. |
 | `CalendarEvent/get` / `CalendarEvent/query` / `CalendarEvent/set` | An id is the series, not an occurrence; `/query` requires a date window, and `expandRecurrences: true` makes it answer per occurrence. |
+| `TaskList/get` / `TaskList/changes` / `TaskList/set`, `Task/get` / `Task/changes` / `Task/set` / `Task/query` / `Task/queryChanges` | `urn:ietf:params:jmap:tasks`, draft-ietf-jmap-tasks-07, each list in its owner's account, as calendars are. A step is a Task with `plmail.org:parentId`; My Day is a view by dates. See [Tasks](internals/jmap.md#tasks). |
 | `EmailSubmission/get` / `EmailSubmission/set` / `EmailSubmission/changes` | |
-| `Identity/get` / `Identity/set` | |
+| `Identity/get` / `Identity/set` | `bcc` is the address's default Bcc from Settings, and writable; plMail adds `bccInherited`. See [Identities](#identities-bcc). `replyTo` is refused. |
 | `Template/get` / `Template/set` / `Template/render` | `urn:plmail:params:jmap:templates`. No `accountId` argument on get and set; per-user. See [Templates](#templates). |
 | `TemplateFolder/get` / `TemplateFolder/set` | Same capability. The folders a user made; the per-account folders of the web tree are not objects. |
 | `Email/import` | RFC 8621 §4.8, plus the plMail argument `fingerprints` for an encrypted draft. See [End-to-end encryption](#end-to-end-encryption-urnplmailparamsjmapkeys). |
-| `Keyring/get` / `ContactKey/get` / `ContactKey/lookup` / `ContactKey/smimeSigner` / `DecryptedMail/pending` / `DecryptedMail/store` | `urn:plmail:params:jmap:keys`. See [End-to-end encryption](#end-to-end-encryption-urnplmailparamsjmapkeys). |
+| `Keyring/get` / `ContactKey/get` / `ContactKey/lookup` / `ContactKey/smimeSigner` / `RecipientPolicy/set` / `DecryptedMail/pending` / `DecryptedMail/store` | `urn:plmail:params:jmap:keys`. See [End-to-end encryption](#end-to-end-encryption-urnplmailparamsjmapkeys). |
+| `AiJob/get` / `AiJob/set` | `urn:plmail:params:jmap:ai`. Writing help, summaries and translations as jobs to poll. See [AI features](#ai-features-urnplmailparamsjmapai). |
 
 **Not implemented today.** None of these is a deliberate exclusion — they haven't been needed yet. If
 your client wants one, **ask for it rather than engineering around it** (see [§0](#0-read-this-first-the-server-is-under-active-development)):
@@ -710,14 +959,19 @@ your client wants one, **ask for it rather than engineering around it** (see [§
 - **`Email/query` returns `total` unless you send `calculateTotal: false`; `Mailbox/query` only with
   `calculateTotal: true`.** Counting is a second query, so a pager that does not show a count
   should send `false`.
-- **`VacationResponse/*` and `Blob/copy`** are absent. `SearchSnippet/get` is not — it was listed
-  here as missing while `SearchSnippetGetMethod` was in the tree.
+- **`VacationResponse/*`** is absent. `SearchSnippet/get` is not — it was listed here as missing
+  while `SearchSnippetGetMethod` was in the tree.
+- **`Blob/copy`** (RFC 8620 §6.3, [#940](https://github.com/karatektus/pl_mail/issues/940)) copies
+  blobs between two of the user's accounts: uploads, attachments (`p-`) and messages (`m-`). Each
+  copy is an upload of the target account, as `POST /jmap/upload` would make it. Use it when a
+  draft's From moves to another account, so its attachments go along without passing through the
+  client. A blob that is not the source account's is `blobNotFound`.
 - **Contacts are autocomplete only.** `Contact/autocomplete`, under
   `urn:plmail:params:jmap:contacts`, returns ranked recipient suggestions; there is no
   `Contact/get`, `/query` or `/set`. Suggestions come from addresses harvested from mail headers and
   from the user's CardDAV address books (`inAddressBook: true`); those books are edited in the web
   app and synced with their server, not through JMAP.
-  Calendars are served, under `urn:plmail:params:jmap:calendars`; there is no
+  Calendars are served, under `urn:ietf:params:jmap:calendars`; there is no
   `Calendar/set` and no `/changes` on either type, because calendars cannot calculate changes — see
   [JMAP](internals/jmap.md).
 
@@ -847,9 +1101,14 @@ returns too many emails and the client cannot tell.
 | `body` / `subject` / `from` | `ILIKE` substring. `from` covers both address and display name. |
 | `fromAddress` | **plMail extension.** The sender's whole address, case-insensitive. Not a substring, and not the display name. |
 | `fromDomain` | **plMail extension.** The part of the sender's address after the `@`, whole and case-insensitive; given without the `@`. A subdomain does not match. |
+| `fromAddressPattern` | **plMail extension.** The sender's whole address against a pattern, `*` standing for any run of characters, none included; case-insensitive. Nothing else is special. |
+| `fromDomainPattern` | **plMail extension.** The sender's domain (after the last `@`) against a pattern: `*.example.com` is every subdomain, not `example.com` itself. |
+| `subjectPattern` | **plMail extension.** The whole subject against a pattern. |
 | `to` / `cc` / `bcc` | Substring over the serialised JSON address array (matches name or address). |
 | `filename` | Substring over attachment filenames. Inline parts have null filenames and never match. |
 | `listId` | Substring over the canonicalised `list-id` header. |
+| `header` | RFC 8621: `[name]` is true when the message has that header, `[name, text]` when one of its values contains the text (case-insensitive). The name is given without the colon. A header that appears several times matches on any of its values. |
+| `headerPattern` | **plMail extension.** `[name, pattern]`: one of the header's values, whole, against a pattern. |
 
 `AND` / `OR` / `NOT` FilterOperators nest freely. Note `NOT` is implemented as `NOT (a OR b …)`.
 
@@ -1038,6 +1297,26 @@ on a submission decides the From address the mail really goes out with, and one 
 identity of that account is refused with `forbiddenFrom` rather than falling back to the account
 address.
 
+<a id="identities-bcc"></a>**An identity's `bcc`** is the default Bcc the web composer adds for that
+address (its "Always Bcc" setting). Put it in Bcc when the identity is chosen, and swap it when
+the user changes From, as the web does: take out only the old identity's addresses, keep what the
+user typed, and add nobody the mail already goes to. The setting has three states — the account's
+list, a list of the address's own, deliberately none — and `bcc` alone cannot tell the first from
+the last, so plMail adds a boolean, `bccInherited`, to every identity:
+
+```json
+["Identity/set", {"accountId": "1", "update": {
+  "3": {"bcc": [{"email": "archive@example.org"}]},
+  "4": {"bcc": null},
+  "5": {"bccInherited": true}
+}}, "s"]
+```
+
+Identity 3 now has its own list, 4 Bccs nobody (`[]` says the same), and 5 goes back to the
+account's list. `bccInherited: false` on its own starts an own list from the one in force. The
+limits are the Settings page's: valid addresses, at most 10. Only an alias's own Bcc can be written;
+the account's list itself is set in Settings.
+
 **Which identity answers a mail** is the server's to say, and it says it in `replyFrom` — a plMail
 property of `Email/get`. Ask for it by name when you fetch the message a reply or a forward is built
 from; it is left out of a get with no `properties`, because it carries a signature:
@@ -1087,6 +1366,28 @@ that a draft has unsaved changes — a From menu that changes nothing else must 
 - **Check the session first.** A server that knows the property says so with `"draftIdentity": true`
   in the account's `urn:ietf:params:jmap:mail` capability. One that does not refuses the whole
   update patch as `invalidPatch` for naming a property it cannot change, so leave the key out there.
+
+### Sender pictures
+
+`senderPicture` is a second plMail property of `Email/get`: the picture the web shows beside the
+message's sender, as a path on this server, or `null` for initials. It is the web's choice, made by
+the same code: another user's profile picture, a photo on one of the user's contacts, then what the
+server looked up and this user allows (a company's BIMI logo only on a message that passed the
+sender check, Gravatar or Libravatar, a website icon). Ask for it by name; it is left out of a get
+with no `properties`.
+
+```json
+["Email/get", {"accountId": "1", "ids": ["42"], "properties": ["from", "senderPicture"]}, "g"]
+```
+
+```json
+"senderPicture": "/jmap/sender-picture/s678-3f2a9c01b7de"
+```
+
+Fetch it from the server's origin with the same `Authorization` header as every JMAP request. The
+path changes whenever the picture does, so cache the bytes by path for as long as you like. The
+answer is a PNG, a JPEG or WebP (a profile or contact picture), or an SVG (a BIMI logo). A path
+that answers 404 has been replaced; ask `Email/get` again.
 
 ### Templates
 
@@ -1289,6 +1590,13 @@ key. Each recipient's `key` carries `origin` and `originHost` too (both null for
 key, which `own: true` already says); show where a key came from, as the web app does, since a key
 from a key server only means somebody confirmed the address to that server. Encrypt when every
 recipient has a key, as the web app does.
+
+Each recipient also carries `encrypt` — `auto`, `always` or `never` — for the person's own addresses
+too. With the message left on automatic, `never` on any recipient means it is not encrypted, and
+`always` refuses to send it unencrypted because somebody else on it has no key. The web app sets it
+from a panel the lock opens, with On / Off / Auto per recipient that has a key; do the same with
+`RecipientPolicy/set` `{email, encrypt}`, which answers `{email, encrypt}` and is `notFound` for an
+address plMail has no key for (mail to it is unencrypted whatever is set).
 
 **Sending.** Build the MIME message yourself, encrypt it to every recipient **and the sender** (or
 sign it), upload it, and `Email/import` it with `keywords: {"$draft": true}`. For an encrypted
@@ -1617,9 +1925,14 @@ Ordered roughly by how much users will miss them.
 
 **Settings**
 - Appearance — `Appearance/get` and `Appearance/set` serve the whole object, including `fontFamily`,
-  `fontScale`, `previewLines`, `unreadEmphasis`, `accountCorner`, `listAvatars`, `tabUnreadCount`, the three
+  `fontScale`, `previewLines`, `unreadEmphasis`, `actionButtons`, `accountCorner`, `listAvatars`, `tabUnreadCount`, the three
   per-surface densities and the read-only `logoStyle`, `logoMotif` and `logoPaint` (see [§2](#2-look-and-feel)). Build the token system regardless; read the
-  server's values into it rather than inventing your own defaults.
+  server's values into it rather than inventing your own defaults. The five list properties
+  (`previewLines`, `unreadEmphasis`, `accountCorner`, `listAvatars`, `tabUnreadCount`) are the web's
+  Settings → Inbox → Message list since #608 and are served here unchanged for existing clients;
+  the web's other row options (layout, attachment chips, label placement and so on) are not on the
+  wire. `previewLines` reads 1 for the web's inline preview, and writing the number already stored
+  leaves an inline preview alone.
 - Account list and order.
 - Templates — list, edit and insert them over `Template/*` and `TemplateFolder/*`; see
   [Templates](#templates). Insert through `Template/render`, and ask before sending with a

@@ -1,6 +1,7 @@
 import { Controller } from "@hotwired/stimulus";
 import { jsonCsrfHeaders } from "../../csrf.js";
 import { WRITE_EVENT } from "../../mail_writes.js";
+import { TAB_ICON_COUNT_KEY, renderedTabIconCount, showOnTabIcon, tabIconCountOn } from "../../tab_icon_count.js";
 
 // `is-active` carries no colour of its own — it is the hook the sidebar's
 // Gmail-style pill shape hangs off in app.css.
@@ -11,9 +12,6 @@ import { WRITE_EVENT } from "../../mail_writes.js";
 // one way and this pass redraws the other is a row that fades on every load,
 // from whatever it was painted as. SidebarRowStateTest compares the two files.
 const ACTIVE_CLASSES   = ["is-active", "bg-accent-soft", "text-accent", "font-medium"];
-// A parent of the open row. Its own class rather than the active set: the
-// trail should read as "you are in here", not as a second selection.
-const ANCESTOR_CLASS   = "is-active-ancestor";
 const INACTIVE_CLASSES = ["text-ink-muted", "hover:bg-hover"];
 const SYNC_EVENTS      = ["core--mercure:mailbox-synced", "core--mercure:account-synced"];
 /**
@@ -390,7 +388,15 @@ function patchTabUnread(counts) {
 
 export default class extends Controller {
     static targets = ["link", "badge", "scroller", "collapseSummary"];
-    static values = { countsUrl: String, collapseUrl: String, sequence: Number, i18n: Object };
+    static values = {
+        countsUrl: String,
+        collapseUrl: String,
+        sequence: Number,
+        i18n: Object,
+        // How far the peek may lean out: the drag's own maximum, so the sidebar
+        // has one widest width however it got there. User::SIDEBAR_MAX_WIDTH.
+        peekMax: { type: Number, default: 480 },
+    };
 
     connect() {
         // Before the first paint of this element, so nothing is seen in the
@@ -493,11 +499,231 @@ export default class extends Controller {
                 return;
             }
 
-            this.refreshCounts({ floor: CHANGED_FLOOR_MS });
+            // Counted in a hidden tab too when the tab icon carries the count
+            // (#662): that icon is looked at exactly while the tab is not. At
+            // the sync's slower floor there, because nobody is watching it
+            // change by the second, and an import nudges once per message.
+            this.refreshCounts({
+                floor: document.hidden ? MIN_COUNTS_MS : CHANGED_FLOOR_MS,
+                hidden: tabIconCountOn(),
+            });
         };
         document.addEventListener(CHANGED_EVENT, this._onChanged);
 
         this._trailing = null;
+
+        // The tab icon's count (#662), from the number the page was rendered
+        // with: the first counts request may be a sync away. Turbo's later
+        // renders are tab_icon_count.js's own business.
+        showOnTabIcon(renderedTabIconCount());
+
+        this._watchTruncation();
+    }
+
+    /*
+     * ── The peek (#699) ───────────────────────────────────────────────────
+     *
+     * A label too long for the sidebar ends in an ellipsis. The boundary
+     * answers "my sidebar is too narrow"; this answers "it is too narrow for
+     * THIS row" — a sidebar wide enough for the longest nested label wastes
+     * that width on every other row. So, when the user has switched it on, the
+     * sidebar leans out over the mail on hover, far enough for the longest row
+     * and no further. Over, not beside: the list never reflows.
+     *
+     * The CSS needs two attributes on this element (see "The peek" in
+     * app.css): `data-sidebar-peek`, the setting, rendered by the server, and
+     * `data-sidebar-truncated`, set here only while something IS clipped.
+     * `data-sidebar-truncated-own` is the same for the rows that peek only
+     * when hovered themselves (`data-sidebar-peek-own`, see _applyPeek).
+     */
+
+    /**
+     * Watch the two things that change whether a row fits: the sidebar's
+     * width (one ResizeObserver covers the drag, the window and the rail) and
+     * what is in it (the content hooks below call _measureTruncation).
+     *
+     * Nothing is observed unless the setting is on — the measurement is a
+     * reflow — and the drawer copy never carries the setting.
+     */
+    _watchTruncation() {
+        if (undefined === this.element.dataset.sidebarPeek) {
+            return;
+        }
+
+        // Before the first measure: the coalescing handle is tested against
+        // null, and the observer is what _measureTruncation takes as
+        // permission to run at all.
+        this._truncationFrame = null;
+
+        // The aside rather than the box carrying the width: while the peek is
+        // OPEN the aside is wider than that box, and an observer on the box
+        // would never see it close again.
+        this._truncationObserver = new ResizeObserver(() => this._measureTruncation());
+        this._truncationObserver.observe(this.element);
+
+        // Any disclosure opening — a label tree, an account, More — is how
+        // long names reach the screen, and closing one may take the longest
+        // away. `toggle` does not bubble, so it is caught on the way down.
+        this._onDisclosure = () => this._measureTruncation();
+        this.element.addEventListener("toggle", this._onDisclosure, true);
+
+        // Rows going away: a label deleted or renamed shorter, the next event
+        // changing, a stream replacing a list. Arrivals are covered here too,
+        // on top of linkTargetConnected. childList only — the measurement
+        // writes attributes and a style on this element, and observing those
+        // would have it trigger itself.
+        this._truncationMutations = new MutationObserver(() => this._measureTruncation());
+        this._truncationMutations.observe(this.element, { childList: true, subtree: true });
+
+        // While the width is animating, a measurement would have to stop the
+        // animation to take it (see _measureTruncation). Skipped then, and
+        // taken once it has finished.
+        this._peekMoving = false;
+        this._onPeekMove = (event) => {
+            if (event.target !== this.element || "width" !== event.propertyName) {
+                return;
+            }
+
+            this._peekMoving = "transitionrun" === event.type;
+
+            if (false === this._peekMoving) {
+                this._measureTruncation();
+            }
+        };
+        ["transitionrun", "transitionend", "transitioncancel"].forEach((name) =>
+            this.element.addEventListener(name, this._onPeekMove),
+        );
+
+        this._measureTruncation();
+    }
+
+    /**
+     * How much wider the sidebar would have to be for every row to fit.
+     *
+     * Off the clipped elements themselves: `scrollWidth - clientWidth` is
+     * exactly the pixels a row is missing. Nested labels carry their depth as
+     * padding on the row around the clipped span, so the span's box already
+     * has the indent taken out and a deep label asks for more than a shallow
+     * one of the same name — no separate sum of indents to keep in step with
+     * the CSS.
+     *
+     * Only rows on screen count. Rows inside a closed <details> — a collapsed
+     * section, label tree or account, the rows behind More — are NOT measured
+     * as 0: browsers now hide closed disclosure content with
+     * `content-visibility: hidden`, and reading scrollWidth lays the skipped
+     * subtree out on demand, at full width. A collapsed ACCOUNTS section with
+     * one long folder name in it kept the sidebar leaning out with nothing
+     * clipped in sight. checkVisibility() answers false for anything under a
+     * closed disclosure, display:none or [hidden]; getClientRects() is the
+     * fallback for browsers without it, and is right for everything but the
+     * content-visibility case those browsers do not have.
+     *
+     * Coalesced into one frame: a tree of forty labels opening is forty hook
+     * calls for one answer.
+     */
+    _measureTruncation() {
+        if (undefined === this._truncationObserver || null !== this._truncationFrame) {
+            return;
+        }
+
+        this._truncationFrame = window.requestAnimationFrame(() => {
+            this._truncationFrame = null;
+
+            if (false === this.element.isConnected) {
+                return;
+            }
+
+            const box = this.element.parentElement?.clientWidth ?? 0;
+            const open = this.element.offsetWidth > box + 1;
+
+            // Mid-animation: the transitionend handler measures again.
+            if (true === open && true === this._peekMoving) {
+                return;
+            }
+
+            // While the peek is open the rows it was opened for fit, so a
+            // measurement of the open sidebar is a measurement of the answer,
+            // not of the question: it cannot tell a row that fits from one
+            // that only fits because the peek is out. So the question is
+            // always asked of the CLOSED sidebar. While open, the aside is
+            // pinned to the box's width for the reads and let go again, all
+            // in this one task — nothing is painted in between, so nothing is
+            // seen. The transition is held off throughout, or pinning it would
+            // start an animation towards the box and letting go another back.
+            // That is what lets the peek follow what is in it while the
+            // pointer stays: grow when an account opens a longer name, and
+            // shrink, or let go entirely, when a section closes or the longest
+            // name goes away.
+            const style = this.element.style;
+
+            if (true === open) {
+                style.transition = "none";
+                style.width = `${box}px`;
+            }
+
+            let missing = 0;
+            let missingOwn = 0;
+
+            this.element.querySelectorAll(".truncate").forEach((clipped) => {
+                const shown = "function" === typeof clipped.checkVisibility
+                    ? clipped.checkVisibility()
+                    : clipped.getClientRects().length > 0;
+
+                if (false === shown) {
+                    return;
+                }
+
+                const short = clipped.scrollWidth - clipped.clientWidth;
+
+                if (null === clipped.closest("[data-sidebar-peek-own]")) {
+                    missing = Math.max(missing, short);
+                } else {
+                    missingOwn = Math.max(missingOwn, short);
+                }
+            });
+
+            const closedWidth = this.element.clientWidth;
+
+            if (true === open) {
+                style.removeProperty("width");
+                // Flushed while the transition is still off, so the way back
+                // to the peek's width is not animated either.
+                void this.element.offsetWidth;
+                style.removeProperty("transition");
+            }
+
+            this._applyPeek("sidebarTruncated", "--sidebar-peek-width", missing, closedWidth);
+            this._applyPeek("sidebarTruncatedOwn", "--sidebar-peek-own-width", missingOwn, closedWidth);
+        });
+    }
+
+    /**
+     * One kind of peek, from how many pixels its longest row is missing.
+     *
+     * Two kinds: the nav rows, which lean the sidebar out whenever the pointer
+     * is anywhere over it, and the rows marked `data-sidebar-peek-own` (the
+     * next event under the clock), which do so only while that row itself is
+     * hovered or focused. A clipped event title is worth reading on purpose,
+     * not worth a sidebar lurching out every time the pointer crosses it on
+     * the way to Inbox. See "The peek" in app.css for the two rules.
+     */
+    _applyPeek(flag, property, missing, closedWidth) {
+        // The slack is the ellipsis's own width, which scrollWidth does not
+        // count; without it the longest row can open to exactly its text and
+        // still end in "…".
+        const wanted = Math.min(this.peekMaxValue, closedWidth + missing + 6);
+
+        // Sub-pixel text rounds to a hair over on rows that do fit, and a
+        // sidebar already as wide as it may get would lean out to show nothing.
+        if (1 > missing || wanted <= closedWidth) {
+            delete this.element.dataset[flag];
+            this.element.style.removeProperty(property);
+
+            return;
+        }
+
+        this.element.style.setProperty(property, `${Math.round(wanted)}px`);
+        this.element.dataset[flag] = "";
     }
 
     /**
@@ -514,6 +740,10 @@ export default class extends Controller {
         this._bindListFrame();
 
         this._updateActive();
+
+        // Rows that have only just arrived are rows nothing has measured, and
+        // an account's folders are exactly the deep names the peek is for.
+        this._measureTruncation();
     }
 
     /**
@@ -565,6 +795,25 @@ export default class extends Controller {
 
         // A refresh owed to a sidebar that has gone is owed to nobody.
         clearTimeout(this._trailing);
+
+        this._truncationObserver?.disconnect();
+        this._truncationObserver = undefined;
+        this._truncationMutations?.disconnect();
+
+        if (this._onPeekMove) {
+            ["transitionrun", "transitionend", "transitioncancel"].forEach((name) =>
+                this.element.removeEventListener(name, this._onPeekMove),
+            );
+        }
+
+        if (this._onDisclosure) {
+            this.element.removeEventListener("toggle", this._onDisclosure, true);
+        }
+
+        if (null != this._truncationFrame) {
+            window.cancelAnimationFrame(this._truncationFrame);
+            this._truncationFrame = null;
+        }
     }
 
     /**
@@ -581,6 +830,19 @@ export default class extends Controller {
      * opposite until it next re-renders. Mirrored here rather than left to the
      * next navigation — opening the drawer to find the section you just
      * collapsed still expanded reads as the preference not having saved.
+     *
+     * Only a CHANGE is sent (#745). `toggle` is not a click event: the browser
+     * fires it for every `<details open>` put into the live document, and a
+     * Turbo stream puts its markup in by cloning it there. So every stream
+     * that redraws a tree or the whole sidebar (a label change in any tab;
+     * the whole sidebar when labels are listed by account) fired it once per
+     * open disclosure, twice over for the two copies — a POST each, saving the
+     * state the server had just rendered. Seen at hundreds a minute.
+     * (A Drive visit does not: Turbo parses the page elsewhere and moves the
+     * nodes in, which fires nothing.) `data-collapse-saved` is that
+     * rendered state, so a toggle that agrees with it is a render, not a
+     * person, and is not sent. It is moved along with every change, on both
+     * copies, so the mirrored toggle below also agrees and is not sent twice.
      */
     rememberCollapse(event) {
         const details = event.target;
@@ -591,6 +853,11 @@ export default class extends Controller {
         }
 
         this._announce(details);
+
+        if (details.open === ("open" === details.dataset.collapseSaved)) {
+            return;
+        }
+
         this._mirror(key, details.open);
         this._persistCollapse(key, false === details.open);
     }
@@ -609,19 +876,23 @@ export default class extends Controller {
             ?.setAttribute("aria-expanded", details.open ? "true" : "false");
     }
 
-    /** The other copy of this sidebar, if it is on the page. */
+    /**
+     * Record the new state on every copy, and open or shut the other one.
+     *
+     * The record comes first: assigning `open` fires `toggle` on the other
+     * copy, which lands back in rememberCollapse, and it is the record already
+     * agreeing that makes that second pass announce only — no loop, and no
+     * second POST of the same preference.
+     */
     _mirror(key, open) {
         document
             .querySelectorAll(`details[data-collapse-key="${CSS.escape(key)}"]`)
             .forEach((other) => {
-                if (other.open === open) {
-                    return;
-                }
+                other.dataset.collapseSaved = open ? "open" : "closed";
 
-                // Assigning fires `toggle` on the other one too, which lands
-                // back here — the guard above makes that second pass a no-op
-                // rather than a loop, since by then the two already agree.
-                other.open = open;
+                if (other.open !== open) {
+                    other.open = open;
+                }
             });
     }
 
@@ -630,6 +901,12 @@ export default class extends Controller {
      * the click that collapses a section is often the click that navigates, and
      * a preference that fails to save is not worth interrupting anyone over —
      * the section is shut either way, it just will not be next time.
+     *
+     * `redirect: "error"`, because the answer is JSON or nothing. A refused
+     * request used to come back as a redirect to the login page, which fetch()
+     * followed on to the inbox — a whole mailbox rendered for a reply nobody
+     * reads (#745). The server no longer answers that way, and this keeps a
+     * redirect from anywhere else from costing the same.
      */
     _persistCollapse(key, collapsed) {
         if (false === this.hasCollapseUrlValue) {
@@ -641,6 +918,7 @@ export default class extends Controller {
             headers: jsonCsrfHeaders(),
             body: JSON.stringify({ key, collapsed }),
             keepalive: true,
+            redirect: "error",
         }).catch(() => {});
     }
 
@@ -648,14 +926,17 @@ export default class extends Controller {
         sessionStorage.setItem(SCROLL_KEY, String(this.scrollerTarget.scrollTop));
     }
 
-    async refreshCounts({ immediate = false, floor = MIN_COUNTS_MS } = {}) {
+    async refreshCounts({ immediate = false, floor = MIN_COUNTS_MS, hidden = false } = {}) {
         if (!this.hasCountsUrlValue) {
             return;
         }
 
         // Nobody is looking at the badges. The next sync after the tab comes
         // back redraws them, and a full page load renders them server-side.
-        if (document.hidden && !immediate) {
+        // Unless the caller says somebody is: the tab icon's count (#662) is
+        // read off a hidden tab, so a mail-changed nudge is still counted for
+        // it. Sync events are not, one per mailbox and nearly always nothing.
+        if (document.hidden && !immediate && !hidden) {
             return;
         }
 
@@ -693,7 +974,7 @@ export default class extends Controller {
 
         // Offline, or the sync raced a navigation — fetchCounts answers null and
         // the next sync retries.
-        const counts = await fetchCounts(this.countsUrlValue, immediate);
+        const counts = await fetchCounts(this._countsUrl(), immediate);
 
         if (counts === null) {
             return;
@@ -723,6 +1004,35 @@ export default class extends Controller {
         patchTabUnread(counts);
 
         this._updateTitle(counts);
+
+        if (counts[TAB_ICON_COUNT_KEY] !== undefined) {
+            showOnTabIcon(counts[TAB_ICON_COUNT_KEY]);
+        }
+
+        // A badge going from 9 to 10 takes a character off the name beside it.
+        this._measureTruncation();
+    }
+
+    /**
+     * The counts endpoint, naming the unified inbox whose list is open (#265).
+     *
+     * The tab strip's marks come back in the same payload as the badges, and
+     * each inbox has a strip of its own: without the inbox the server would
+     * count every account, and "Work"'s Promotions tab would light up for mail
+     * that arrived in "Personal". Read off the live frame at the moment of the
+     * request, like list_view.js, because the frame is swapped by navigation.
+     */
+    _countsUrl() {
+        const inbox = document.getElementById(LIST_FRAME_ID)?.dataset.unifiedInbox;
+
+        if (!inbox) {
+            return this.countsUrlValue;
+        }
+
+        const url = new URL(this.countsUrlValue, window.location.origin);
+        url.searchParams.set("inbox", inbox);
+
+        return url.pathname + url.search;
     }
 
     /**
@@ -775,8 +1085,6 @@ export default class extends Controller {
     }
 
     _updateActive() {
-        const activeRows = [];
-
         this.linkTargets.forEach((link) => {
             // A system row is its own .nav-item; a custom label wraps the
             // anchor in one so the disclosure arrow and the edit button stay
@@ -784,7 +1092,7 @@ export default class extends Controller {
             // the colour on its text only while the pill stayed empty.
             const row = link.closest(".nav-item") ?? link;
 
-            row.classList.remove(...ACTIVE_CLASSES, ANCESTOR_CLASS);
+            row.classList.remove(...ACTIVE_CLASSES);
             row.classList.add(...INACTIVE_CLASSES);
 
             if (false === this._matches(link)) {
@@ -793,12 +1101,7 @@ export default class extends Controller {
 
             row.classList.add(...ACTIVE_CLASSES);
             row.classList.remove(...INACTIVE_CLASSES);
-            activeRows.push(row);
         });
-
-        // Marked after the loop, not inside it: an ancestor is itself a link
-        // target, and the loop would have just finished calling it inactive.
-        activeRows.forEach((row) => this._markAncestors(row));
     }
 
     /**
@@ -818,9 +1121,19 @@ export default class extends Controller {
         const target = new URL(link.href, window.location.origin);
         const path = window.location.pathname;
 
-        // Prefix, so a parent label counts as open while a child of it is:
-        // full names are the path, "Work" is a prefix of "Work/Clients".
-        if (path !== target.pathname && false === path.startsWith(target.pathname + "/")) {
+        // Exact, not a prefix. A prefix made a parent label open while a child
+        // of it was ("Work" is a prefix of "Work/Clients"), and an account's
+        // row open on its own All Mail — two rows lit for one place, which the
+        // maintainer asked to stop (#699): only the row you are on is marked.
+        // The first unified inbox is also what the bare /mail/inbox shows
+        // (#265), and its row says so: that address opens it too.
+        const alsoAt = link.dataset.alsoOpenAt;
+
+        if (alsoAt && path === alsoAt) {
+            return true;
+        }
+
+        if (path !== target.pathname) {
             return false;
         }
 
@@ -842,27 +1155,6 @@ export default class extends Controller {
 
         if (top > 0) {
             this.scrollerTarget.scrollTop = top;
-        }
-    }
-
-    /**
-     * The trail down to an open row.
-     *
-     * Every nested label lives inside its parent's <details>, so the ancestry
-     * is already in the DOM and needs no ids to walk — which matters for the
-     * account lists, where the href is an id and carries no hint of the tree.
-     *
-     * `summary.nav-item` is what makes this stop at the label trees rather than
-     * running on up into the LABELS and ACCOUNTS section headings, which are
-     * <details> too now. Those are furniture, not a row you can be "inside", and
-     * tinting them would read as a second selection.
-     */
-    _markAncestors(row) {
-        let details = row.closest("details")?.parentElement?.closest("details");
-
-        while (details) {
-            details.querySelector(":scope > summary.nav-item")?.classList.add(ANCESTOR_CLASS);
-            details = details.parentElement?.closest("details");
         }
     }
 }

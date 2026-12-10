@@ -13,10 +13,11 @@ use App\Entity\Mail\Mailbox;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\Pop3Uidl;
 use App\Entity\User\User;
-use App\Repository\Mail\AccountRepository;
-use App\Repository\Mail\MailboxRepository;
-use App\Repository\Mail\MessageRepository;
-use App\Repository\Mail\Pop3UidlRepository;
+use App\Repository\Mail\Account\AccountRepository;
+use App\Repository\Mail\Mailbox\MailboxRepository;
+use App\Repository\Mail\Message\MessageImapRepository;
+use App\Repository\Mail\Message\MessageRepository;
+use App\Repository\Mail\Pop3Uidl\Pop3UidlRepository;
 use App\Service\Imap\MessageSyncer;
 use App\Service\Label\LabelResolver;
 use App\Service\Mail\PostIngestPipeline;
@@ -74,7 +75,7 @@ final class Pop3AccountSyncerTest extends KernelTestCase
         $account->imapPort         = 995;
         $account->imapEncryption   = 'ssl';
         $account->authType         = 'password';
-        $account->isActive         = true;
+        $account->mailEnabled      = true;
         $this->em->persist($account);
         $user->addAccount($account);
         $this->em->flush();
@@ -153,6 +154,28 @@ final class Pop3AccountSyncerTest extends KernelTestCase
         $ledger = $this->ledger();
         self::assertFalse($ledger['bad']['stored']);
         self::assertSame(Pop3Uidl::MAX_ATTEMPTS, $ledger['bad']['attempts']);
+    }
+
+    /**
+     * UIDLs that are plain counters are stored and deleted like any other.
+     *
+     * PHP keeps an all-digit array key as an int, so a loop over the ledger
+     * hands out `449`, not `'449'`, and the delete pass threw a TypeError
+     * before QUIT: mail was stored but never deleted from the server (#522).
+     */
+    public function testNumericUidlsAreStoredAndDeleted(): void
+    {
+        $this->account->pop3DeleteMode = Pop3DeleteMode::Delete;
+        $this->em->flush();
+
+        $this->server->add('449', $this->raw('one@example.test', 'One'));
+        $this->server->add('450', $this->raw('two@example.test', 'Two'));
+
+        $this->syncer()->sync($this->account);
+
+        self::assertSame(['One', 'Two'], $this->storedSubjects());
+        self::assertEqualsCanonicalizing(['449', '450'], $this->server->sent('DELE'));
+        self::assertSame([], $this->server->messages);
     }
 
     /**
@@ -402,6 +425,7 @@ final class Pop3AccountSyncerTest extends KernelTestCase
             $container->get(AccountRepository::class),
             $container->get(MailboxRepository::class),
             $container->get(MessageRepository::class),
+            self::getContainer()->get(MessageImapRepository::class),
             $container->get(Pop3UidlRepository::class),
             $container->get(LabelResolver::class),
             $container->get(PostIngestPipeline::class),

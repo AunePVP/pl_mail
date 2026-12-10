@@ -6,9 +6,15 @@
     Drawn whatever the AI switches say, because asking costs a query on every
     page (ThreadListQueryBudgetTest counts them). The search page says so when
     the chat is switched off.
+
+    At the right edge of the box, where upstream's own clear button (.search-clear,
+    since v0.5.0) also is once something is typed. That button comes before this
+    one in the markup, so while it is shown this one stands left of it (right-9)
+    instead of under it.
 #}
 <button type="button"
-        class="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 h-6 px-2 rounded-md
+        class="absolute right-1.5 [.search-clear:not([hidden])~&]:right-9 top-1/2 -translate-y-1/2
+               inline-flex items-center gap-1 h-6 px-2 rounded-md
                bg-accent-soft text-accent text-[11px] font-semibold hover:bg-accent hover:text-accent-ink
                cursor-pointer transition-colors"
         title="{{ 'search.fork_chat.button_hint'|trans({}, 'fork') }}"

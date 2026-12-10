@@ -38,6 +38,9 @@ Nothing about it is hidden from the person sending it.
 
         <fieldset class="space-y-2">
             <legend class="mb-2 text-xs font-medium text-ink-muted">{{ 'whats_new.feedback.rating.label'|trans }}</legend>
+            {# Separate pills that wrap, not _partials/_segmented.html.twig's
+               strip: a question in a dialog, answered on a phone as often as
+               not, wants 44px targets and room for a sentence-long answer. #}
             <div class="flex flex-wrap gap-2">
                 {% for value in ['better', 'same', 'worse'] %}
                     <label>
@@ -81,7 +84,7 @@ Nothing about it is hidden from the person sending it.
             <select id="whats-new-account" name="account"
                     class="select-field block h-11 w-full text-base shadow-sm shadow-zinc-950/5 md:h-9 md:text-sm">
                 {% for account in accounts %}
-                    <option value="{{ account.id }}" {{ form.account|default(null) == account.id ? 'selected' : '' }}>{{ account.displayAddress }}</option>
+                    <option value="{{ account.id }}" {{ form.account|default(null) == account.id ? 'selected' : '' }}>{{ account.label }}</option>
                 {% endfor %}
             </select>
         </div>

@@ -8,13 +8,21 @@ self-contained: no {% extends %}, no block dependencies.
 {% from '_partials/_list_toolbar.html.twig' import tbtn %}
 {% import 'mail/_thread_summary.html.twig' as thread_summary %}
 
+{# One email of the conversation, opened from the email list (#615): the pane
+   shows that email alone, and its toolbar acts on it rather than on the
+   conversation — as its row in the list does. Null for the conversation. #}
+{% set email = email|default(null) %}
+{% set subjectType = email ? 'message' : 'thread' %}
+{% set subjectId = email ? email.id : thread.id %}
+{% set subject = email ?? thread %}
+
 {% set threadLabelIds = [] %}
 {# The same, without the system labels — what the Move to picker leaves out.
    Built as a list here rather than filtered in place: `|filter|map` on a
    collection is an iterator with its original keys, and that reaches the
    Stimulus value as a JSON object instead of the array it declares. #}
 {% set threadOwnLabelIds = [] %}
-{% for label in thread.labels %}
+{% for label in subject.labels %}
     {% set threadLabelIds = threadLabelIds|merge([label.id]) %}
     {% if label.role is null %}
         {% set threadOwnLabelIds = threadOwnLabelIds|merge([label.id]) %}
@@ -34,21 +42,26 @@ self-contained: no {% extends %}, no block dependencies.
    min-height on the bar, because the bar's border counts toward its own
    height and the list's row carries none. #}
 <div class="px-3 py-1 border-b border-line flex-shrink-0">
-<div class="flex items-center gap-1 min-h-[var(--pane-header-h)]">
+{# Wraps because words on the buttons (#459) can be wider than the pane. No
+   subject in this row: it is the heading right below, and the buttons need the
+   room. #}
+<div class="flex flex-wrap items-center gap-1 min-h-[var(--pane-header-h)]">
     <button
         type="button"
         data-action="click->mail--mail-pane#close"
         aria-label="{{ 'message.back'|trans }}"
-        class="flex items-center justify-center w-8 h-8 rounded-full text-ink-muted hover:text-ink hover:bg-hover transition-colors"
+        title="{{ 'message.back'|trans }}"
+        class="action-btn flex items-center justify-center h-8 rounded-lg text-ink-muted hover:text-ink hover:bg-hover transition-colors"
     >
         <i class="fa-solid fa-arrow-left text-sm" aria-hidden="true"></i>
+        <span class="action-btn-label">{{ 'message.back'|trans }}</span>
     </button>
 
     <div
-        class="flex items-center gap-1"
+        class="flex flex-wrap items-center gap-1"
         data-controller="mail--message-actions"
-        data-mail--message-actions-entity-id-value="{{ thread.id }}"
-        data-mail--message-actions-entity-type-value="thread"
+        data-mail--message-actions-entity-id-value="{{ subjectId }}"
+        data-mail--message-actions-entity-type-value="{{ subjectType }}"
     >
         {# Archive and Delete are hidden where they would do nothing.
            Trashing something already in the trash adds a label it already
@@ -56,7 +69,7 @@ self-contained: no {% extends %}, no block dependencies.
            mail appeared to be deleted twice and was still there both times. And
            archiving out of the bin is not a thing anyone means. See
            App\Twig\MailPlacementExtension. #}
-        {% set placement = mail_placement(thread) %}
+        {% set placement = mail_placement(subject) %}
 
         {% if placement == 'normal' %}
             {{ tbtn('click->mail--message-actions#archive', 'fa-solid fa-box-archive', 'toolbar.actions.archive'|trans) }}
@@ -64,7 +77,7 @@ self-contained: no {% extends %}, no block dependencies.
         {% endif %}
 
         {# The bin's own two, as its row offers them: the way back, and the
-           way out for good for somebody who switched that on (Settings → Mail
+           way out for good for somebody who switched that on (Settings → Inbox
            → Disposal). The pane had neither, so mail opened from Trash could
            only be taken out of it from the list — and a thrown-away draft,
            which opens here and nowhere else, could not be at all. On the bin's
@@ -80,10 +93,11 @@ self-contained: no {% extends %}, no block dependencies.
                         data-mail--message-actions-purge-confirm-param="{{ 'discarded.actions.purge_confirm'|trans }}"
                         aria-label="{{ 'discarded.actions.purge'|trans }}"
                         title="{{ 'discarded.actions.purge'|trans }}"
-                        class="flex items-center justify-center w-8 h-8 rounded-full
+                        class="action-btn flex items-center justify-center h-8 rounded-lg
                                text-ink-muted hover:text-danger hover:bg-danger-soft
                                transition-colors duration-100 cursor-pointer">
                     <i class="fa-solid fa-fire text-[15px]" aria-hidden="true"></i>
+                    <span class="action-btn-label">{{ 'discarded.actions.purge'|trans }}</span>
                 </button>
             {% endif %}
         {% endif %}
@@ -92,11 +106,35 @@ self-contained: no {% extends %}, no block dependencies.
            destination. Offered from the archive too — spam that was archived
            by mistake is still spam — and not where the mail is already thrown
            away. A controller of its own inside this one: see _spam_menu. #}
-        {% if placement not in ['trash', 'spam'] %}
+        {# The spam menu reports a conversation; one email goes to Spam by
+           Move to (#615). #}
+        {% if placement not in ['trash', 'spam'] and email is null %}
             {% include '_partials/_spam_menu.html.twig' with { threadId: thread.id, variant: 'toolbar' } only %}
         {% endif %}
 
         {{ tbtn('click->mail--message-actions#markUnread', 'fa-regular fa-envelope', 'toolbar.actions.mark_unread'|trans) }}
+
+        {# Pin (#654), where the row offers it: not for mail in the bin or
+           spam, whose pins those places take off. A toggle that says which
+           way it is set, with both labels on it so the controller can swap
+           them without a round trip. `p` presses it — see ui--shortcuts. #}
+        {% if placement in ['normal', 'archive'] %}
+            {% set pinned = email ? email_pinned(email) : conversation_pinned(thread) %}
+            <button type="button"
+                    data-action="click->mail--message-actions#pin"
+                    data-mail--message-actions-target="pin"
+                    data-pin-label="{{ 'toolbar.actions.pin'|trans }}"
+                    data-unpin-label="{{ 'toolbar.actions.unpin'|trans }}"
+                    aria-pressed="{{ pinned ? 'true' : 'false' }}"
+                    aria-label="{{ pinned ? 'toolbar.actions.unpin'|trans : 'toolbar.actions.pin'|trans }}"
+                    title="{{ pinned ? 'toolbar.actions.unpin'|trans : 'toolbar.actions.pin'|trans }}"
+                    class="action-btn flex items-center justify-center h-8 rounded-lg
+                           text-ink-muted hover:text-ink hover:bg-hover
+                           transition-colors duration-100 cursor-pointer">
+                <i class="fa-solid fa-thumbtack text-[15px] {{ pinned ? 'text-accent' : 'rotate-45 pin-outline' }}" aria-hidden="true"></i>
+                <span class="action-btn-label">{{ pinned ? 'toolbar.actions.unpin'|trans : 'toolbar.actions.pin'|trans }}</span>
+            </button>
+        {% endif %}
 
         {# Snooze, which every row offered and the conversation itself did not:
            deciding "not now" is something done after reading a mail at least
@@ -114,16 +152,17 @@ self-contained: no {% extends %}, no block dependencies.
                         data-shortcut="snooze"
                         aria-label="{{ 'toolbar.actions.snooze'|trans }}"
                         title="{{ 'toolbar.actions.snooze'|trans }}"
-                        class="flex items-center justify-center w-8 h-8 rounded-full
+                        class="action-btn flex items-center justify-center h-8 rounded-lg
                                text-ink-muted hover:text-ink hover:bg-hover
                                transition-colors duration-100 cursor-pointer">
                     <i class="fa-solid fa-clock text-[15px]" aria-hidden="true"></i>
+                    <span class="action-btn-label">{{ 'toolbar.actions.snooze'|trans }}</span>
                 </button>
 
                 {% include '_partials/_snooze_menu.html.twig' with {
                     controller: 'mail--message-actions',
                     method:     'snooze',
-                    snoozed:    thread.isSnoozed,
+                    snoozed:    email ? ((email.snoozedUntil is not null and email.snoozedUntil > date()) or thread.isSnoozed) : thread.isSnoozed,
                     align:      'left',
                 } only %}
             </div>
@@ -135,8 +174,8 @@ self-contained: no {% extends %}, no block dependencies.
        (LabelKinds). #}
     {% include '_partials/_label_menu.html.twig' with {
         labels:       tag_labels(sidebarCounts.flattenedUserLabels(), thread.account),
-        targetType:   'thread',
-        targetId:     thread.id,
+        targetType:   subjectType,
+        targetId:     subjectId,
         activeLabels: threadLabelIds,
     } only %}
 
@@ -148,28 +187,36 @@ self-contained: no {% extends %}, no block dependencies.
        from here. #}
     {% include '_partials/_move_menu.html.twig' with {
         labels:   move_labels(sidebarCounts.flattenedUserLabels(), thread.account),
-        targetId: thread.id,
+        targetId: subjectId,
+        targetType: subjectType,
         carried:  threadOwnLabelIds,
-        placement: mail_placement(thread),
+        placement: mail_placement(subject),
     } only %}
 
-    <span class="ml-2 text-sm text-ink-faint truncate min-w-0">
-        {{ thread.subject ?: ('thread.no_subject'|trans) }}
-    </span>
+    {# The pane's menu (#755), at the far end. Whichever pane this
+       conversation is open in — the message pane, or the list's when the
+       workspace has no message pane — the menu finds it by the nearest
+       [data-layout-pane]. #}
+    <span class="ml-auto flex">{% include '_partials/_pane_controls.html.twig' only %}</span>
 </div>
 </div>{# /toolbar #}
 
 {# ── Conversation ────────────────────────────────────────────────────────── #}
+{# When opening marks it read is the reader's (#901): at once, after
+   User::$markReadAfter seconds, or never, which the controller is told as a
+   negative delay. The controller stays on the element either way — it is the
+   conversation's scroller, and other code finds it by that name. #}
+{% set markReadAfter = app.user ? app.user.markReadAfter : 0 %}
 <div class="flex-1 overflow-y-auto"
      data-controller="mail--thread-read"
-     data-mail--thread-read-mark-url-value="{{ path('app_status_mark_read', {'type': 'thread', 'id': thread.id}) }}"
-     data-mail--thread-read-id-value="{{ thread.id }}"
-     data-mail--thread-read-delay-value="0"
+     data-mail--thread-read-mark-url-value="{{ path('app_status_mark_read', {'type': subjectType, 'id': subjectId}) }}"
+     data-mail--thread-read-id-value="{{ subjectId }}"
+     data-mail--thread-read-delay-value="{{ markReadAfter is null ? -1 : markReadAfter * 1000 }}"
      {# Whether this conversation still counted towards a badge when the page
         was rendered, so the controller knows whether reading it moved a
         number. Re-opening mail you have already read must not fire a counts
         request per click. #}
-     data-mail--thread-read-was-unread-value="{{ thread.unreadCount > 0 ? 'true' : 'false' }}"
+     data-mail--thread-read-was-unread-value="{{ (email ? email.seenAt is null : thread.unreadCount > 0) ? 'true' : 'false' }}"
 >
     {# The summary controller lives HERE rather than on its own card, because
        its card is the one part of the feature that does not exist yet on a
@@ -180,11 +227,18 @@ self-contained: no {% extends %}, no block dependencies.
        _thread_summary, which stamps the attributes and owns the vocabulary. #}
     <div class="w-full px-4 md:px-6 py-5"{{ thread_summary.root(thread) }}>
 
-        <div class="flex items-baseline gap-3 mb-6">
+        {# Wraps (#886): the subject asks for 20rem and grows into whatever is
+           left. Where the pane cannot give it 20rem beside the count and the
+           Summarise pill, those two move to a line of their own and the
+           subject takes the full width. Without the wrap a phone squeezed it
+           into a column a few letters wide, broken inside words. The pane's
+           width decides this, not the screen's, since a workspace can make
+           the reading pane narrow on a desktop too. #}
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 mb-6">
             {# data-thread-subject: mail--encrypted-message puts a subject it
                decrypted here when the outside only said "..." (RFC 9788). #}
-            <h1 class="text-xl font-semibold text-ink min-w-0 break-words" data-thread-subject>
-                {{ thread.subject ?: ('thread.no_subject'|trans) }}
+            <h1 class="text-xl font-semibold text-ink min-w-0 flex-[1_1_20rem] break-words" data-thread-subject>
+                {{ subject.subject ?: ('thread.no_subject'|trans) }}
             </h1>
             {# The messages shown, not thread.messageCount: a conversation
                partly in the bin shows one side of itself (see below). #}
@@ -198,6 +252,19 @@ self-contained: no {% extends %}, no block dependencies.
                "Summary" claims a summary exists. #}
             {{ thread_summary.trigger(thread, summary|default(null)) }}
         </div>
+
+        {# One email of a longer conversation (#615): the way to the rest of
+           it, for the times the email needs what it answers. Opened in the
+           pane like a row, or as a page where there is no pane. #}
+        {% if email and thread.messageCount > 1 %}
+            <a href="{{ path('app_mail_thread', { id: thread.id }) }}"
+               data-action="click->mail--mail-pane#open"
+               data-show-conversation
+               class="inline-flex items-center gap-1.5 -mt-4 mb-5 text-xs text-ink-muted hover:text-accent transition-colors">
+                <i class="fa-solid fa-comments text-[11px]" aria-hidden="true"></i>
+                {{ 'thread.show_conversation'|trans({ '%count%': thread.messageCount }) }}
+            </a>
+        {% endif %}
 
         {# What plMail read out of this conversation, before the conversation. #}
         {% include 'mail/_insight_strip.html.twig' with { insights: insights|default([]) } only %}
@@ -240,11 +307,20 @@ self-contained: no {% extends %}, no block dependencies.
            else (MailController::side()). So the messages here are all deleted
            or none of them is, and none needs marking as such. #}
         <div id="thread_messages_{{ thread.id }}" class="thread-messages" data-enter-stagger>
-            {% for message in messages %}
-                {% include 'mail/_thread_message.html.twig' with {
-                    message:  message,
-                    expanded: loop.last or message.seenAt is null,
-                } only %}
+            {# A long conversation folds its middle into one card (#896):
+               see ConversationFold for what stays out of the fold. #}
+            {% for segment in conversation_fold(messages) %}
+                {% if segment.fold %}
+                    {% include 'mail/_conversation_fold.html.twig' with {
+                        messages: segment.messages,
+                        account:  thread.account,
+                    } only %}
+                {% else %}
+                    {% include 'mail/_thread_message.html.twig' with {
+                        message:  segment.message,
+                        expanded: segment.message is same as(messages|last) or segment.message.seenAt is null,
+                    } only %}
+                {% endif %}
             {% endfor %}
         </div>
 

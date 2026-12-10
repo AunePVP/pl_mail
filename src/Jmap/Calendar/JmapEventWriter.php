@@ -5,17 +5,19 @@ declare(strict_types=1);
 namespace App\Jmap\Calendar;
 
 use App\Domain\Enum\Calendar\EventStatus;
+use App\Domain\Helper\EventColor;
 use App\Entity\Calendar\Calendar;
 use App\Entity\Calendar\CalendarEvent;
 use App\Entity\User\User;
 use App\Jmap\Protocol\Exception\MethodException;
-use App\Repository\Calendar\CalendarRepository;
+use App\Repository\Calendar\Calendar\CalendarRepository;
 use App\Service\Calendar\CalendarEventWriter;
 use App\Service\Calendar\CalendarTimeResolver;
 use DateInterval;
 use DateTimeImmutable;
 use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
+use App\Jmap\Account\Owner;
 
 /**
  * Turns a JMAP CalendarEvent/set object into a written event.
@@ -85,6 +87,7 @@ final class JmapEventWriter
         'status',
         'recurrenceRules',
         'recurrenceOverrides',
+        'color',
     ];
 
     public function __construct(
@@ -98,11 +101,11 @@ final class JmapEventWriter
     /**
      * @param array<string,mixed> $create the JMAP CalendarEvent being created
      */
-    public function create(User $user, array $create): CalendarEvent
+    public function create(User $user, array $create, ?Owner $owner = null): CalendarEvent
     {
         $this->assertVocabulary($create);
 
-        $calendar = $this->calendar($user, $create['calendarId'] ?? null);
+        $calendar = $this->calendar($user, $create['calendarId'] ?? null, $owner);
         $event = new CalendarEvent();
 
         $uid = $create['uid'] ?? null;
@@ -142,7 +145,7 @@ final class JmapEventWriter
         }
 
         $calendar = true === array_key_exists('calendarId', $patch)
-            ? $this->calendar($user, $patch['calendarId'])
+            ? $this->calendar($user, $patch['calendarId'], null)
             : $this->assertWritable($event->calendar);
 
         $this->apply($event, $calendar, $user, $patch, $this->stored($event));
@@ -226,6 +229,10 @@ final class JmapEventWriter
             description:    $this->stringOrNull($values['description'] ?? null, 'description'),
             status:         $this->status($values['status'] ?? null),
             recurrenceRule: $this->recurrenceRule($values['recurrenceRules'] ?? null),
+            // From the patch only, never from $values: an update that does not
+            // name `color` has no opinion about it, and the writer keeps the
+            // stored one — including a value this server cannot draw.
+            color:          true === array_key_exists('color', $patch) ? $this->color($patch['color']) : null,
         );
 
         // After write(), which rebuilds the canonical object and carries the
@@ -276,7 +283,7 @@ final class JmapEventWriter
      * forbidden: the two are distinguishable, and only one of them tells a
      * stranger that the id exists.
      */
-    private function calendar(User $user, mixed $calendarId): Calendar
+    private function calendar(User $user, mixed $calendarId, ?Owner $owner): Calendar
     {
         if (false === is_string($calendarId) && false === is_int($calendarId)) {
             throw new MethodException('invalidProperties', 'A "calendarId" is required.', ['properties' => ['calendarId']]);
@@ -292,6 +299,20 @@ final class JmapEventWriter
 
         if (null === $calendar) {
             throw new MethodException('notFound', sprintf('No calendar "%s".', $id));
+        }
+
+        // A create is answered in the account it was asked in, so the event it
+        // makes has to be there: an event is in the account of its calendar.
+        // An update may move one to another account's calendar (no owner is
+        // passed for it): it then leaves this account, which Owner-split
+        // /changes report as destroyed here and updated there — the move a
+        // user makes in a calendar app, not one worth a create and a destroy.
+        if (null !== $owner && false === $owner->owns($calendar)) {
+            throw new MethodException(
+                'invalidProperties',
+                sprintf('Calendar "%s" is in another account.', $id),
+                ['properties' => ['calendarId']],
+            );
         }
 
         return $this->assertWritable($calendar);
@@ -501,6 +522,27 @@ final class JmapEventWriter
         }
 
         return $patches;
+    }
+
+    /**
+     * A `color` as the writer takes it: null on the wire clears it.
+     *
+     * Refused unless it is a colour EventColor can draw. RFC 8984 allows any
+     * CSS name or "#rrggbb", and every one of those passes; what fails is a
+     * value nothing would ever draw, which a client is better told about than
+     * left to wonder why its event stayed blue.
+     */
+    private function color(mixed $value): string
+    {
+        if (null === $value) {
+            return CalendarEventWriter::NO_COLOR;
+        }
+
+        if (false === is_string($value) || null === EventColor::hexOf($value)) {
+            throw new MethodException('invalidProperties', '"color" must be a CSS color name, "#rrggbb", or null.', ['properties' => ['color']]);
+        }
+
+        return trim($value);
     }
 
     private function bool(mixed $value, string $property): bool
