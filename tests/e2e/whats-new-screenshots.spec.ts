@@ -117,16 +117,6 @@ test.describe("What's new screenshots", () => {
 
         await capture(page, "html-signature", signature);
     });
-
-    test("tab-unread-counts", async ({ page }) => {
-        await page.goto("/mail/inbox");
-        await expect(page.locator("#message-list li").first()).toBeVisible();
-        await capture(page, "tab-unread-counts", page.locator(".main-pane").first());
-    });
-
-    test("permanent-delete", async ({ page }) => {
-        await capture(page, "permanent-delete", await card(page, "disposal", "Disposal"));
-    });
 });
 
 /**
@@ -1001,5 +991,286 @@ test.describe("What's new screenshots, v0.4.4", () => {
         });
 
         await capture(page, "event-colours", page.locator('[data-controller~="calendar--time-grid"]').first(), 520);
+    });
+});
+
+/**
+ * The sidebar's width as stored for the user (#699), posted the way the
+ * handle posts it. Put back to the default after the picture, so the demo
+ * user's other pictures keep the sidebar they were taken with.
+ */
+async function sidebarWidth(page: Page, width: number): Promise<void> {
+    const token = await page.locator("[data-ui--sidebar-split-token-value]").first()
+        .getAttribute("data-ui--sidebar-split-token-value");
+    const response = await page.request.post("/mail/sidebar/state", {
+        form: { width: String(width), _token: token ?? "" },
+        headers: { "X-Requested-With": "fetch" },
+    });
+    expect(response.ok()).toBe(true);
+}
+
+/** One of the two switches on Settings → Labels → Labels in the sidebar. */
+async function labelView(page: Page, key: "by_account", on: boolean): Promise<void> {
+    await page.goto("/settings/labels");
+    const row = page.locator(`[data-label-view="${key}"]`);
+    const saved = page.waitForResponse((r) => r.url().includes("/labels") && "POST" === r.request().method());
+    await row.getByText(on ? "On" : "Off", { exact: true }).click();
+    await saved;
+}
+
+test.describe("What's new screenshots, v0.4.5", () => {
+    test.skip(undefined === process.env.E2E_SCREENSHOTS, 'Demo mailbox required — run "npm run test:e2e:screenshots".');
+
+    test.use({ storageState: { cookies: [], origins: [] } });
+
+    test.beforeAll(() => {
+        seedUser({ email: TEST_DEMO.email, password: TEST_DEMO.password });
+        consoleCommand(`app:test:seed-demo --email=${TEST_DEMO.email}`);
+    });
+
+    test.beforeEach(async ({ page }) => {
+        await login(page, TEST_DEMO.email, TEST_DEMO.password);
+    });
+
+    /**
+     * The sidebar halfway through a drag to the right (#699): the handle
+     * held, the sidebar wider than its old fixed 224 pixels and the list
+     * moved over for it. The top left of the window, where the names are.
+     */
+    test("sidebar-width", async ({ page }) => {
+        await page.goto("/mail/inbox");
+        await expect(page.locator("#message-list li").first()).toBeVisible();
+
+        try {
+            const grip = (await page.locator("[data-sidebar-handle]").boundingBox())!;
+            await page.mouse.move(grip.x + grip.width / 2, grip.y + 160);
+            await page.mouse.down();
+            await page.mouse.move(grip.x + grip.width / 2 + 96, grip.y + 160, { steps: 8 });
+            const saved = page.waitForResponse((r) => r.url().includes("/mail/sidebar/state"));
+            await page.mouse.up();
+            await saved;
+
+            // The pointer back on the grip, after the drag: the grip lit and
+            // the handle's tooltip saying what it does, which is the feature
+            // as somebody first meets it. From the top of the window down to
+            // the grip.
+            const pill = (await page.locator("[data-sidebar-handle] .split-grip").boundingBox())!;
+            await page.mouse.move(pill.x + pill.width / 2, pill.y + pill.height / 2);
+            await page.waitForTimeout(800);
+
+            const bottom = Math.round(pill.y + pill.height + 24);
+            await page.screenshot({ path: `${OUT}/sidebar-width.png`, clip: { x: 0, y: 0, width: 640, height: bottom } });
+        } finally {
+            await sidebarWidth(page, 224);
+        }
+    });
+
+    /**
+     * The demo account open in the sidebar with its labels under it (#690),
+     * switched on through the settings card and off again afterwards. The
+     * demo's three labels are made on its account, so all of them move there.
+     */
+    test("labels-by-account", async ({ page }) => {
+        await labelView(page, "by_account", true);
+
+        try {
+            await page.goto("/mail/inbox");
+            const toggle = page.locator("#sidebar [data-settings--account-expand-target=toggle]").first();
+            if ("false" === (await toggle.getAttribute("aria-expanded"))) {
+                await toggle.click();
+            }
+            await expect(page.locator("#sidebar [data-account-label-new]").first()).toBeVisible();
+
+            const account = page.locator("#sidebar [data-account-label-new]").first();
+            const top = (await toggle.boundingBox())!;
+            const bottom = (await account.boundingBox())!;
+            const sidebar = (await page.locator(".sidebar-pane").boundingBox())!;
+
+            await page.mouse.move(700, 400);
+            await page.waitForLoadState("networkidle");
+            await page.waitForTimeout(400);
+            await page.screenshot({
+                path: `${OUT}/labels-by-account.png`,
+                clip: { x: sidebar.x, y: top.y - 12, width: sidebar.width, height: bottom.y + bottom.height + 12 - (top.y - 12) },
+            });
+        } finally {
+            await labelView(page, "by_account", false);
+        }
+    });
+
+    /** Compose defaults with the account opened and two Bcc addresses on it (#692). */
+    test("always-bcc", async ({ page }) => {
+        await page.goto("/settings/compose");
+
+        const account = page.locator("[data-compose-defaults-account]").first();
+        if (null === (await account.getAttribute("open"))) {
+            await account.locator("summary").first().click();
+        }
+
+        const field = account.locator("form[action$='/compose-defaults/bcc'] .ts-wrapper");
+
+        for (const address of ["archive@ramanjoinery.example", "office@ramanjoinery.example"]) {
+            if (0 === (await field.locator(".item").filter({ hasText: address }).count())) {
+                const saved = page.waitForResponse((r) => r.url().endsWith("/bcc") && "POST" === r.request().method());
+                await field.locator("input").fill(address);
+                await field.locator("input").press("Enter");
+                await saved;
+            }
+        }
+        await field.locator("input").blur();
+
+        const card = page.locator("section", { has: page.locator("[data-compose-defaults-account]") }).first();
+        await capture(page, "always-bcc", card, 520);
+    });
+
+    /**
+     * Admin → Backfills with its newest repair chosen (#726): the list by
+     * month, and what the chosen one does. As the administrator demo user.
+     */
+    test("admin-backfills", async ({ page }) => {
+        seedUser({ email: TEST_DEMO_ADMIN.email, password: TEST_DEMO_ADMIN.password, admin: true });
+        await page.context().clearCookies();
+        await login(page, TEST_DEMO_ADMIN.email, TEST_DEMO_ADMIN.password);
+        await page.setViewportSize({ width: 1400, height: 900 });
+        await page.goto("/admin?section=backfills");
+
+        const frame = page.locator("turbo-frame#admin-backfills");
+        await expect(frame.locator("nav a, nav button").first()).toBeVisible();
+
+        await capture(page, "admin-backfills", frame.locator("section").first(), 560);
+    });
+});
+
+test.describe("What's new screenshots, v0.4.5 encryption", () => {
+    test.skip(undefined === process.env.E2E_SCREENSHOTS, 'Demo mailbox required — run "npm run test:e2e:screenshots".');
+
+    test.use({ storageState: { cookies: [], origins: [] } });
+
+    /**
+     * The lock's panel in the compose window (#703): On / Off / Auto for the
+     * one recipient with a key, one's own address, as the encryption picture
+     * is taken. A person of their own, for the keyring.
+     */
+    test("encrypt-per-recipient", async ({ page }) => {
+        const email = `e2e-demo-crypto-${Date.now()}@plmail.test`;
+        const password = "a-password-for-the-picture";
+
+        seedUser({ email, password, stretched: true });
+        consoleCommand(`app:test:seed-demo --email=${email}`);
+
+        await login(page, email, password);
+        await page.goto("/settings/encryption");
+        await expect(page.getByText("Set up, and unlocked in this browser.")).toBeVisible({ timeout: 20000 });
+
+        const dock = await composeTo(
+            page,
+            ["you@example.com"],
+            "Invoices for the Brunnengasse workshop",
+            "Copies for my other account, so I can read them on the go.",
+        );
+        await expect(dock.locator("[data-testid=compose-encrypted]")).toBeVisible({ timeout: 15000 });
+
+        await dock.locator('button[aria-label="More options"]').click();
+        await dock.locator("[data-testid=compose-encrypt-toggle]").click();
+        const panel = dock.locator("[data-testid=compose-encrypt-policy]");
+        await expect(panel).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        await page.waitForTimeout(400);
+
+        // The panel opens over the window's right edge: the picture is the
+        // window and the panel together.
+        const [w, p] = [(await dock.locator(".compose-window").boundingBox())!, (await panel.boundingBox())!];
+        const right = Math.max(w.x + w.width, p.x + p.width) + 8;
+        await page.screenshot({
+            path: `${OUT}/encrypt-per-recipient.png`,
+            clip: { x: w.x, y: w.y, width: right - w.x, height: w.height },
+        });
+    });
+});
+
+/**
+ * plMail's stars on GitHub, as [day, stars so far], one pair per day that
+ * added any: GitHub's stargazer list with timestamps, read when v0.4.5 was
+ * released (24 Nov 2026). Written in here rather than fetched, so retaking
+ * the picture gives the same picture and needs no network.
+ */
+const STARS: Array<[string, number]> = [
+    ["2026-07-05", 1], ["2026-07-13", 2], ["2026-08-21", 3], ["2026-10-05", 4], ["2026-10-08", 5],
+    ["2026-10-09", 155], ["2026-10-10", 220], ["2026-10-11", 256], ["2026-10-12", 277],
+    ["2026-10-13", 286], ["2026-10-14", 301], ["2026-10-15", 306], ["2026-10-16", 327],
+    ["2026-10-17", 332], ["2026-10-18", 343], ["2026-10-19", 366], ["2026-10-20", 386],
+    ["2026-10-21", 399], ["2026-10-22", 409], ["2026-10-23", 417], ["2026-10-24", 420],
+    ["2026-10-25", 424], ["2026-10-26", 431], ["2026-10-27", 434], ["2026-10-28", 443],
+    ["2026-10-29", 460], ["2026-10-30", 470], ["2026-10-31", 511], ["2026-11-01", 527],
+    ["2026-11-02", 537], ["2026-11-03", 546], ["2026-11-04", 552], ["2026-11-05", 555],
+    ["2026-11-06", 556], ["2026-11-07", 559], ["2026-11-08", 561], ["2026-11-09", 564],
+    ["2026-11-10", 565], ["2026-11-11", 568], ["2026-11-12", 573], ["2026-11-13", 601],
+    ["2026-11-14", 627], ["2026-11-15", 641], ["2026-11-16", 653], ["2026-11-17", 667],
+    ["2026-11-18", 676], ["2026-11-19", 681], ["2026-11-20", 682], ["2026-11-21", 684],
+    ["2026-11-22", 685], ["2026-11-23", 689], ["2026-11-24", 690],
+];
+
+/**
+ * The thank-you's picture (v0.4.5): stars over time, drawn as SVG in an
+ * empty page. Not of a feature, so not of the app: a chart in the app's
+ * colours, as tall as the highlight's box gets beside the three paragraphs.
+ * Labels only where they say something at 220 pixels: the day 150 came in
+ * at once, and the total.
+ */
+function starsChart(): string {
+    const [W, H, L, R, T, B] = [400, 456, 20, 24, 70, 48];
+    const start = Date.UTC(2026, 6, 2);
+    const end = Date.UTC(2026, 10, 24);
+    const day = 86_400_000;
+    const top = 720;
+    const x = (t: number): number => L + ((W - L - R) * (t - start)) / (end - start);
+    const y = (v: number): number => T + (H - T - B) * (1 - v / top);
+    const at = (d: string): number => Date.parse(`${d}T00:00:00Z`);
+
+    const byDay = new Map(STARS.map(([d, v]) => [at(d), v]));
+    const points: string[] = [];
+    let stars = 0;
+    for (let t = start; t <= end; t += day) {
+        stars = byDay.get(t) ?? stars;
+        points.push(`${x(t).toFixed(1)},${y(stars).toFixed(1)}`);
+    }
+
+    const line = `M${points.join(" L")}`;
+    const area = `${line} L${x(end).toFixed(1)},${y(0)} L${x(start)},${y(0)} Z`;
+    const total = STARS[STARS.length - 1][1];
+    const [jumpDay, jump] = [at("2026-10-09"), byDay.get(at("2026-10-09"))!];
+    const grid = [0, 200, 400, 600].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="g"/>`).join("");
+    const months = ["Jul", "Aug", "Sep", "Oct", "Nov"].map((name, i) => {
+        const first = 0 === i;
+        const left = first ? x(start) + 4 : x(Date.UTC(2026, 6 + i, 1));
+
+        return `<text x="${left}" y="${H - 16}" class="ax" text-anchor="${first ? "start" : "middle"}">${name}</text>`;
+    }).join("");
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<style>.g{stroke:#e4ddd2;stroke-width:1.5}.ax{font:500 17px -apple-system,Inter,sans-serif;fill:#8a8072}
+.t{font:700 24px -apple-system,Inter,sans-serif;fill:#2b2620}.n{font:600 19px -apple-system,Inter,sans-serif;fill:#5c5347}
+.v{font:700 26px -apple-system,Inter,sans-serif;fill:#2b2620}</style>
+<rect width="${W}" height="${H}" fill="#f7f3ed"/>
+<text x="${L}" y="40" class="t">Stars on GitHub</text>
+${grid}${months}
+<path d="${area}" fill="#7d6b4f" fill-opacity=".12"/>
+<path d="${line}" fill="none" stroke="#7d6b4f" stroke-width="3.5" stroke-linejoin="round"/>
+<circle cx="${x(jumpDay)}" cy="${y(jump)}" r="6" fill="#7d6b4f" stroke="#f7f3ed" stroke-width="3"/>
+<text x="${x(jumpDay) - 12}" y="${y(jump) - 18}" class="n" text-anchor="end">150 in</text>
+<text x="${x(jumpDay) - 12}" y="${y(jump) + 4}" class="n" text-anchor="end">one day</text>
+<circle cx="${x(end)}" cy="${y(total)}" r="6" fill="#7d6b4f" stroke="#f7f3ed" stroke-width="3"/>
+<text x="${x(end) - 12}" y="${y(total) - 14}" class="v" text-anchor="end">${total}</text>
+</svg>`;
+}
+
+test.describe("What's new screenshots, thank you", () => {
+    test.skip(undefined === process.env.E2E_SCREENSHOTS, 'Demo mailbox required — run "npm run test:e2e:screenshots".');
+
+    test.use({ deviceScaleFactor: 2 });
+
+    test("thank-you", async ({ page }) => {
+        await page.setContent(`<body style="margin:0">${starsChart()}</body>`);
+        await page.locator("svg").screenshot({ path: `${OUT}/thank-you.png` });
     });
 });
