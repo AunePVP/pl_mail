@@ -1047,6 +1047,41 @@ entfernt, und der Test ist wieder die Datei des Originals.
 Für neuen Fork-Code gilt die Regel ohne Ausnahme: Abfragen als benannte Methoden nach
 `src/Repository/Fork/`; rohes SQL sagt in einem Satz, warum es roh sein muss.
 
+### 32. Mailansicht: der Rahmen der Mail hat keine eigenen Scrollbalken
+
+Eine Mail, in der ein Teil ein paar Pixel breiter ist als der Leserahmen (es genügt eine Tabelle mit
+`width: 100%` und linkem Rand), flackerte: Die Ansicht wechselte rund 30-mal pro Sekunde zwischen
+zwei Umbrüchen, rechts kam und ging ein Scrollbalken, lesen ließ sich nichts. Gemeldet an einer
+Kundenservice-Mail einer Drogeriekette.
+
+Ursache: Der Rahmen (`iframe`) ist so hoch wie sein Inhalt, sein Dokument konnte aber trotzdem selbst
+scrollen. Der waagrechte Balken für die paar Pixel Überbreite nahm dem Rahmen seine Dicke an Höhe
+weg, also passte der Inhalt nicht mehr und der senkrechte Balken kam dazu. Der macht den Text
+schmaler, eine Zeile bricht mehr um, diese größere Höhe wird gemeldet, der Rahmen wächst, beide
+Balken verschwinden, der Text ist wieder eine Zeile kürzer, die um einen Balken kleinere Höhe wird
+gemeldet, der Rahmen schrumpft, die Balken kommen wieder. Die Schleife läuft, wenn der zusätzliche
+Umbruch zwischen einer und zwei Balkendicken hoch ist (15 bis 29 px, also genau eine Textzeile). Bei
+anderen Maßen blieb sie mit beiden Balken stehen und die Mail war einen Balken zu kurz. Dazu kam: Bei
+80 px Anfangshöhe hatte jede längere Mail kurz einen senkrechten Balken und wurde deshalb 15 px
+schmaler vermessen, als sie dann gezeigt wird (unten blieb Leerraum in Höhe der gesparten Zeilen).
+
+- `templates/mail/_frame_script.js`: eine Zeile, `document.documentElement.style.overflow = "hidden"`.
+  Das Dokument im Rahmen hat damit in keinem Zustand Scrollbalken; die Breite, in der die Mail
+  gesetzt wird, hängt nicht mehr von der Höhe ab, die die Seite dem Rahmen gibt.
+- `overflow-x: auto` auf `<body>` (vom Original, #747) wird dadurch nicht mehr an das Fenster des
+  Rahmens weitergereicht, sondern gilt für den Body selbst: Eine breite Tabelle scrollt weiter
+  seitlich, und ihr Balken liegt im Textfluss unter der Mail, also in der gemessenen Höhe.
+- Absichtlich im Skript und nicht im Stylesheet des Rahmens: Läuft das Skript einmal nicht (CSP),
+  meldet niemand eine Höhe, der Rahmen bleibt bei 80 px, und die Mail muss darin scrollen können.
+
+Die Tests des Originals haben das nie gesehen, weil Playwright Chromium mit `--hide-scrollbars`
+startet. `tests/e2e/fork-frame-scrollbars.spec.ts` nimmt die Option heraus (scheitert mit dem alten
+Skript: der Rahmen wechselt endlos zwischen zwei Höhen).
+
+**Datenbank:** keine Änderung.
+**Grund:** Mails mit leicht überbreiten Teilen waren nicht lesbar.
+**Kandidat fürs Original:** ja, Fehlerbehebung (dort erst Issue, nur nach Freigabe).
+
 ## Update vom Original
 
 **Stand:** Der Fork steht auf **v0.5.0** (Update am 2026-12-10 von v0.4.1 über v0.4.2, v0.4.3, v0.4.4

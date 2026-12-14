@@ -27,6 +27,33 @@
     };
     dropViewportUnits();
 
+    // FORK (FORK.md 32): this frame never scrolls as a whole.
+    //
+    // It is as tall as its content, so its own scrollbars have nothing to do
+    // — and when one appeared anyway it changed the very thing being measured.
+    // A mail with one part a few pixels wider than the frame (a table at
+    // `width: 100%` with a left margin is enough) got a horizontal scrollbar.
+    // That bar takes its thickness off the frame's height, so the content no
+    // longer fitted and a vertical bar came too, which made the text narrower,
+    // which made it wrap onto one more line. That taller height was reported,
+    // the frame grew, both bars went, the text was a line shorter again, a
+    // height one bar lower was reported, the frame shrank, the bars came
+    // back: two layouts taking turns sixty times a second, and a message
+    // nobody could read. With different numbers the same thing came to rest
+    // with both bars showing and the message a bar too short.
+    //
+    // With the root clipped, the viewport has no scrollbars in any state, so
+    // the width the content is laid out in no longer depends on the height
+    // the parent gave the frame. `overflow-x: auto` on <body> (see the frame
+    // document) stops being handed up to the viewport and applies to the body
+    // itself: a wide table still scrolls sideways, and the bar it scrolls with
+    // sits in the flow under the content, inside what measure() reads.
+    //
+    // Set here and not in the stylesheet on purpose: if this script ever does
+    // not run, nothing reports a height, the frame stays at its floor, and the
+    // message must still scroll inside it.
+    document.documentElement.style.overflow = "hidden";
+
     var lastHeight = -1;
     var lastWidth = window.innerWidth;
     var measure = function () {
