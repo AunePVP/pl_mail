@@ -345,7 +345,8 @@ eigener Turbo-Frame mit `loading="lazy"`; die Liste wartet auf keins davon.
   Vorher navigierte ein Klick den Lazy-Frame selbst (Turbo übernimmt nur den *Inhalt* des
   geladenen Frames, nicht dessen `target`), und die Seite blieb weiß bis zum Neuladen. Browsertest
   `tests/e2e/fork-search-trips.spec.ts`.
-- **Kurz gesagt** (`ForkSearchAnswer`, Schalter „Zusammenfassen“ = `AiFeature::Summary`): das
+- **Kurz gesagt** (seit Abweichung 35 nicht mehr auf der Suchseite; der Baustein bleibt)
+  (`ForkSearchAnswer`, Schalter „Zusammenfassen“ = `AiFeature::Summary`): das
   Schreib-Modell bekommt die ersten 20 Treffer (Betreff, Absender, Datum, markierter Ausschnitt –
   nie ganze Mails) und die gefundenen Termine und antwortet mit 1–3 Sätzen, bis zu drei wichtigsten
   Mails und Gruppen von Treffern zum selben Vorgang. Nur IDs aus den gegebenen Treffern werden
@@ -1142,6 +1143,33 @@ Chrome vor 121) zeigen den nativen Balken zusätzlich.
 **Datenbank:** keine Änderung.
 **Grund:** Wunsch des Nutzers; die Mail soll beim Öffnen nicht springen.
 **Kandidat fürs Original:** nein (Geschmackssache).
+### 35. Suche: KI nur über den Knopf „KI-Suche“, Lupe als Knopf
+
+Eine normale Suche (Enter oder Lupe) fragt kein Sprachmodell mehr. Bisher schrieb über jeder
+Trefferliste der Kasten „Kurz gesagt“ (Abweichung 16) von selbst eine Zusammenfassung, bei jeder
+Suche, auch wenn nur eine Mail gesucht war. Der eine Weg zu einer KI-Antwort ist jetzt der Knopf
+„KI-Suche“ im Suchfeld (Abweichung 20, öffnet den Chat).
+
+- `templates/fork/search/_insight.html.twig`: der Frame `fork-search-answer` steht nicht mehr auf
+  der Suchseite. „Termine dazu“ (ohne KI) und „Beste Treffer“ (Reranker, Abweichung 18) bleiben.
+  Route, Vorlage und Controller von „Kurz gesagt“ (`ForkSearchInsightController::answer`,
+  `_answer.html.twig`, `fork--search-answer`) gibt es weiter, die Weboberfläche ruft sie nur nicht
+  mehr auf; denselben Dienst (`ForkSearchAnswer`) liest die iPhone-App über JMAP (Abweichung 22).
+- Die Lupe links im Suchfeld ist ein Knopf (`templates/fork/search/_submit_button.html.twig`) und
+  startet dieselbe Suche wie Enter (`mail--search#_submit`). Im Original ist sie ein Bild ohne
+  Funktion.
+
+Änderung an einer Datei des Originals (markiert): `templates/_partials/_topbar.html.twig`, ein
+`include` an der Stelle des Lupen-Icons.
+
+Tests: `tests/e2e/fork-search-plain.spec.ts` (Enter und Lupe: normale Suche, keine Anfrage an
+`/mail/search/fork/answer` oder `…/chat`), `ForkSearchInsightTest` (die Seite trägt den Frame nicht
+mehr). `fork-search-answer.spec.ts` hängt den Frame für seinen Test selbst ein,
+`fork-search-refresh.spec.ts` prüft das Überstehen eines Listen-Refreshs jetzt an „Beste Treffer“.
+
+**Datenbank:** keine Änderung.
+**Grund:** Wunsch des Nutzers: KI nur, wenn man sie ausdrücklich verlangt.
+**Kandidat fürs Original:** nein (betrifft nur Fork-Funktionen).
 
 ## Update vom Original
 

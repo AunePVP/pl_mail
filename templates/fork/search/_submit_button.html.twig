@@ -1,0 +1,20 @@
+{#
+    FORK (FORK.md 35): the magnifier in the search box, as a button.
+
+    Runs what is in the box as an ordinary search, exactly as Enter does
+    (mail--search#_submit: the chips and the typed text, remembered among the
+    recent searches, shown in the list's frame). Never the search chat: that is
+    the "KI-Suche" button at the other end of the box.
+
+    Where upstream's icon was (left-3, top-2.5), with room around it to press.
+    mousedown keeps the focus in the field, as upstream's clear button does, so
+    pressing it does not first close the suggestions and move the layout.
+#}
+<button type="button"
+        class="absolute left-1 top-1/2 -translate-y-1/2 z-[1] flex items-center justify-center w-8 h-7 rounded-md
+               text-gray-400 hover:text-ink hover:bg-hover cursor-pointer transition-colors"
+        data-action="mousedown->mail--search#keepFocus click->mail--search#_submit"
+        data-fork-search-submit
+        aria-label="{{ 'header.search.open'|trans }}" title="{{ 'header.search.open'|trans }}">
+    <i class="fa-solid fa-magnifying-glass text-sm" aria-hidden="true"></i>
+</button>

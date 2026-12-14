@@ -68,7 +68,8 @@ final class ForkSearchInsightTest extends WebTestCase
         parent::tearDown();
     }
 
-    public function testTheFirstPageOfASearchCarriesBothFrames(): void
+    /** FORK (FORK.md 35): a plain search asks no model; "Kurz gesagt" is not on the page. */
+    public function testTheFirstPageOfASearchCarriesTheTripsFrameAndNoAnswer(): void
     {
         $this->seedThread('Ihre Flugbuchung nach Lissabon ist bestätigt');
 
@@ -76,8 +77,7 @@ final class ForkSearchInsightTest extends WebTestCase
 
         self::assertResponseIsSuccessful();
         self::assertSelectorExists('turbo-frame#fork-search-trips[loading="lazy"]');
-        self::assertSelectorExists('turbo-frame#fork-search-answer[loading="lazy"]');
-        // Lazy: rendering the page asked the model nothing.
+        self::assertSelectorNotExists('turbo-frame#fork-search-answer');
         self::assertSame(0, $this->asked);
     }
 

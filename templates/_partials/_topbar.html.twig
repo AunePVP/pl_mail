@@ -195,7 +195,9 @@
         {% endif %}
     >
         <div class="relative">
-            <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-gray-400 text-sm pointer-events-none" aria-hidden="true"></i>
+            {# FORK (FORK.md 35): the magnifier is a button that runs the search, as
+               Enter does. Upstream draws it as an icon nothing happens on. #}
+            {% include 'fork/search/_submit_button.html.twig' %}
             {# The finished operators of the query as chips (#783); the input
                starts after them. mail--search fills it. #}
             <div class="search-chips" data-mail--search-target="chips"></div>
