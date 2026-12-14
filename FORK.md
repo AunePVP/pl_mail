@@ -1047,6 +1047,102 @@ entfernt, und der Test ist wieder die Datei des Originals.
 Für neuen Fork-Code gilt die Regel ohne Ausnahme: Abfragen als benannte Methoden nach
 `src/Repository/Fork/`; rohes SQL sagt in einem Satz, warum es roh sein muss.
 
+### 32. Mailansicht: der Rahmen der Mail hat keine eigenen Scrollbalken
+
+Eine Mail, in der ein Teil ein paar Pixel breiter ist als der Leserahmen (es genügt eine Tabelle mit
+`width: 100%` und linkem Rand), flackerte: Die Ansicht wechselte rund 30-mal pro Sekunde zwischen
+zwei Umbrüchen, rechts kam und ging ein Scrollbalken, lesen ließ sich nichts. Gemeldet an einer
+Kundenservice-Mail einer Drogeriekette.
+
+Ursache: Der Rahmen (`iframe`) ist so hoch wie sein Inhalt, sein Dokument konnte aber trotzdem selbst
+scrollen. Der waagrechte Balken für die paar Pixel Überbreite nahm dem Rahmen seine Dicke an Höhe
+weg, also passte der Inhalt nicht mehr und der senkrechte Balken kam dazu. Der macht den Text
+schmaler, eine Zeile bricht mehr um, diese größere Höhe wird gemeldet, der Rahmen wächst, beide
+Balken verschwinden, der Text ist wieder eine Zeile kürzer, die um einen Balken kleinere Höhe wird
+gemeldet, der Rahmen schrumpft, die Balken kommen wieder. Die Schleife läuft, wenn der zusätzliche
+Umbruch zwischen einer und zwei Balkendicken hoch ist (15 bis 29 px, also genau eine Textzeile). Bei
+anderen Maßen blieb sie mit beiden Balken stehen und die Mail war einen Balken zu kurz. Dazu kam: Bei
+80 px Anfangshöhe hatte jede längere Mail kurz einen senkrechten Balken und wurde deshalb 15 px
+schmaler vermessen, als sie dann gezeigt wird (unten blieb Leerraum in Höhe der gesparten Zeilen).
+
+- `templates/mail/_frame_script.js`: eine Zeile, `document.documentElement.style.overflow = "hidden"`.
+  Das Dokument im Rahmen hat damit in keinem Zustand Scrollbalken; die Breite, in der die Mail
+  gesetzt wird, hängt nicht mehr von der Höhe ab, die die Seite dem Rahmen gibt.
+- `overflow-x: auto` auf `<body>` (vom Original, #747) wird dadurch nicht mehr an das Fenster des
+  Rahmens weitergereicht, sondern gilt für den Body selbst: Eine breite Tabelle scrollt weiter
+  seitlich, und ihr Balken liegt im Textfluss unter der Mail, also in der gemessenen Höhe.
+- Absichtlich im Skript und nicht im Stylesheet des Rahmens: Läuft das Skript einmal nicht (CSP),
+  meldet niemand eine Höhe, der Rahmen bleibt bei 80 px, und die Mail muss darin scrollen können.
+
+Die Tests des Originals haben das nie gesehen, weil Playwright Chromium mit `--hide-scrollbars`
+startet. `tests/e2e/fork-frame-scrollbars.spec.ts` nimmt die Option heraus (scheitert mit dem alten
+Skript: der Rahmen wechselt endlos zwischen zwei Höhen).
+
+**Datenbank:** keine Änderung.
+**Grund:** Mails mit leicht überbreiten Teilen waren nicht lesbar.
+**Kandidat fürs Original:** ja, Fehlerbehebung (dort erst Issue, nur nach Freigabe).
+
+### 33. Mailansicht: zu breite Mails werden eingepasst
+
+Newsletter sind 600 bis 700 px breit gebaut. Die Regeln, mit denen sie sich auf schmalen Bildschirmen
+anpassen (`@media`), überstehen die Säuberung des Originals nicht: Stile werden an die Elemente
+geschrieben, und eine Regel, die nur bei bestimmten Breiten gilt, lässt sich nicht an ein Element
+schreiben. In einem Lesebereich von rund 640 px standen 8 der 10 neuesten Mails eines Postfachs über
+(2 bis 62 px), darunter Mails, die immer 10 px zu breit sind (Tabelle mit `width: 100%` und Rand).
+Das Original lässt solche Mails seitlich scrollen (#747, „wie Gmail“).
+
+Jetzt verkleinert das Rahmenskript eine Mail, die breiter ist als der Rahmen, so weit, dass sie
+passt, wie Apple Mail und die iPhone-App des Forks (dort Abweichung 2):
+
+- `templates/mail/_frame_script.js`, Funktion `fit()`: misst die Breite, die die Mail verlangt,
+  legt ihren Inhalt in einen Wrapper (`div[data-plmail-fit]`, nur wenn nötig) mit genau dieser Breite
+  und setzt darauf `zoom` = Rahmenbreite / Inhaltsbreite. Der Wrapper und nicht `<body>`, weil die
+  Höhenmessung des Originals Wurzel und Body liest und jeder Browser dort bei `zoom` in anderen
+  Einheiten antwortet. Gemessen wird zweimal: Ein Teil mit `width: 100%` plus Rand ist breiter als
+  jede Breite, die man ihm gibt.
+- Nicht kleiner als die Hälfte (`FIT_FLOOR`): Darunter wird die Mail auf halbe Größe gesetzt und
+  scrollt wie bisher seitlich.
+- Neu eingepasst wird bei geänderter Rahmenbreite (`resize` und ein eigener `ResizeObserver`, der vor
+  dem des Originals läuft: Ändert die Seite die Breite des Rahmens, kommen die Observer einen Frame
+  vor dem `resize`-Ereignis), wenn ein Bild ankommt und wenn ein Zitat aufgeklappt wird; nie wegen
+  der Höhe des Rahmens.
+- Während des Messens hat der Body `overflow-x: hidden`: Sonst zählte Chromium den kurz erscheinenden
+  Balken in der gleich danach gelesenen Höhe mit, und unter der Mail blieben 15 px leer.
+
+Geprüft in Chromium, Firefox und WebKit (ältere Firefox-Versionen ohne `zoom` scrollen wie bisher
+seitlich). Test: `tests/e2e/fork-frame-scrollbars.spec.ts`.
+
+**Datenbank:** keine Änderung.
+**Grund:** Im geteilten Fenster musste man fast jeden Newsletter seitlich scrollen.
+**Kandidat fürs Original:** als Idee (dort bewusst anders entschieden; erst Issue, nur nach Freigabe).
+
+### 34. Lesebereich: Scrollbalken schwebt über der Mail
+
+Der Scrollbalken des Lesebereichs nahm sich 6 px Breite, sobald eine Mail höher war als der Bereich:
+Die Mail rückte nach links, und ihr Rahmen wurde bei jedem Öffnen ein zweites Mal gesetzt und
+vermessen. Jetzt bekommt der native Balken keinen Platz mehr (`scrollbar-width: none`, gescrollt wird
+wie bisher mit Rad, Tasten und Finger), und ein eigener Balken liegt über dem Inhalt: sichtbar,
+solange gescrollt wird, 0,8 s danach in 0,6 s ausgeblendet, und solange er zu sehen ist, mit der Maus
+ziehbar.
+
+Neue Datei `assets/controllers/fork/overlay_scrollbar_controller.js` (`fork--overlay-scrollbar`). Der
+Balken liegt in einem Halter ohne Höhe direkt vor dem scrollenden Element, nicht darin: Er scrollt
+nicht mit und kommt dem Code, der die Konversation füllt oder morpht, nie in die Quere.
+
+Änderungen an Dateien des Originals (markiert), je zwei Attribute:
+
+- `templates/mail/_thread_content.html.twig` und `templates/mail/_message_content.html.twig`:
+  `data-controller="fork--overlay-scrollbar"` am äußeren Blatt und
+  `data-fork--overlay-scrollbar-target="scroller"` am scrollenden `div`. Das `data-controller` des
+  scrollenden Elements bleibt unverändert, weil ein Test des Originals es wörtlich sucht.
+
+Test: `tests/e2e/fork-overlay-scrollbar.spec.ts`. Browser ohne `scrollbar-width` (Safari vor 18.2,
+Chrome vor 121) zeigen den nativen Balken zusätzlich.
+
+**Datenbank:** keine Änderung.
+**Grund:** Wunsch des Nutzers; die Mail soll beim Öffnen nicht springen.
+**Kandidat fürs Original:** nein (Geschmackssache).
+
 ## Update vom Original
 
 **Stand:** Der Fork steht auf **v0.5.0** (Update am 2026-12-10 von v0.4.1 über v0.4.2, v0.4.3, v0.4.4

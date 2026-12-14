@@ -27,6 +27,109 @@
     };
     dropViewportUnits();
 
+    // FORK (FORK.md 32): this frame never scrolls as a whole.
+    //
+    // It is as tall as its content, so its own scrollbars have nothing to do
+    // — and when one appeared anyway it changed the very thing being measured.
+    // A mail with one part a few pixels wider than the frame (a table at
+    // `width: 100%` with a left margin is enough) got a horizontal scrollbar.
+    // That bar takes its thickness off the frame's height, so the content no
+    // longer fitted and a vertical bar came too, which made the text narrower,
+    // which made it wrap onto one more line. That taller height was reported,
+    // the frame grew, both bars went, the text was a line shorter again, a
+    // height one bar lower was reported, the frame shrank, the bars came
+    // back: two layouts taking turns sixty times a second, and a message
+    // nobody could read. With different numbers the same thing came to rest
+    // with both bars showing and the message a bar too short.
+    //
+    // With the root clipped, the viewport has no scrollbars in any state, so
+    // the width the content is laid out in no longer depends on the height
+    // the parent gave the frame. `overflow-x: auto` on <body> (see the frame
+    // document) stops being handed up to the viewport and applies to the body
+    // itself: a wide table still scrolls sideways, and the bar it scrolls with
+    // sits in the flow under the content, inside what measure() reads.
+    //
+    // Set here and not in the stylesheet on purpose: if this script ever does
+    // not run, nothing reports a height, the frame stays at its floor, and the
+    // message must still scroll inside it.
+    document.documentElement.style.overflow = "hidden";
+
+    // FORK (FORK.md 33): a mail wider than the frame is shrunk to fit it, the
+    // way Apple Mail shows it, instead of scrolling sideways.
+    //
+    // Newsletters are built 600 to 700 pixels wide, and the rules that would
+    // make them narrower on a small screen do not survive the sanitizer (a
+    // media query cannot be written onto an element). In a reading pane of
+    // 640 pixels eight mails in ten stood a few pixels proud of it.
+    //
+    // Everything is measured before anything is zoomed, and what is zoomed is
+    // a wrapper made here rather than <body>: the heights reported below are
+    // read off the root and the body, and a zoom on either would have each
+    // browser answer in its own units. The wrapper takes the width the mail
+    // asked for, so a design's own background still reaches its own edge, and
+    // is then scaled by frame over content. A part at `width: 100%` with a
+    // margin is wider than any box it is given, which is why the content is
+    // measured a second time once the wrapper has its width.
+    //
+    // Not below half size: text that small is not read, it is scrolled to, so
+    // from there on the sheet scrolls sideways as it did before.
+    //
+    // Fitted again whenever the width to fit into or the content can have
+    // changed (the frame's width, an image arriving, a quote unfolded), and
+    // never because the frame's HEIGHT did: nothing in here reads it.
+    var FIT_FLOOR = 0.5;
+    var script = document.currentScript;
+    var sheet = null;
+    var fittedFor = -1;
+    var fit = function () {
+        var body = document.body;
+        var room = document.documentElement.clientWidth;
+        fittedFor = room;
+        if (room <= 0) { return; }
+
+        // No scrollbar while this measures. Left at `auto`, the body grew one
+        // for the moment between the old zoom going and the new one arriving,
+        // Chromium still counted it in the height read straight afterwards,
+        // and the frame kept a bar's worth of empty sheet at every change of
+        // width.
+        body.style.overflowX = "hidden";
+        if (sheet) { sheet.style.zoom = ""; sheet.style.width = ""; }
+
+        var natural = body.scrollWidth;
+        if (natural > room + 1) {
+            if (!sheet) {
+                sheet = document.createElement("div");
+                sheet.setAttribute("data-plmail-fit", "");
+                while (body.firstChild && body.firstChild !== script) { sheet.appendChild(body.firstChild); }
+                body.insertBefore(sheet, body.firstChild);
+            }
+
+            sheet.style.width = natural + "px";
+            var scale = room / body.scrollWidth;
+            if (scale < FIT_FLOOR) {
+                scale = FIT_FLOOR;
+                sheet.style.width = Math.floor(room / scale) + "px";
+            }
+            // Rounded down, so that what is left of a pixel is never one too many.
+            sheet.style.zoom = String(Math.floor(scale * 10000) / 10000);
+        }
+
+        body.style.overflowX = "";
+    };
+    fit();
+    window.addEventListener("load", fit);
+    // The width to fit into. A ResizeObserver as well as `resize`, and made
+    // before the one further down that reports heights: when the page around
+    // the frame changes its width, the observers run a frame BEFORE the resize
+    // event, and the height would be read off the old fit.
+    var refit = function () { if (document.documentElement.clientWidth !== fittedFor) { fit(); } };
+    window.addEventListener("resize", refit);
+    if (window.ResizeObserver) { new ResizeObserver(refit).observe(document.documentElement); }
+    document.addEventListener("load", function (event) { if (event.target && event.target.nodeName === "IMG") { fit(); } }, true);
+    document.addEventListener("click", function (event) {
+        if (event.target && event.target.closest && event.target.closest("[data-plmail-quote-toggle]")) { setTimeout(fit, 0); }
+    });
+
     var lastHeight = -1;
     var lastWidth = window.innerWidth;
     var measure = function () {

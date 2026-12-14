@@ -1,6 +1,7 @@
 {# mail/_message_content.html.twig #}
 {# White sheet across the pane, same as the thread view. #}
-<div class="mail-sheet flex flex-col flex-1 min-h-0">
+{# FORK (FORK.md 34): the scrollbar of the message below floats over it. #}
+<div class="mail-sheet flex flex-col flex-1 min-h-0" data-controller="fork--overlay-scrollbar">
 
 {# The list toolbar's height — see the note on the toolbar in _thread_content. #}
 <div class="px-4 py-1 border-b border-line">
@@ -22,7 +23,7 @@
 </div>
 </div>{# /toolbar #}
 
-<div class="flex-1 overflow-y-auto">
+<div class="flex-1 overflow-y-auto" data-fork--overlay-scrollbar-target="scroller">{# FORK (FORK.md 34) #}
     {# The same division the conversation view makes: the bar above holds still
        and the mail arrives. This pane is swapped in wholesale by
        mail--mail-pane#_loadMessage every time a row is opened, so the fade is

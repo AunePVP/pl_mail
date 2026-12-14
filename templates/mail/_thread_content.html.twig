@@ -31,7 +31,8 @@ self-contained: no {% extends %}, no block dependencies.
 
 {# The whole pane is a white sheet while a conversation is open (see the
    mail-sheet utility in assets/styles/app.css). #}
-<div class="mail-sheet flex flex-col flex-1 min-h-0">
+{# FORK (FORK.md 34): the scrollbar of the conversation below floats over it. #}
+<div class="mail-sheet flex flex-col flex-1 min-h-0" data-controller="fork--overlay-scrollbar">
 
 {# ── Toolbar ───────────────────────────────────────────────────────────────
    As tall as the list's toolbar, to the pixel: `--pane-header-h` of controls
@@ -209,6 +210,8 @@ self-contained: no {% extends %}, no block dependencies.
 {% set markReadAfter = app.user ? app.user.markReadAfter : 0 %}
 <div class="flex-1 overflow-y-auto"
      data-controller="mail--thread-read"
+     {# FORK (FORK.md 34) #}
+     data-fork--overlay-scrollbar-target="scroller"
      data-mail--thread-read-mark-url-value="{{ path('app_status_mark_read', {'type': subjectType, 'id': subjectId}) }}"
      data-mail--thread-read-id-value="{{ subjectId }}"
      data-mail--thread-read-delay-value="{{ markReadAfter is null ? -1 : markReadAfter * 1000 }}"
