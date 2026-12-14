@@ -3,7 +3,8 @@ import type { Locator, Page } from "@playwright/test";
 import { mailRow, seed } from "./support/config";
 
 /**
- * FORK (FORK.md 32): the reading frame has no scrollbars of its own.
+ * FORK (FORK.md 32, 33): the reading frame has no scrollbars of its own, and a
+ * mail wider than the frame is shrunk to fit it.
  *
  * The frame is sized to its content, so the only scrollbar a reader should
  * meet is the pane's. A mail with one part a little wider than the frame got a
@@ -106,14 +107,15 @@ test("a mail a little wider than the frame comes to rest", async ({ page }) => {
         </table>
     `);
 
-    await expect.poll(async () => (await frame(page).boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(CONTENT_HEIGHT);
+    // Ten pixels too wide, so it is shown a hair under full size (FORK.md 33).
+    await expect.poll(async () => (await frame(page).boundingBox())?.height ?? 0).toBeGreaterThan(CONTENT_HEIGHT * 0.95);
 
     // At rest. Before the fix this was some sixty resizes a second.
     expect(await resizes(page, 1000)).toEqual([]);
 
     // And at rest in the right place: the frame's viewport has given nothing
-    // to a scrollbar, so the boxes share their line, and the frame is the
-    // content plus at most the bar the table scrolls with.
+    // to a scrollbar, so the boxes share their line, and the frame is no
+    // taller than the content.
     const view = await viewport(page);
 
     expect(view.clientWidth).toBe(view.innerWidth);
@@ -122,7 +124,68 @@ test("a mail a little wider than the frame comes to rest", async ({ page }) => {
     expect(view.innerHeight).toBeLessThanOrEqual(CONTENT_HEIGHT + 20);
 });
 
-test("a table far wider than the frame still scrolls sideways", async ({ page }) => {
+test("a mail wider than the frame is shrunk to fit it", async ({ page }) => {
+    await openMessage(page);
+
+    // A newsletter: one table of a fixed width, here 62px more than the frame
+    // has, on a page colour of its own, and a line of text outside it.
+    const width = Math.round((await frame(page).boundingBox())?.width ?? 0);
+
+    await showBody(page, `
+        <div id="page" style="background:#eee;padding:10px 0">
+            <table id="design" style="width:${width + 62}px;border-collapse:collapse"><tr><td style="height:300px">newsletter</td></tr></table>
+        </div>
+        <p>Outside the table.</p>
+    `);
+
+    const body = frame(page).contentFrame().locator("body");
+
+    await expect(body.locator("[data-plmail-fit]")).toBeAttached();
+    expect(await resizes(page, 600)).toEqual([]);
+
+    const fitted = await body.evaluate((element) => {
+        const sheet = element.querySelector("[data-plmail-fit]") as HTMLElement;
+
+        return {
+            zoom: Number(sheet.style.zoom),
+            overflow: element.scrollWidth - element.clientWidth,
+            design: document.getElementById("design")!.getBoundingClientRect().right,
+            page: document.getElementById("page")!.getBoundingClientRect().right,
+            inner: window.innerWidth,
+        };
+    });
+
+    // Scaled by frame over content, to the edge and not past it, and the
+    // page colour goes as far as the table does.
+    expect(fitted.zoom).toBeGreaterThan(0.85);
+    expect(fitted.zoom).toBeLessThan(1);
+    expect(fitted.overflow).toBe(0);
+    expect(fitted.design).toBeLessThanOrEqual(fitted.inner + 0.5);
+    expect(fitted.design).toBeGreaterThan(fitted.inner - 2);
+    expect(fitted.page).toBeGreaterThan(fitted.inner - 2);
+
+    // The frame is as tall as the shrunk mail: nothing cut off, nothing to
+    // scroll, no scrollbar of the frame's own.
+    const view = await viewport(page);
+
+    expect(view.clientWidth).toBe(view.innerWidth);
+    expect(view.clientHeight).toBe(view.innerHeight);
+    expect(view.scrollHeight).toBe(view.innerHeight);
+});
+
+test("a mail that fits is left as it is", async ({ page }) => {
+    await openMessage(page);
+
+    await showBody(page, `<p>Just a few words.</p><table style="width:100%"><tr><td>a table as wide as the frame</td></tr></table>`);
+
+    const body = frame(page).contentFrame().locator("body");
+
+    await expect(body.locator("table")).toBeAttached();
+    await expect.poll(async () => (await frame(page).boundingBox())?.height ?? 0).toBeLessThan(400);
+    await expect(body.locator("[data-plmail-fit]")).toHaveCount(0);
+});
+
+test("a table more than twice the frame's width is halved and scrolls sideways", async ({ page }) => {
     await openMessage(page);
 
     await showBody(page, `
@@ -134,17 +197,23 @@ test("a table far wider than the frame still scrolls sideways", async ({ page })
     const body = frame(page).contentFrame().locator("body");
 
     await expect(body.locator("#far")).toBeAttached();
-    await expect.poll(async () => (await frame(page).boundingBox())?.height ?? 0).toBeGreaterThan(100);
+    await expect.poll(async () => (await frame(page).boundingBox())?.height ?? 0).toBeGreaterThan(80);
     expect(await resizes(page, 500)).toEqual([]);
 
-    // The sheet scrolls, not the frame: the far cell can be brought into view.
+    // Not smaller than half: from there the sheet scrolls, not the frame, and
+    // the far cell can be brought into view.
     const scrolled = await body.evaluate((element) => {
         element.scrollLeft = 5000;
 
-        return { left: element.scrollLeft, far: document.getElementById("far")!.getBoundingClientRect().right };
+        return {
+            zoom: Number((element.querySelector("[data-plmail-fit]") as HTMLElement).style.zoom),
+            left: element.scrollLeft,
+            far: document.getElementById("far")!.getBoundingClientRect().right,
+        };
     });
 
-    expect(scrolled.left).toBeGreaterThan(1000);
+    expect(scrolled.zoom).toBe(0.5);
+    expect(scrolled.left).toBeGreaterThan(100);
     expect(scrolled.far).toBeLessThanOrEqual((await viewport(page)).innerWidth + 1);
 
     // Nothing of the message is below the frame's edge.

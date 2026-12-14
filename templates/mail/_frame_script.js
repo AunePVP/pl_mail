@@ -54,6 +54,82 @@
     // message must still scroll inside it.
     document.documentElement.style.overflow = "hidden";
 
+    // FORK (FORK.md 33): a mail wider than the frame is shrunk to fit it, the
+    // way Apple Mail shows it, instead of scrolling sideways.
+    //
+    // Newsletters are built 600 to 700 pixels wide, and the rules that would
+    // make them narrower on a small screen do not survive the sanitizer (a
+    // media query cannot be written onto an element). In a reading pane of
+    // 640 pixels eight mails in ten stood a few pixels proud of it.
+    //
+    // Everything is measured before anything is zoomed, and what is zoomed is
+    // a wrapper made here rather than <body>: the heights reported below are
+    // read off the root and the body, and a zoom on either would have each
+    // browser answer in its own units. The wrapper takes the width the mail
+    // asked for, so a design's own background still reaches its own edge, and
+    // is then scaled by frame over content. A part at `width: 100%` with a
+    // margin is wider than any box it is given, which is why the content is
+    // measured a second time once the wrapper has its width.
+    //
+    // Not below half size: text that small is not read, it is scrolled to, so
+    // from there on the sheet scrolls sideways as it did before.
+    //
+    // Fitted again whenever the width to fit into or the content can have
+    // changed (the frame's width, an image arriving, a quote unfolded), and
+    // never because the frame's HEIGHT did: nothing in here reads it.
+    var FIT_FLOOR = 0.5;
+    var script = document.currentScript;
+    var sheet = null;
+    var fittedFor = -1;
+    var fit = function () {
+        var body = document.body;
+        var room = document.documentElement.clientWidth;
+        fittedFor = room;
+        if (room <= 0) { return; }
+
+        // No scrollbar while this measures. Left at `auto`, the body grew one
+        // for the moment between the old zoom going and the new one arriving,
+        // Chromium still counted it in the height read straight afterwards,
+        // and the frame kept a bar's worth of empty sheet at every change of
+        // width.
+        body.style.overflowX = "hidden";
+        if (sheet) { sheet.style.zoom = ""; sheet.style.width = ""; }
+
+        var natural = body.scrollWidth;
+        if (natural > room + 1) {
+            if (!sheet) {
+                sheet = document.createElement("div");
+                sheet.setAttribute("data-plmail-fit", "");
+                while (body.firstChild && body.firstChild !== script) { sheet.appendChild(body.firstChild); }
+                body.insertBefore(sheet, body.firstChild);
+            }
+
+            sheet.style.width = natural + "px";
+            var scale = room / body.scrollWidth;
+            if (scale < FIT_FLOOR) {
+                scale = FIT_FLOOR;
+                sheet.style.width = Math.floor(room / scale) + "px";
+            }
+            // Rounded down, so that what is left of a pixel is never one too many.
+            sheet.style.zoom = String(Math.floor(scale * 10000) / 10000);
+        }
+
+        body.style.overflowX = "";
+    };
+    fit();
+    window.addEventListener("load", fit);
+    // The width to fit into. A ResizeObserver as well as `resize`, and made
+    // before the one further down that reports heights: when the page around
+    // the frame changes its width, the observers run a frame BEFORE the resize
+    // event, and the height would be read off the old fit.
+    var refit = function () { if (document.documentElement.clientWidth !== fittedFor) { fit(); } };
+    window.addEventListener("resize", refit);
+    if (window.ResizeObserver) { new ResizeObserver(refit).observe(document.documentElement); }
+    document.addEventListener("load", function (event) { if (event.target && event.target.nodeName === "IMG") { fit(); } }, true);
+    document.addEventListener("click", function (event) {
+        if (event.target && event.target.closest && event.target.closest("[data-plmail-quote-toggle]")) { setTimeout(fit, 0); }
+    });
+
     var lastHeight = -1;
     var lastWidth = window.innerWidth;
     var measure = function () {
