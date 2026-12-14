@@ -14,7 +14,22 @@ import { settled } from "./support/motion";
  * Switching the summary feature on is a singleton setting every other spec
  * would see, so the three requests are answered here instead: the frame with
  * the box the server draws, the stream, and the reload after it.
+ *
+ * The search page no longer mounts the frame by itself (FORK.md 35: a plain
+ * search asks no model), so the spec puts it where it used to be.
  */
+
+/** The lazy frame the search page used to carry among its panels. */
+async function mountAnswerFrame(page: import("@playwright/test").Page): Promise<void> {
+    await page.locator("[data-fork-search-insight]").evaluate((panels) => {
+        const frame = document.createElement("turbo-frame");
+
+        frame.id = "fork-search-answer";
+        frame.setAttribute("target", "_top");
+        frame.setAttribute("src", "/mail/search/fork/answer?q=e2e");
+        panels.appendChild(frame);
+    });
+}
 
 const SHELL = `
 <turbo-frame id="fork-search-answer" target="_top">
@@ -56,6 +71,7 @@ test("the answer is written into its box, then drawn whole", async ({ page }, te
     });
 
     await page.goto("/mail/search?q=e2e");
+    await mountAnswerFrame(page);
 
     const frame = page.locator("turbo-frame#fork-search-answer");
     await expect(frame.locator('[data-fork-answer-state="streaming"]')).toBeAttached({ timeout: 10_000 });
@@ -87,6 +103,7 @@ test("done loads the finished answer into the frame", async ({ page }) => {
     );
 
     await page.goto("/mail/search?q=e2e");
+    await mountAnswerFrame(page);
 
     const frame = page.locator("turbo-frame#fork-search-answer");
     await expect(frame.locator('[data-fork-answer-state="ready"] [data-fork-answer-text]')).toHaveText("Dein Flug ist bestätigt.", { timeout: 10_000 });

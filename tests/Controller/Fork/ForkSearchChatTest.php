@@ -179,7 +179,9 @@ final class ForkSearchChatTest extends WebTestCase
         $this->client->request('GET', '/mail/search?q=buchungsbest%C3%A4tigung');
         self::assertSelectorExists('[data-fork-ai-search]');
         self::assertSelectorNotExists('[data-fork-search-chat]');
-        self::assertSelectorExists('#fork-search-answer');
+        // The panels of a plain search, without the summary (FORK.md 35).
+        self::assertSelectorExists('#fork-search-trips');
+        self::assertSelectorNotExists('#fork-search-answer');
         self::assertStringContainsString('Fernbus Musterstadt', (string) $this->client->getResponse()->getContent());
 
         // The sentence is not searched: no list, no panels, nothing asked of a model.

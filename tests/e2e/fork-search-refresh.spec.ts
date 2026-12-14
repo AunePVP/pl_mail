@@ -19,11 +19,6 @@ import { seed } from "./support/config";
  * for Back, so the page comes anew and the chat sent its question again.
  */
 
-const ANSWER = `
-<turbo-frame id="fork-search-answer" target="_top">
-    <div data-fork-answer-state="ready"><p data-fork-answer-text>Dein Flug ist bestätigt.</p></div>
-</turbo-frame>`;
-
 /** The chat as _chat.html.twig draws it, cut to what the controller reads (as fork-search-chat.spec.ts). */
 const CHAT = `
 <div data-controller="fork--search-chat"
@@ -67,31 +62,35 @@ async function refreshList(page: Page): Promise<void> {
     await page.waitForTimeout(300);
 }
 
-test("a list refresh leaves the search's AI boxes as they are", async ({ page }) => {
+test("a list refresh leaves the search's panels as they are", async ({ page }) => {
     seed("seed-mail");
 
     const loads: string[] = [];
 
-    await page.route(/\/mail\/search\/fork\/(trips|best|answer)\?q=e2e$/, async (route) => {
+    // "Kurz gesagt" is no longer among them (FORK.md 35); "Beste Treffer"
+    // stands in as the panel with something in it.
+    await page.route(/\/mail\/search\/fork\/(trips|best)\?q=e2e$/, async (route) => {
         const part = /fork\/(\w+)\?/.exec(route.request().url())?.[1] ?? "";
         loads.push(part);
 
         await route.fulfill({
             contentType: "text/html",
-            body: "answer" === part ? ANSWER : `<turbo-frame id="fork-search-${part}" target="_top"></turbo-frame>`,
+            body: "best" === part
+                ? `<turbo-frame id="fork-search-best" target="_top"><p data-fork-best-marker>Beste Treffer</p></turbo-frame>`
+                : `<turbo-frame id="fork-search-${part}" target="_top"></turbo-frame>`,
         });
     });
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/mail/search?q=e2e");
 
-    await expect(page.locator("[data-fork-answer-text]")).toHaveText("Dein Flug ist bestätigt.");
+    await expect(page.locator("[data-fork-best-marker]")).toHaveText("Beste Treffer");
 
     const before = [...loads];
 
     await refreshList(page);
 
-    await expect(page.locator("[data-fork-answer-text]")).toHaveText("Dein Flug ist bestätigt.");
+    await expect(page.locator("[data-fork-best-marker]")).toHaveText("Beste Treffer");
     expect(loads).toEqual(before);
 });
 
