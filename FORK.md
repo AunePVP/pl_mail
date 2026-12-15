@@ -1171,6 +1171,31 @@ mehr). `fork-search-answer.spec.ts` hängt den Frame für seinen Test selbst ein
 **Grund:** Wunsch des Nutzers: KI nur, wenn man sie ausdrücklich verlangt.
 **Kandidat fürs Original:** nein (betrifft nur Fork-Funktionen).
 
+### 36. Konversationslisten: Ordner über die IDs seiner Labels, ohne DISTINCT
+
+Der Posteingang in der Konversationsansicht brauchte auf dem Server rund 0,4 s, davon über die Hälfte
+für eine einzige Abfrage: die erste Seite der Liste. Die Liste hängte die Labels der Konversation per
+Join an und musste deshalb `DISTINCT` sein. Eine `DISTINCT`-Seite sortiert erst **alle**
+Konversationen des Ordners nach allen Spalten (bei 45 000 Zeilen auf der Platte, über `work_mem`),
+bevor sie die ersten 50 nimmt. Dazu kannte der Planer die Größe des Posteingangs nicht (er fragte
+nach `label.role`, nicht nach der Label-ID) und schätzte 3 000 statt 45 000 Zeilen.
+
+- `src/Repository/Mail/MessageThread/MailListQuery.php`, `withRole()`: auch auf Konversationsebene
+  erst die IDs der Labels der Rolle lesen (`roleLabelIds()`, wie das Original es auf E-Mail-Ebene
+  seit #922 tut) und als `EXISTS` prüfen (`:roleLabels MEMBER OF t.labels`), ohne Join und ohne
+  `DISTINCT`. Postgres behält dann beim Lesen nur die besten 50 (top-N heapsort).
+- Gemessen auf der Produktions-DB am 2026-12-15 (je 5 Läufe, Tab „Allgemein“, Sortierung „Ungelesene
+  zuerst“): Benutzer mit 54 000 Konversationen 240 → 64 ms, mit 14 000 Konversationen 100 → 23 ms.
+- Dafür eine Abfrage mehr je gebauter Liste (`SELECT id FROM label WHERE role IN (…)`, unter 1 ms).
+  `tests/Controller/Mail/ThreadListQueryBudgetTest.php`: `BUDGET` 36 → 38, `INBOX_BUDGET` 37 → 39,
+  `INBOX_FRAME_BUDGET` 19 → 20 (markiert). Bei einem Update, das diese Zahlen ändert: die des
+  Originals nehmen und um denselben Abstand erhöhen.
+
+**Datenbank:** keine Änderung.
+**Grund:** Posteingang und Ordner reagierten spürbar träge.
+**Kandidat fürs Original:** ja, Leistung für alle mit großen Postfächern (dort erst Issue, nur nach
+Freigabe).
+
 ## Update vom Original
 
 **Stand:** Der Fork steht auf **v0.5.0** (Update am 2026-12-10 von v0.4.1 über v0.4.2, v0.4.3, v0.4.4

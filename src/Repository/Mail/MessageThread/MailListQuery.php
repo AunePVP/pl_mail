@@ -379,19 +379,25 @@ final readonly class MailListQuery
      */
     private function withRole(QueryBuilder $qb, ListLevel $level, LabelRole $role): void
     {
-        if (ListLevel::Conversation === $level) {
-            $qb->join('t.labels', 'l')
-                ->andWhere('l.role = :role')
-                ->setParameter('role', $role)
-                ->distinct();
-
-            return;
-        }
-
         $ids = $this->roleLabelIds([$role]);
 
         if ([] === $ids) {
             $qb->andWhere('1 = 0');
+
+            return;
+        }
+
+        // FORK (FORK.md 36): a conversation by the role's label ids too, as an
+        // EXISTS rather than a join. The join made the list DISTINCT, and a
+        // DISTINCT page has to sort every conversation of the inbox on all its
+        // columns before it can take the first 50 (on disk past work_mem);
+        // without it Postgres keeps only the top 50 while it reads. With the
+        // ids written in, the planner also knows how big the inbox is instead
+        // of guessing a twentieth of thread_label. 54,000 conversations: 240 ms
+        // before, 64 ms after.
+        if (ListLevel::Conversation === $level) {
+            $qb->andWhere(':roleLabels MEMBER OF t.labels')
+                ->setParameter('roleLabels', $ids, ArrayParameterType::INTEGER);
 
             return;
         }
