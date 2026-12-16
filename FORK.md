@@ -1246,6 +1246,30 @@ Tests: `ForkProjektaktePushTest` (Konto im Hintergrund löschen, lokale Mails en
 `LocalMailPurger` an keinem Löschen-Listener vorbeikommen, betrifft das Original nicht, solange dort
 nichts an den Zuordnungen hängt.
 
+### 38. Mailansicht: kein Scrollbalken durch Zeilen ohne Höhe
+
+Nachtrag zu Abweichung 32. Eine Netflix-Mail zeigte neben dem Scrollbalken des Lesebereichs einen
+zweiten in der Mail. Am Ende vieler Newsletter steht Gmails „No-Wrap“-Trick: ein `<div>` voller
+geschützter Leerzeichen mit `line-height: 0`. Die Zeile ist 0 px hoch, die Buchstaben ragen aber
+8 px darunter heraus. Seit Abweichung 32 scrollt nicht mehr das Fenster des Rahmens, sondern der
+`<body>` (`overflow-x: auto` macht ihn auch senkrecht scrollbar), und der scrollte diese 8 px mit
+eigenem Balken; gemessen wurde die Höhe seines Inhalts (`body.scrollHeight`), nicht seine eigene.
+
+- `templates/mail/_frame_script.js`: der `<body>` bekommt `overflow-y: hidden` (gesetzt im Skript
+  wie `overflow: hidden` an der Wurzel), und `measure()` liest `body.offsetHeight` statt
+  `body.scrollHeight`. Der Body hat immer automatische Höhe (Stylesheets und Body-Stile der Mail
+  entfernt der Sanitizer), abgeschnitten wird also nur, was ohnehin unter einer Zeile hängt.
+  Seitwärts scrollt eine sehr breite Tabelle weiter (Abweichung 33).
+
+Änderung an einer Datei des Originals (markiert): `templates/mail/_frame_script.js`. Beim Update auf
+v0.5.1 (dort ändert sich die Höhenmessung) prüfen, ob die beiden Stellen noch nötig sind.
+
+Tests: `tests/e2e/fork-frame-scrollbars.spec.ts` („letters hanging below a line of no height …“).
+
+**Datenbank:** keine Änderung.
+**Grund:** Fehlerbehebung (sichtbar bei Netflix-Mails).
+**Kandidat fürs Original:** nur zusammen mit Abweichung 32, die das Original nicht hat.
+
 ## Update vom Original
 
 **Stand:** Der Fork steht auf **v0.5.0** (Update am 2026-12-10 von v0.4.1 über v0.4.2, v0.4.3, v0.4.4

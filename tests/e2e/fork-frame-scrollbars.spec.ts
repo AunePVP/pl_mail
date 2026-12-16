@@ -221,3 +221,39 @@ test("a table more than twice the frame's width is halved and scrolls sideways",
 
     expect(view.scrollHeight).toBe(view.innerHeight);
 });
+
+/**
+ * FORK (FORK.md 38): a line of no height whose letters hang below it.
+ *
+ * Newsletters end with Gmail's no-wrap trick, a row of non-breaking spaces at
+ * `line-height: 0`. The line is nothing tall, the letters are not, and their
+ * lower half stood 8px out of the bottom of <body>. Since FORK.md 32 <body> is
+ * the box that scrolls, so it scrolled those 8px with a scrollbar of its own
+ * beside the pane's — a Netflix mail did exactly that.
+ */
+test("letters hanging below a line of no height give the mail no scrollbar", async ({ page }) => {
+    await openMessage(page);
+
+    await showBody(page, `
+        <table style="width:100%;background:#e5e5e5"><tr><td style="height:500px">newsletter</td></tr></table>
+        <div style="line-height:0">${"&nbsp; ".repeat(30)}</div>
+    `);
+
+    const body = frame(page).contentFrame().locator("body");
+
+    await expect(body.locator("table")).toBeAttached();
+    await expect.poll(async () => (await frame(page).boundingBox())?.height ?? 0).toBeGreaterThan(450);
+    expect(await resizes(page, 500)).toEqual([]);
+
+    const box = await body.evaluate((element) => ({
+        clientWidth: element.clientWidth,
+        offsetWidth: element.offsetWidth,
+        offsetHeight: element.offsetHeight,
+        innerHeight: window.innerHeight,
+    }));
+
+    // No vertical scrollbar in the body, and the frame is the body's height:
+    // no strip of the sheet's white under the mail's own colour.
+    expect(box.clientWidth).toBe(box.offsetWidth);
+    expect(box.innerHeight).toBe(box.offsetHeight);
+});
