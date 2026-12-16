@@ -11,6 +11,8 @@ use App\Service\Fork\Search\ForkReranker;
 use App\Service\Fork\Search\ForkSearchAnswer;
 use App\Service\Fork\Search\ForkSearchCandidates;
 use App\Service\Fork\Search\ForkTripFinder;
+use App\Service\Layout\WorkspaceScope;
+use App\Domain\DTO\ParsedSearchQuery;
 use App\Service\Search\SearchQueryParser;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
@@ -53,6 +55,7 @@ final class ForkSearchInsightController extends AbstractController
         private readonly ForkSearchAnswer  $answers,
         private readonly ForkReranker      $reranker,
         private readonly ForkSearchCandidates $candidates,
+        private readonly WorkspaceScope    $workspaceScope,
     ) {
     }
 
@@ -68,7 +71,7 @@ final class ForkSearchInsightController extends AbstractController
         $this->releaseSession($request);
 
         $raw    = trim($request->query->getString('q'));
-        $parsed = $this->parser->parse($raw);
+        $parsed = $this->parse($user, $raw);
         $best   = [];
 
         if ('' !== $parsed->freeText && true === $this->reranker->isAvailable()) {
@@ -147,9 +150,25 @@ final class ForkSearchInsightController extends AbstractController
         return $response;
     }
 
-    private function question(User $user, string $raw): ?ForkAnswerRequest
+    /**
+     * The query as the result list underneath reads it: `space:<workspace>`
+     * (#783) narrows to that workspace's accounts, as SearchController does.
+     * Without it the best matches and the answer came from every account.
+     */
+    private function parse(User $user, string $raw): ParsedSearchQuery
     {
         $parsed = $this->parser->parse($raw);
+
+        if (null !== $parsed->space) {
+            $parsed->accountIds = $this->workspaceScope->forSpace($user, $parsed->space);
+        }
+
+        return $parsed;
+    }
+
+    private function question(User $user, string $raw): ?ForkAnswerRequest
+    {
+        $parsed = $this->parse($user, $raw);
 
         if ('' === $parsed->freeText) {
             return null;

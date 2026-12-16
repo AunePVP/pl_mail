@@ -67,3 +67,30 @@ test("the magnifier does nothing on an empty box", async ({ page }) => {
 
     await expect(page).toHaveURL(/\/mail\/inbox/);
 });
+
+/**
+ * FORK (FORK.md 37): "KI-Suche" asks the whole search, the chips with what is
+ * typed. It used to read only the input, and did nothing when everything was
+ * a chip. `space:` stays out: the chat searches every account.
+ */
+test("KI-Suche asks the chips with what is typed, without space:", async ({ page }) => {
+    await page.goto("/mail/inbox");
+    await box(page).fill("from:anna space:Arbeit ");
+    await expect(page.locator("#search-shell .search-chip")).toHaveCount(2);
+    await box(page).fill("rechnung mai");
+
+    await page.locator("[data-fork-ai-search]").click();
+
+    await expect(page).toHaveURL(/\/mail\/search\?q=from%3Aanna(%20|\+)rechnung(%20|\+)mai&fork_ai=1$/);
+});
+
+test("KI-Suche with only chips still asks", async ({ page }) => {
+    await page.goto("/mail/inbox");
+    await box(page).fill("from:anna ");
+    await expect(page.locator("#search-shell .search-chip")).toHaveCount(1);
+    await expect(box(page)).toHaveValue("");
+
+    await page.locator("[data-fork-ai-search]").click();
+
+    await expect(page).toHaveURL(/\/mail\/search\?q=from%3Aanna&fork_ai=1$/);
+});

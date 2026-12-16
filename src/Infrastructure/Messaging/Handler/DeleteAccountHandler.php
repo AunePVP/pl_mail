@@ -10,6 +10,7 @@ use App\Infrastructure\Messaging\Message\DeleteAccountMessage;
 use App\Repository\Job\BackgroundJob\BackgroundJobRepository;
 use App\Repository\Mail\Account\AccountMailPurgeRepository;
 use App\Repository\Mail\Account\AccountRepository;
+use App\Service\Fork\Projektakte\ForkProjektakteBulkErasure; // FORK (FORK.md 37)
 use App\Service\Job\JobNotifier;
 use App\Service\Mail\AccountCreator;
 use App\Service\Push\PushSubscriptionRegistry;
@@ -71,6 +72,8 @@ final readonly class DeleteAccountHandler
         private JobNotifier                $notifier,
         private EntityManagerInterface     $em,
         private LoggerInterface            $logger,
+        // FORK (FORK.md 37): filed mail is taken out of Projektakte batch by batch.
+        private ?ForkProjektakteBulkErasure $forkProjektakte = null,
     ) {
     }
 
@@ -139,7 +142,8 @@ final readonly class DeleteAccountHandler
         while ([] !== ($threadIds = $this->purge->threadIdBatch($accountId, self::BATCH))) {
             $messageIds = $this->purge->messageIdsInThreads($threadIds);
 
-            $this->withRetry(fn () => $this->purge->deleteThreadsAtomically($threadIds));
+            // FORK (FORK.md 37): through the Projektakte erasure.
+            $this->withRetry(fn () => $this->forkErase($messageIds, fn () => $this->purge->deleteThreadsAtomically($threadIds)));
 
             $removed += count($messageIds);
             $this->advance($jobId, $removed);
@@ -148,13 +152,32 @@ final readonly class DeleteAccountHandler
         // Messages caught between ingest and threading, which no thread batch
         // reaches. One statement each round, so atomic without help.
         while ([] !== ($messageIds = $this->purge->threadlessMessageIdBatch($accountId, self::BATCH))) {
-            $this->withRetry(fn () => $this->purge->deleteMessages($messageIds));
+            // FORK (FORK.md 37): through the Projektakte erasure.
+            $this->withRetry(fn () => $this->forkErase($messageIds, fn () => $this->purge->deleteMessages($messageIds)));
 
             $removed += count($messageIds);
             $this->advance($jobId, $removed);
         }
 
         return $removed;
+    }
+
+    /**
+     * FORK (FORK.md 37): run a batch's DELETE, and withdraw its filed mails
+     * from Projektakte once it has committed.
+     *
+     * @param list<int>        $messageIds
+     * @param callable(): mixed $delete
+     */
+    private function forkErase(array $messageIds, callable $delete): void
+    {
+        if (null === $this->forkProjektakte) {
+            $delete();
+
+            return;
+        }
+
+        $this->forkProjektakte->erase($messageIds, $delete);
     }
 
     /**

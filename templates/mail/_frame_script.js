@@ -125,7 +125,18 @@
     var refit = function () { if (document.documentElement.clientWidth !== fittedFor) { fit(); } };
     window.addEventListener("resize", refit);
     if (window.ResizeObserver) { new ResizeObserver(refit).observe(document.documentElement); }
-    document.addEventListener("load", function (event) { if (event.target && event.target.nodeName === "IMG") { fit(); } }, true);
+    // FORK (FORK.md 37): once a frame for every picture that arrived in it.
+    // Each fit() lays the page out three times; a newsletter's eighty
+    // pictures arriving one by one were two hundred and forty layouts. A
+    // requestAnimationFrame runs before the observer below reads the height,
+    // so that still reads the fitted page.
+    var fitQueued = false;
+    var fitSoon = function () {
+        if (fitQueued) { return; }
+        fitQueued = true;
+        window.requestAnimationFrame(function () { fitQueued = false; fit(); });
+    };
+    document.addEventListener("load", function (event) { if (event.target && event.target.nodeName === "IMG") { fitSoon(); } }, true);
     document.addEventListener("click", function (event) {
         if (event.target && event.target.closest && event.target.closest("[data-plmail-quote-toggle]")) { setTimeout(fit, 0); }
     });

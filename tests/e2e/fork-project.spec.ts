@@ -180,4 +180,13 @@ test("a refusal is said in the picker, which stays open", async ({ page }) => {
     // Escape closes it.
     await project.locator('[data-fork--project-picker-target="search"]').press("Escape");
     await expect(project.locator('[data-fork--project-picker-target="panel"]')).toBeHidden();
+
+    // FORK (FORK.md 37): also with the keyboard elsewhere, as on a tablet,
+    // where the search field is never focused.
+    await project.locator('[data-fork--project-picker-target="trigger"]').click();
+    await expect(project.locator('[data-fork--project-picker-target="search"]')).toBeFocused();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("Escape");
+    await expect(project.locator('[data-fork--project-picker-target="panel"]')).toBeHidden();
+    await expect(project.locator('[data-fork--project-picker-target="trigger"]')).toBeFocused();
 });

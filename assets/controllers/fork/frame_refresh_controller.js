@@ -18,12 +18,21 @@ export default class extends Controller {
                 frame.reload();
             } else if (frame !== null) {
                 // In a background tab: try again once it is looked at.
-                document.addEventListener("visibilitychange", () => frame.reload(), { once: true });
+                this.onVisible = () => frame.reload();
+                document.addEventListener("visibilitychange", this.onVisible, { once: true });
             }
         }, this.secondsValue * 1000);
     }
 
     disconnect() {
         clearTimeout(this.timer);
+
+        // FORK (FORK.md 37): a wait for the tab to be looked at outlived the
+        // frame it was for — the section reloaded meanwhile, or the page was
+        // left — and reloaded it once more, or a frame no longer on the page.
+        if (this.onVisible) {
+            document.removeEventListener("visibilitychange", this.onVisible);
+            this.onVisible = null;
+        }
     }
 }

@@ -11,6 +11,7 @@ use App\Entity\Mail\Message;
 use App\Entity\User\User;
 use App\Repository\Fork\ForkMessageProjectRepository;
 use App\Service\Mail\MailChangeRecorder;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -29,6 +30,12 @@ use Doctrine\ORM\EntityManagerInterface;
  *     is newly filed, the new assignment when it moves between projects, a
  *     DELETE when it is about none or undecided again. Queued, not sent: the
  *     click never waits for Projektakte (ForkProjektaktePush).
+ *
+ * Each runs with the message row locked (FORK.md 37). Two clicks in quick
+ * succession — a double click, two tabs, the app and the page — both found no
+ * row and both inserted one; the second ran into the unique key on message_id
+ * and answered 500. Locked, the second waits for the first and then finds its
+ * row, as if it had come a moment later.
  *
  * Nothing goes to the mail server. An assignment is plMail's and Projektakte's
  * business, not a keyword, label or flag that another client would show.
@@ -52,40 +59,67 @@ final readonly class ForkProjectAssigner
      */
     public function assign(Message $message, User $user, string $number): ForkMessageProject
     {
+        // Asked before the lock: it may wait on Projektakte.
         $project = $this->project($number);
-        $row     = $this->rows->forMessage($message) ?? new ForkMessageProject($message);
-        $known   = ForkProjectStatus::Assigned === $row->status && null !== $row->id;
 
-        $row->assign($project->number, $project->name, $user);
-        $this->em->persist($row);
-        $this->announce($message, true === $known ? ForkPushAction::Reassign : ForkPushAction::Send);
+        return $this->locked($message, function () use ($message, $user, $project): ForkMessageProject {
+            $row   = $this->rows->forMessage($message) ?? new ForkMessageProject($message);
+            $known = ForkProjectStatus::Assigned === $row->status && null !== $row->id;
 
-        return $row;
+            $row->assign($project->number, $project->name, $user);
+            $this->em->persist($row);
+            $this->announce($message, true === $known ? ForkPushAction::Reassign : ForkPushAction::Send);
+
+            return $row;
+        });
     }
 
     /** Looked at, and about no project. Needs no answer from Projektakte. */
     public function markNone(Message $message, User $user): ForkMessageProject
     {
-        $row = $this->rows->forMessage($message) ?? new ForkMessageProject($message);
+        return $this->locked($message, function () use ($message, $user): ForkMessageProject {
+            $row = $this->rows->forMessage($message) ?? new ForkMessageProject($message);
 
-        $row->markNone($user);
-        $this->em->persist($row);
-        $this->announce($message, ForkPushAction::Remove);
+            $row->markNone($user);
+            $this->em->persist($row);
+            $this->announce($message, ForkPushAction::Remove);
 
-        return $row;
+            return $row;
+        });
     }
 
     /** Back to undecided — no row, and null over JMAP. */
     public function clear(Message $message): void
     {
-        $row = $this->rows->forMessage($message);
+        $this->locked($message, function () use ($message): void {
+            $row = $this->rows->forMessage($message);
 
-        if (null === $row) {
-            return;
-        }
+            if (null === $row) {
+                return;
+            }
 
-        $this->em->remove($row);
-        $this->announce($message, ForkPushAction::Remove);
+            $this->em->remove($row);
+            $this->announce($message, ForkPushAction::Remove);
+        });
+    }
+
+    /**
+     * $change in one transaction that holds the message row, so a second
+     * request for the same message waits for this one's row.
+     *
+     * @template T
+     *
+     * @param callable(): T $change
+     *
+     * @return T
+     */
+    private function locked(Message $message, callable $change): mixed
+    {
+        return $this->em->wrapInTransaction(function () use ($message, $change): mixed {
+            $this->em->lock($message, LockMode::PESSIMISTIC_WRITE);
+
+            return $change();
+        });
     }
 
     /**

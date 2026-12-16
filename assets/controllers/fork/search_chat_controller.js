@@ -86,6 +86,10 @@ export default class extends Controller {
     disconnect() {
         this.#controller?.abort();
         this.#controller = null;
+        // FORK (FORK.md 37): an answer cut off by leaving left the button
+        // disabled in the page Turbo keeps for Back; the abort's `finally`
+        // no longer counts as current and does not reach it.
+        if (true === this.hasSubmitTarget) this.submitTarget.disabled = false;
     }
 
     send(event) {
@@ -148,7 +152,15 @@ export default class extends Controller {
             if (true === isCurrent()) {
                 this.#controller = null;
                 this.submitTarget.disabled = false;
-                this.inputTarget.focus({ preventScroll: true });
+
+                // FORK (FORK.md 37): back to the chat's box only when nothing
+                // else has the keyboard. An answer takes seconds; who has gone
+                // on to write a reply meanwhile went on typing in the chat.
+                const active = document.activeElement;
+
+                if (null === active || document.body === active || this.element.contains(active)) {
+                    this.inputTarget.focus({ preventScroll: true });
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ use App\Repository\Mail\Account\AccountMailPurgeRepository;
 use App\Repository\Mail\Account\AccountRepository;
 use App\Repository\Mail\Mailbox\MailboxRepository;
 use App\Repository\Mail\Pop3Uidl\Pop3UidlRepository;
+use App\Service\Fork\Projektakte\ForkProjektakteBulkErasure; // FORK (FORK.md 37)
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -75,6 +76,8 @@ final readonly class LocalMailPurger
         private StateManager               $state,
         private EntityManagerInterface     $em,
         private LoggerInterface            $logger,
+        // FORK (FORK.md 37): filed mail is taken out of Projektakte batch by batch.
+        private ?ForkProjektakteBulkErasure $forkProjektakte = null,
     ) {
     }
 
@@ -92,9 +95,10 @@ final readonly class LocalMailPurger
             $this->recordDestroyed($accountId, JmapObjectType::Email, $messageIds);
             $this->recordDestroyed($accountId, JmapObjectType::Thread, $threadIds);
 
-            $this->em->wrapInTransaction(function () use ($threadIds): void {
+            // FORK (FORK.md 37): through the Projektakte erasure.
+            $this->forkErase($messageIds, fn () => $this->em->wrapInTransaction(function () use ($threadIds): void {
                 $this->purge->deleteThreads($threadIds);
-            });
+            }));
 
             $removed += count($messageIds);
 
@@ -106,9 +110,10 @@ final readonly class LocalMailPurger
         while ([] !== ($messageIds = $this->purge->threadlessMessageIdBatch($accountId, self::BATCH))) {
             $this->recordDestroyed($accountId, JmapObjectType::Email, $messageIds);
 
-            $this->em->wrapInTransaction(function () use ($messageIds): void {
+            // FORK (FORK.md 37): through the Projektakte erasure.
+            $this->forkErase($messageIds, fn () => $this->em->wrapInTransaction(function () use ($messageIds): void {
                 $this->purge->deleteMessages($messageIds);
-            });
+            }));
 
             $removed += count($messageIds);
 
@@ -134,6 +139,24 @@ final readonly class LocalMailPurger
     }
 
     // ── Private ───────────────────────────────────────────────────────────────
+
+    /**
+     * FORK (FORK.md 37): run a batch's DELETE, and withdraw its filed mails
+     * from Projektakte once it has committed.
+     *
+     * @param list<int>        $messageIds
+     * @param callable(): mixed $delete
+     */
+    private function forkErase(array $messageIds, callable $delete): void
+    {
+        if (null === $this->forkProjektakte) {
+            $delete();
+
+            return;
+        }
+
+        $this->forkProjektakte->erase($messageIds, $delete);
+    }
 
     /**
      * @param list<int> $ids

@@ -17,6 +17,7 @@ use App\Service\Fork\Search\ForkSearchAnswer;
 use App\Service\Fork\Search\ForkSearchCandidates;
 use App\Service\Fork\Search\ForkTrip;
 use App\Service\Fork\Search\ForkTripFinder;
+use App\Service\Layout\WorkspaceScope;
 use App\Domain\DTO\ParsedSearchQuery;
 use App\Service\Search\SearchQueryParser;
 use DateTimeImmutable;
@@ -60,6 +61,7 @@ final class ForkSearchInsightMethod implements JmapMethod
         private readonly ForkReranker $reranker,
         private readonly ForkSearchCandidates $candidates,
         private readonly MessageRepository $messages,
+        private readonly WorkspaceScope $workspaceScope,
     ) {
     }
 
@@ -86,6 +88,12 @@ final class ForkSearchInsightMethod implements JmapMethod
         $raw = trim($raw);
         $parsed = $this->parser->parse($raw);
         $result = ['best' => null, 'trips' => null, 'answer' => null];
+
+        // `space:<workspace>` (#783): that workspace's accounts only, as the
+        // search itself reads it (SearchController).
+        if (null !== $parsed->space) {
+            $parsed->accountIds = $this->workspaceScope->forSpace($user, $parsed->space);
+        }
 
         if ('' === $parsed->freeText) {
             return $result;
