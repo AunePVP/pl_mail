@@ -117,6 +117,22 @@ final class ForkSearchRerankTest extends WebTestCase
     }
 
     /** Two equally good matches: last week's booking before July's. */
+    /**
+     * `space:` narrows the best matches as it narrows the list underneath: a
+     * name that is no workspace of the user's finds nothing (FORK.md 37).
+     */
+    public function testSpaceNarrowsTheBestMatches(): void
+    {
+        $this->seedThread('Flug XY1234 Buchungsbestätigung', '-3 days');
+        $this->winner = 'XY1234';
+
+        $this->client->request('GET', '/mail/search/fork/best?q=' . rawurlencode('Flug space:Nirgendwo'));
+
+        self::assertResponseIsSuccessful();
+        self::assertSelectorNotExists('[data-fork-best-row]');
+        self::assertSame([], $this->reranked, 'nothing to rank');
+    }
+
     public function testAmongEqualMatchesTheRecentOneComesFirst(): void
     {
         $old    = $this->seedThread('Flug XY1234 Buchungsbestätigung', '-120 days');

@@ -1171,6 +1171,56 @@ mehr). `fork-search-answer.spec.ts` hängt den Frame für seinen Test selbst ein
 **Grund:** Wunsch des Nutzers: KI nur, wenn man sie ausdrücklich verlangt.
 **Kandidat fürs Original:** nein (betrifft nur Fork-Funktionen).
 
+### 37. Fehlerbehebungen in Fork-Funktionen (Dezember 2026)
+
+Gefunden bei einer Durchsicht des Fork-Codes. Jeder Punkt ist ein Fehler in einer früheren Abweichung.
+
+- **Konto löschen, „Lokale Mails entfernen“ → Projektakte (Abweichung 30).** Beide löschen die Mails
+  stapelweise per SQL (`DeleteAccountHandler`, `LocalMailPurger`), bevor das Konto über das ORM geht.
+  Die Zuordnungen fallen per `ON DELETE CASCADE` mit weg, und `ForkProjektakteErasureListener` fand
+  danach nichts mehr: zugeordnete Mails blieben für immer in Projektakte. Neu:
+  `ForkProjektakteBulkErasure` fragt vor jedem Stapel, welche seiner Mails zugeordnet sind, und stellt
+  nach dem Commit ein „Entfernen“ für sie ein. Nicht vorher, denn der Zusteller entscheidet nach dem
+  Stand der Datenbank und hätte eine noch vorhandene Mail erneut gesendet.
+- **„Beste Treffer“ und `space:` (Abweichung 18, 22).** `ForkSearchInsightController` und
+  `ForkSearchInsightMethod` übernehmen die Konten des Arbeitsbereichs wie `SearchController`. Bisher
+  kamen die besten Treffer und die Antwort aus allen Konten.
+- **Projekt doppelt zuordnen (Abweichung 27).** Zwei Anfragen kurz nacheinander (zwei Tabs, App und
+  Seite) legten beide eine Zeile an; die zweite scheiterte am eindeutigen Schlüssel mit 500.
+  `ForkProjectAssigner` sperrt jetzt die Zeile der Mail (`SELECT … FOR UPDATE`) für die Dauer der
+  Änderung.
+- **Verschlüsselte Entwürfe (Abweichung 7).** Der Sanitizer beim Öffnen eines versiegelten Entwurfs
+  ließ nur die eigenen `data-*`-Marker des Editors durch und warf damit die Bildbearbeitung weg
+  (`data-pl-rotate`, `-crop`, `-size`, `data-plmail-original`). Die vier sind ergänzt;
+  `data-plmail-original` nur an einem `<img>` und nur als `data:image/…;base64`.
+- **„KI-Suche“ mit Chips (Abweichung 20).** Der Knopf las nur das Eingabefeld, nicht die Chips
+  (`from:anna`, `has:attachment`); bestand die Suche nur aus Chips, passierte nichts. Jetzt geht
+  die ganze Suche in den Chat, ohne `space:`: Der Chat schreibt eigene Suchen über alle Konten.
+- **Such-Chat (Abweichung 20).** Nach einer Antwort sprang der Cursor ins Chat-Feld, auch wenn man
+  inzwischen woanders schrieb. Jetzt nur, wenn nichts anderes den Fokus hat. Ein abgebrochener
+  Chat ließ den Senden-Knopf in der Seite für „Zurück“ gesperrt.
+- **Projektauswahl (Abweichung 27).** Escape schloss sie nur, solange ihr Suchfeld den Fokus hatte,
+  auf dem Handy also nie. Jetzt von überall, solange sie offen ist.
+- **Admin → Integrationen → Projektakte (Abweichung 30).** Ein Tab im Hintergrund hinterließ beim
+  Verlassen einen Listener, der den Bereich später noch einmal neu lud.
+- **Mailansicht (Abweichung 33).** Jedes geladene Bild passte die Mail sofort neu ein (drei Layouts
+  je Bild); jetzt höchstens einmal je Frame (`requestAnimationFrame`).
+
+Änderungen an Dateien des Originals (markiert): `DeleteAccountHandler.php`, `LocalMailPurger.php`
+(je ein optionaler Konstruktorparameter und eine Hilfsmethode), `encryption_controller.js`
+(`#clean`), `templates/mail/_frame_script.js`, `encryption-sending.spec.ts` (ein Test).
+
+Tests: `ForkProjektaktePushTest` (Konto im Hintergrund löschen, lokale Mails entfernen),
+`ForkSearchRerankTest` (`space:` ohne passenden Arbeitsbereich findet nichts),
+`fork-search-plain.spec.ts` (KI-Suche mit Chips), `fork-project.spec.ts` (Escape ohne Fokus),
+`encryption-sending.spec.ts` (Bildbearbeitung im versiegelten Entwurf).
+
+**Datenbank:** keine Änderung.
+**Grund:** Fehlerbehebung.
+**Kandidat fürs Original:** nein (betrifft Fork-Funktionen). Dass `DeleteAccountHandler` und
+`LocalMailPurger` an keinem Löschen-Listener vorbeikommen, betrifft das Original nicht, solange dort
+nichts an den Zuordnungen hängt.
+
 ## Update vom Original
 
 **Stand:** Der Fork steht auf **v0.5.0** (Update am 2026-12-10 von v0.4.1 über v0.4.2, v0.4.3, v0.4.4

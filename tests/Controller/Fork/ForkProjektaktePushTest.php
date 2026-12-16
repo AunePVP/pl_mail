@@ -13,6 +13,8 @@ use App\Entity\Label\Label;
 use App\Entity\Mail\Message;
 use App\Entity\Mail\MessageThread;
 use App\Entity\User\User;
+use App\Infrastructure\Messaging\Handler\DeleteAccountHandler;
+use App\Infrastructure\Messaging\Message\DeleteAccountMessage;
 use App\Jmap\Method\Mail\EmailGetMethod;
 use App\Jmap\Protocol\JmapContext;
 use App\Jmap\Session\SessionBuilder;
@@ -20,6 +22,8 @@ use App\Service\Fork\Projektakte\ForkEmlHeaders;
 use App\Service\Fork\Projektakte\ForkProjektakteCourier;
 use App\Service\Fork\Projektakte\ForkProjektaktePushMessage;
 use App\Service\Fork\Projektakte\ForkProjektaktePushTick;
+use App\Service\Mail\AccountRemoval;
+use App\Service\Mail\LocalMailPurger;
 use App\Service\Mail\MessageEraser;
 use App\Service\Maintenance\DataResetter;
 use App\Service\Maintenance\ResetScope;
@@ -253,6 +257,56 @@ final class ForkProjektaktePushTest extends WebTestCase
         self::assertSame(['PUT /mails', 'PUT /mails', 'DELETE /mails', 'DELETE /mails'], $this->shape());
         self::assertSame([], $this->projektakte->mails);
         self::assertSame([], $this->outbox());
+    }
+
+    /**
+     * FORK (FORK.md 37): Settings → Remove deletes the mail batch by batch in
+     * plain SQL before the account row; the assignments go with it, so each
+     * batch has to say which of its mails were filed.
+     */
+    public function testRemovingTheAccountInTheBackgroundTakesItsFiledMailOut(): void
+    {
+        $filed = $this->seedMessage();
+        $this->seedMessage();
+
+        $this->choose($filed, ['number' => 'BS-0000-0001']);
+        $this->deliver();
+        self::assertCount(1, $this->projektakte->mails);
+
+        $accountId = (int) $this->account->id;
+        $job       = self::getContainer()->get(AccountRemoval::class)->start($this->account, $this->user);
+
+        (self::getContainer()->get(DeleteAccountHandler::class))(new DeleteAccountMessage((int) $job->id));
+
+        $this->em->clear();
+        self::assertNull($this->em->find(Account::class, $accountId));
+        self::assertSame([['remove', 0]], $this->outbox(), 'only the filed one, once');
+
+        self::getContainer()->get(ForkProjektakteCourier::class)->deliverDue(30.0);
+
+        self::assertSame(['PUT /mails', 'DELETE /mails'], $this->shape());
+        self::assertSame([], $this->projektakte->mails);
+    }
+
+    /** FORK (FORK.md 37): "Purge local mail" deletes the same way and keeps the account. */
+    public function testPurgingLocalMailTakesFiledMailOut(): void
+    {
+        $filed = $this->seedMessage();
+        $this->seedMessage();
+
+        $this->choose($filed, ['number' => 'BS-0000-0001']);
+        $this->deliver();
+
+        self::getContainer()->get(LocalMailPurger::class)->purge($this->account);
+
+        self::assertSame(0, (int) $this->connection->fetchOne('SELECT count(*) FROM message WHERE account_id = ?', [$this->account->id]));
+        self::assertSame([['remove', 0]], $this->outbox());
+
+        $this->em->clear();
+        self::getContainer()->get(ForkProjektakteCourier::class)->deliverDue(30.0);
+
+        self::assertSame(['PUT /mails', 'DELETE /mails'], $this->shape());
+        self::assertSame([], $this->projektakte->mails);
     }
 
     /** A data reset empties `message` by TRUNCATE, past the ORM; it queues the DELETEs first itself. */

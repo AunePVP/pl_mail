@@ -1125,7 +1125,20 @@ export default class extends Controller {
     async #clean(html) {
         const { default: DOMPurify } = await import("dompurify");
 
-        return DOMPurify(window).sanitize(html, {
+        const purify = DOMPurify(window);
+
+        // FORK (FORK.md 37): a picture's original travels in the sealed draft
+        // as a data: URI (#502), which DOMPurify's URI check refuses for an
+        // attribute it does not know. Kept when it is a picture and nothing
+        // else, so it can never point the editor at an address.
+        purify.addHook("uponSanitizeAttribute", (node, data) => {
+            if ("data-plmail-original" === data.attrName) {
+                data.forceKeepAttr = "IMG" === node.nodeName && /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\s]*$/i.test(data.attrValue);
+                data.keepAttr = data.forceKeepAttr;
+            }
+        });
+
+        return purify.sanitize(html, {
             FORBID_TAGS: ["style", "script", "iframe", "frame", "object", "embed", "form", "input", "button", "base", "meta", "link"],
             // FORK (FORK.md): no data-* beyond the editor's own markers. The
             // editor is the app's own page, and DOMPurify keeps every data-*
@@ -1133,7 +1146,10 @@ export default class extends Controller {
             // `data-controller` that Stimulus starts here, with the session's
             // CSRF token at hand (e.g. mail--thread-read POSTing on connect).
             ALLOW_DATA_ATTR: false,
-            ADD_ATTR: ["data-quoted", "data-pl-signature", "data-quote-sealed", "data-pl-var", "data-pl-signature-pinned", "data-quote-wrapped", "target"],
+            // FORK (FORK.md 37): and a picture's edits (image_edit.js), which
+            // a sealed draft opened again lost: rotation, crop, size, original.
+            ADD_ATTR: ["data-quoted", "data-pl-signature", "data-quote-sealed", "data-pl-var", "data-pl-signature-pinned", "data-quote-wrapped", "target",
+                "data-pl-rotate", "data-pl-crop", "data-pl-size", "data-plmail-original"],
         });
     }
 

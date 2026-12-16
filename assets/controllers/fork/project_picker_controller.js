@@ -40,6 +40,7 @@ export default class extends Controller {
 
     connect() {
         this._boundClose = this._closeOnOutsideClick.bind(this);
+        this._boundEscape = this._escapeKey.bind(this);
         this._busy = false;
     }
 
@@ -63,8 +64,26 @@ export default class extends Controller {
         this._load();
 
         document.addEventListener("click", this._boundClose, { capture: true });
+        document.addEventListener("keydown", this._boundEscape, { capture: true });
         window.addEventListener("scroll", this._boundClose, { capture: true });
         window.addEventListener("resize", this._boundClose);
+    }
+
+    /**
+     * FORK (FORK.md 37): Escape closes the picker wherever the keyboard is —
+     * on a phone or tablet the search field is never focused, and a click on
+     * the panel's empty space takes the focus from it. Only key() heard it, so
+     * Escape did nothing there, or went on to the page's own shortcuts.
+     */
+    _escapeKey(event) {
+        if ("Escape" !== event.key || this.panelTarget.classList.contains("hidden")) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        this._close();
+        this.triggerTarget.focus();
     }
 
     /** Narrow the list to the projects whose number or name contains what was typed. */
@@ -288,6 +307,7 @@ export default class extends Controller {
         }
 
         document.removeEventListener("click", this._boundClose, { capture: true });
+        document.removeEventListener("keydown", this._boundEscape, { capture: true });
         window.removeEventListener("scroll", this._boundClose, { capture: true });
         window.removeEventListener("resize", this._boundClose);
 

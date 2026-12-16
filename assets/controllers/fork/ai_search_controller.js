@@ -17,7 +17,8 @@ export default class extends Controller {
         event.preventDefault();
 
         const input = this.element.parentElement?.querySelector('input[name="q"]');
-        const q = (input?.value ?? "").trim();
+        const shell = this.element.closest("#search-shell");
+        const q = [...this.#chips(shell), input?.value ?? ""].join(" ").replace(/\s+/g, " ").trim();
 
         if ("" === q) {
             input?.focus();
@@ -42,5 +43,20 @@ export default class extends Controller {
         forgetSearchChat(q);
 
         Turbo.visit(`${this.urlValue}?q=${encodeURIComponent(q)}&fork_ai=1`, { frame: LIST_FRAME_ID });
+    }
+
+    /**
+     * FORK (FORK.md 37): the filters the box shows as chips once they are
+     * typed out (mail/search_controller.js #absorb, #drawChips) — "from:anna",
+     * "has:attachment" — are part of the search as much as what is typed.
+     * Read only the input, the button asked about half a question, and about
+     * nothing at all when everything was a chip. `space:` is left out: the
+     * chat writes its own searches over every account, and the box adds it by
+     * itself to every search for whoever chose that (#783).
+     */
+    #chips(shell) {
+        return [...(shell?.querySelectorAll('[data-mail--search-target="chips"] .search-chip > .truncate') ?? [])]
+            .map((text) => (text.textContent ?? "").trim())
+            .filter((token) => "" !== token && false === token.toLowerCase().startsWith("space:"));
     }
 }

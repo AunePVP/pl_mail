@@ -154,6 +154,40 @@ test.describe("writing encrypted mail", () => {
         await expect(page.locator(`${DOCK} ${EDITOR}, #compose_inline ${EDITOR}`).first()).toContainText("Second paragraph, still secret.", { timeout: 15000 });
     });
 
+    // FORK (FORK.md 37): the fork's sanitizer for an opened sealed draft kept
+    // only the editor's own data-* markers, and a picture's edits are data-*
+    // too: the turn, the crop, the size and the original were gone.
+    test("a picture's edits survive a sealed draft opened again", async ({ page }) => {
+        const email = await person(page);
+        const subject = `Sealed picture ${Date.now()}`;
+        const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+        await compose(page, [OWN], subject, "A picture below.");
+        await expect.poll(() => held(email, subject)?.sealedDraft ?? false, { timeout: 15000 }).toBe(true);
+        const first = held(email, subject)!.draft;
+
+        await page.locator(`${DOCK} ${EDITOR}`).evaluate((editor, src) => {
+            const image = document.createElement("img");
+            image.src = src;
+            image.setAttribute("data-pl-rotate", "90");
+            image.setAttribute("data-pl-crop", "0,0,0.5,0.5");
+            image.setAttribute("data-pl-size", "small");
+            image.setAttribute("data-plmail-original", src);
+            editor.append(image);
+        }, png);
+        await page.locator(`${DOCK} ${EDITOR}`).pressSequentially(" More.");
+        await expect.poll(() => held(email, subject)?.draft !== first, { timeout: 15000 }).toBe(true);
+
+        await page.goto("/mail/drafts");
+        await mailRow(page, subject).click();
+
+        const image = page.locator(`${DOCK} ${EDITOR} img, #compose_inline ${EDITOR} img`).first();
+        await expect(image).toHaveAttribute("data-pl-rotate", "90", { timeout: 15000 });
+        await expect(image).toHaveAttribute("data-pl-crop", "0,0,0.5,0.5");
+        await expect(image).toHaveAttribute("data-pl-size", "small");
+        await expect(image).toHaveAttribute("data-plmail-original", png);
+    });
+
     test("keeps Encrypt and Sign switched off when a sealed draft is opened again", async ({ page }) => {
         const email = await person(page);
         const subject = `Changed my mind ${Date.now()}`;
