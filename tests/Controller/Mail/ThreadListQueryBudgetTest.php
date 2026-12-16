@@ -113,7 +113,14 @@ final class ThreadListQueryBudgetTest extends WebTestCase
     // the tasks, each answering both (WorkspaceNews::pulse()). The other
     // workspaces' counts add nothing for somebody with one workspace, which
     // the fixture user is.
-    private const int BUDGET = 36;
+    //
+    // FORK (FORK.md 36): 38, because a conversation list filed under a role
+    // reads the role's label ids first, as an email list always has
+    // (MailListQuery::roleLabelIds()): one indexed read of `label` per list
+    // built, and a page with a sidebar builds up to two role lists besides its
+    // own. Per list, never per row; it keeps the inbox query from sorting
+    // every conversation the reader has.
+    private const int BUDGET = 38;
 
     /**
      * The ceiling for the INBOX alone: one above BUDGET, and the one read that
@@ -132,8 +139,10 @@ final class ThreadListQueryBudgetTest extends WebTestCase
      *
      * Raised with BUDGET, by the same two reads, for #265, by the same
      * three for #639, and by the same two for #783.
+     *
+     * FORK (FORK.md 36): and by the same two for the role's label ids.
      */
-    private const int INBOX_BUDGET = 37;
+    private const int INBOX_BUDGET = 39;
 
     /**
      * The ceiling for the same list NAVIGATED rather than visited.
@@ -197,7 +206,9 @@ final class ThreadListQueryBudgetTest extends WebTestCase
      * come out of one grouped read (countTabsForUnifiedInbox()): those were
      * three reads of the whole inbox, the largest fixed cost of a tab click.
      */
-    private const int INBOX_FRAME_BUDGET = 19;
+    // FORK (FORK.md 36): 20, for the one read of the Inbox role's label ids
+    // the conversation list now makes (see BUDGET).
+    private const int INBOX_FRAME_BUDGET = 20;
 
     private KernelBrowser $client;
     private Connection $connection;
