@@ -54,6 +54,16 @@
     // message must still scroll inside it.
     document.documentElement.style.overflow = "hidden";
 
+    // FORK (FORK.md 38): and <body> never scrolls down. Being the box that
+    // scrolls sideways makes it one that can scroll down too (overflow-x:
+    // auto turns a visible overflow-y into auto), and a mail can stand out
+    // below a body of auto height without being taller: Gmail's no-wrap
+    // trick, non-breaking spaces at `line-height: 0`, is a line of no height
+    // whose letters hang 8px under it. A Netflix mail scrolled those 8px with
+    // a scrollbar of its own. Clipped, and measured by the body's own height
+    // below, rather than the height of what it holds.
+    document.body.style.overflowY = "hidden";
+
     // FORK (FORK.md 33): a mail wider than the frame is shrunk to fit it, the
     // way Apple Mail shows it, instead of scrolling sideways.
     //
@@ -145,7 +155,10 @@
     var lastWidth = window.innerWidth;
     var measure = function () {
         return Math.max(
-            document.body.scrollHeight,
+            // FORK (FORK.md 38): offsetHeight, not scrollHeight: what stands
+            // out below the body is clipped (above), and counting it left a
+            // strip of the sheet's white under the mail's own colour.
+            document.body.offsetHeight,
             document.documentElement.scrollHeight
         );
     };
