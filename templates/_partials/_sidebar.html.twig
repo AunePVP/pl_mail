@@ -744,6 +744,8 @@ controller instead — the scroll position and which trees are open.
             </span>
         </a>
         {% endif %}
+        {# FORK (FORK.md 39): the chat view, one row under the mail views. #}
+        {% include 'fork/chat/_nav.html.twig' with { drawerClose: _drawerClose } only %}
 
         {# Drawer only. On a wide screen the calendar is a panel that slides in
            beside the mail, and a control for that is not a destination — as a

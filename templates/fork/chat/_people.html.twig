@@ -1,0 +1,22 @@
+{#
+    FORK (FORK.md 39): the inside of the chat list's <ul> — a search box and one
+    row per person. Shared by the list page and by the page with a chat open, so
+    both draw the same list.
+
+    The search box is not in here: it is the list's first row (_toolbar.html.twig),
+    outside the regions a refresh morphs.
+
+    Variables:
+      people   list<ForkChatPerson>
+      q        string
+      current  ?string  address of the chat that is open, if any
+#}
+{% if people is empty %}
+    <li class="px-4 py-8 text-center text-sm text-ink-faint" data-fork-chat-empty>
+        {{ (q|default('') != '' ? 'chat.empty_search' : 'chat.empty')|trans({}, 'fork') }}
+    </li>
+{% else %}
+    {% for person in people %}
+        {% include 'fork/chat/_person_row.html.twig' with { person: person, current: current|default(null) } only %}
+    {% endfor %}
+{% endif %}

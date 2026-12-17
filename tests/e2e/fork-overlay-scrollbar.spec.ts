@@ -65,12 +65,21 @@ test("the thumb can be dragged", async ({ page }) => {
 
     await scroller(page).hover();
     await page.mouse.wheel(0, 40);
-    await expect(thumb(page)).toHaveCSS("opacity", "1");
+    await expect.poll(() => scroller(page).evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 
-    const before = await scroller(page).evaluate((element) => element.scrollTop);
+    // Onto the thumb at once, and only then wait for it to be fully shown.
+    // The thumb takes the pointer for 800 ms after a scroll and needs 600 ms
+    // of that to fade in, so "wait until opacity is 1, then move" left some
+    // 100 ms to reach it: one more button in the message header was enough to
+    // miss that, and the drag then selected text instead. A pointer resting on
+    // the thumb keeps it shown, which is also what a hand does.
     const box = (await thumb(page).boundingBox())!;
 
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(thumb(page)).toHaveCSS("opacity", "1");
+
+    const before = await scroller(page).evaluate((element) => element.scrollTop);
+
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 80, { steps: 4 });
     await page.mouse.up();

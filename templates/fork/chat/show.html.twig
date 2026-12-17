@@ -1,0 +1,30 @@
+{#
+    FORK (FORK.md 39): a chat opened by its own address — the people list stays
+    on the left, the chat is open on the right. Like mail/thread.html.twig, but
+    the list is real here, because the page knows it: the same people.
+
+    Variables: page (ForkChatPage), people (list<ForkChatPerson>), q (string)
+
+    The chat pane's own bubbles come from the same fragment the reading pane
+    fetches (_chat.html.twig), so a click on a row and a reload show one thing.
+#}
+{% extends '_layout/_mailbox.html.twig' %}
+
+{% block title %}{{ page.person.name }} — {{ 'app.name'|trans }}{% endblock %}
+
+{# `page` here is a chat, not a page number: the toolbar would do sums with it. #}
+{% block inbox_toolbar %}{% include 'fork/chat/_toolbar.html.twig' with { q: '' } only %}{% endblock %}
+
+{% block message_list %}
+    {% include 'fork/chat/_people.html.twig' with { people: people, q: q|default(''), current: page.person.address } only %}
+{% endblock %}
+
+{% block pane_open %}true{% endblock %}
+{# Where the reading pane takes turns with the list (below lg) the chat has the
+   whole width, as a conversation does; beside it, the people stay. #}
+{% block list_hidden %}hidden lg:flex{% endblock %}
+{% block reading_hidden %}{% endblock %}
+
+{% block reading_pane %}
+    {% include 'fork/chat/_chat.html.twig' with { page: page } only %}
+{% endblock %}

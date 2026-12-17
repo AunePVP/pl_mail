@@ -653,6 +653,9 @@ which of the two is happening.
             } %}
         {% endblock %}
 
+        {# FORK (FORK.md 39): Mails | Chats, the row under the toolbar on the Inbox and the chat list. #}
+        {% include 'fork/chat/_view_switch.html.twig' only %}
+
         {# Optional tabs row (inbox only).
 
            The wrapper is always here even when the row is not, because it is

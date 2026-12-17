@@ -1,0 +1,23 @@
+{#
+    FORK (FORK.md 39): the sidebar row of the chat view, drawn like the other
+    plain nav rows (see "All mail" in _partials/_sidebar.html.twig). The marker
+    `data-list-frame` makes it swap the list alone on a mail page and stay an
+    ordinary link elsewhere — ui--sidebar decides, so it is the same markup here.
+
+    Variables:
+      drawerClose  string  the drawer copy's close action, '' on the desktop rail
+#}
+{% set _href = path('app_fork_chat_list') %}
+<a href="{{ _href }}"
+   data-list-frame
+   class="nav-item flex items-center justify-between gap-2 px-3 rounded-lg transition-colors {{ sidebar_row_state(_href) }}"
+   data-nav-tier="row"
+   data-ui--sidebar-target="link"
+   data-action="{{ drawerClose|default('') }}"
+   title="{{ 'chat.nav'|trans({}, 'fork') }}"
+>
+    <span class="flex items-center gap-2">
+        <i class="fa-regular fa-comments w-4" aria-hidden="true"></i>
+        <span class="rail-hide">{{ 'chat.nav'|trans({}, 'fork') }}</span>
+    </span>
+</a>

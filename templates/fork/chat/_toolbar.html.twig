@@ -1,0 +1,27 @@
+{#
+    FORK (FORK.md 39): the first row of the chat list, in place of the mail
+    list's toolbar and at exactly its height and padding, so the rule under it
+    continues the one under the pane headers beside it (the --pane-header-h
+    rule of _list_toolbar.html.twig and _thread_content.html.twig). Holds the
+    person search: a GET form with `q`.
+
+    Outside the list's first region, so a refresh never touches the field
+    somebody is typing in. The empty "pagination" region stays: a refresh of
+    the list needs all three regions on both sides
+    (mail--mail-pane#_swapRegions) and otherwise replaces the whole list.
+
+    Variables: q (string)
+#}
+<div class="flex flex-col px-3 py-1 border-b border-line bg-raised shrink-0" data-fork-chat-search>
+    <div class="flex items-center min-h-[var(--pane-header-h)]">
+        <form method="get" action="{{ path('app_fork_chat_list') }}" role="search" class="relative w-full">
+            <label for="fork-chat-search-q" class="sr-only">{{ 'chat.search_label'|trans({}, 'fork') }}</label>
+            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-faint pointer-events-none" aria-hidden="true"></i>
+            <input id="fork-chat-search-q" type="search" name="q" value="{{ q|default('') }}"
+                   placeholder="{{ 'chat.search_placeholder'|trans({}, 'fork') }}"
+                   autocomplete="off"
+                   class="w-full h-8 pl-8 pr-3 text-sm rounded-lg bg-field border border-field-border text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-accent">
+        </form>
+    </div>
+</div>
+<div data-list-region="pagination" class="contents"></div>

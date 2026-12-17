@@ -259,6 +259,13 @@ final readonly class QuoteCollapser
             return true;
         }
 
+        // FORK (FORK.md 39): Open-Xchange App Suite writes its German
+        // attribution INSIDE the blockquote. Only a blockquote qualifies, never
+        // a wrapper whose leading text merely contains it.
+        if ('blockquote' === strtolower($element->localName) && true === self::isOxAttribution($lead)) {
+            return true;
+        }
+
         // Outlook / generic client dividers — strong, low-false-positive text.
         if (true === $this->isOriginalMessageDivider($lead)) {
             return true;
@@ -311,6 +318,20 @@ final readonly class QuoteCollapser
             . '|le\b.{1,240}?\ba\s+écrit\s*:'
             . '|el\b.{1,240}?\bescribió\s*:'
             . '|am\b.{1,240}?\bschrieb\b.{0,160}?:)/isu',
+            $lead,
+        );
+    }
+
+    /**
+     * FORK (FORK.md 39): Open-Xchange's "Max Mustermann <max@example.org> hat
+     * am 12.12.2026 10:21 CET geschrieben:" — a name, an optional address, the
+     * date, and nothing else before "geschrieben:". (Its English form, "On …
+     * wrote:" inside the blockquote, is caught by isAttribution() already.)
+     */
+    private static function isOxAttribution(string $lead): bool
+    {
+        return 1 === preg_match(
+            '/^[^:<>!?]{1,120}?(?:<[^<>\s]+@[^<>\s]+>)?\s*hat\s+am\s+.{1,80}?\bgeschrieben\s*:/isu',
             $lead,
         );
     }

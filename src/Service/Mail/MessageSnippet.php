@@ -97,7 +97,7 @@ final readonly class MessageSnippet
      * every stored preview is made again the next time its row is listed,
      * instead of the list showing old lines beside new ones.
      */
-    public const int VERSION = 1;
+    public const int VERSION = 2; // FORK (FORK.md 39): 1 → 2, QuoteCollapser now finds Open-Xchange's quote
 
     public function __construct(private QuoteCollapser $quotes)
     {

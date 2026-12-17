@@ -1,0 +1,31 @@
+{#
+    FORK (FORK.md 39): the items of one page of a chat, oldest first — date
+    pills, subject changes and bubbles. Both the pane fragment (_chat) and the
+    "load older" request render this; the second is prepended by fork--chat.
+
+    The first node is the cursor: `data-before` is the id to ask for the page
+    above this one, empty when this page starts at the first mail. The script
+    reads it and takes the node out, so only the newest page's stays behind.
+
+    Variables:
+      page  ForkChatPage
+#}
+<span hidden data-fork-chat-cursor data-before="{{ page.olderBefore ?? '' }}"></span>
+{% for item in page.items %}
+    {% if item.kind == 'day' %}
+        {% set _fmt = item.at|date('Y') == 'now'|date('Y') ? 'EEEdMMM' : 'EEEdMMMy' %}
+        {# The key is the day as the server drew it, for fork--chat to tell where
+           two pages meet on one day without asking the browser's timezone. #}
+        <div class="flex justify-center px-3 pt-4 pb-2" data-fork-chat-day="{{ item.at|date('Y-m-d') }}">
+            <span class="px-3 py-1 rounded-full bg-sunken text-xs text-ink-muted">{{ item.at|intl_date(_fmt) }}</span>
+        </div>
+    {% elseif item.kind == 'subject' %}
+        <div class="flex justify-center px-6 pt-2 pb-1" data-fork-chat-subject="{{ item.subject }}">
+            <span class="max-w-full text-center text-xs text-ink-faint break-words">
+                <i class="fa-regular fa-bookmark mr-1" aria-hidden="true"></i>{{ item.subject ?: 'thread.no_subject'|trans }}
+            </span>
+        </div>
+    {% elseif item.kind == 'bubble' %}
+        {% include 'fork/chat/_bubble.html.twig' with { item: item } only %}
+    {% endif %}
+{% endfor %}

@@ -1,0 +1,35 @@
+{#
+    FORK (FORK.md 39): the whole mail, loaded on demand under its bubble — the
+    answer of app_fork_chat_message. The same frame id as the region it fills, so
+    it can be used as a Turbo frame as well as injected by fork--chat.
+
+    The body is mail/_message_body, which frames the mail in a sandboxed iframe
+    and carries its own controllers (mail--message-frame, mail--remote-images);
+    they connect when this lands in the page, so nothing here has to start them.
+
+    Variables:
+      message  Message
+#}
+<turbo-frame id="fork_chat_full_{{ message.id }}">
+    <div class="rounded-xl border border-line bg-surface px-3 py-3 md:px-4" data-fork-chat-full-body>
+        <h3 class="text-sm font-semibold text-ink break-words" data-thread-subject>
+            {{ message.subject ?: 'thread.no_subject'|trans }}
+        </h3>
+        <div class="mt-1 mb-3">
+            {% include 'mail/_message_details.html.twig' with { message: message } only %}
+        </div>
+
+        {% if message.hasAttachments %}
+            <div class="flex flex-wrap items-center gap-2 mb-3">
+                <span class="text-xs font-medium text-ink-faint">{{ 'message.attachments'|trans }}</span>
+                {% for part in message.messageParts %}
+                    {% if part.isListed %}
+                        {% include 'mail/_attachment_chip.html.twig' with { part: part } only %}
+                    {% endif %}
+                {% endfor %}
+            </div>
+        {% endif %}
+
+        {% include 'mail/_message_body.html.twig' with { message: message } only %}
+    </div>
+</turbo-frame>

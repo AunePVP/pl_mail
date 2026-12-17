@@ -1,0 +1,20 @@
+{#
+    FORK (FORK.md 39): the chat list — one row per person, as a mailbox page.
+
+    Variables: people (list<ForkChatPerson>), q (string)
+
+    The scope stays `*`: a sync of any mailbox can change a person's last mail
+    and unread count, and the list refreshes itself on that.
+#}
+{% extends '_layout/_mailbox.html.twig' %}
+
+{% block title %}{{ 'chat.heading'|trans({}, 'fork') }} — {{ 'app.name'|trans }}{% endblock %}
+
+{# Not the mail toolbar: its select-all, paging and bulk actions are about
+   conversations, and a person row is none. A first row of the same height
+   holding the search instead. #}
+{% block inbox_toolbar %}{% include 'fork/chat/_toolbar.html.twig' with { q: q|default('') } only %}{% endblock %}
+
+{% block message_list %}
+    {% include 'fork/chat/_people.html.twig' with { people: people, q: q|default(''), current: null } only %}
+{% endblock %}

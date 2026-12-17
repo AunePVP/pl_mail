@@ -1,0 +1,115 @@
+{#
+    FORK (FORK.md 39): the chat with one person, as a pane fragment — the same
+    kind of thing as mail/_thread_content.html.twig, so it stays self-contained:
+    no {% extends %}, no block dependencies. Rendered as the fragment the reading
+    pane fetches and inside show.html.twig.
+
+    Deliberately NOT mail--thread-read: opening a chat must not mark anything
+    read. The unread dot of a bubble goes when the mail is read the usual way.
+
+    Variables:
+      page  ForkChatPage
+#}
+{% import '_partials/_sender_picture.html.twig' as pictures %}
+{% set person = page.person %}
+{% set _picture = sender_picture(person.address, false) %}
+
+<div class="mail-sheet flex flex-col flex-1 min-h-0"
+     data-controller="fork--overlay-scrollbar fork--chat"
+     data-fork--chat-older-url-value="{{ path('app_fork_chat_show', { with: person.address }) }}"
+     data-fork--chat-flash-class-value="ring-2 ring-accent"
+     data-fork--chat-clamp-class-value="line-clamp-[12]"
+     data-fork--chat-labels-value="{{ {
+         more:     'chat.more'|trans({}, 'fork'),
+         less:     'chat.less'|trans({}, 'fork'),
+         whole:    'chat.whole_mail'|trans({}, 'fork'),
+         hideWhole: 'chat.hide_whole_mail'|trans({}, 'fork'),
+         loading:  'chat.loading'|trans({}, 'fork'),
+         failed:   'chat.failed'|trans({}, 'fork'),
+         older:    'chat.older'|trans({}, 'fork'),
+         olderLoading: 'chat.older_loading'|trans({}, 'fork'),
+     }|json_encode }}"
+     data-fork-chat="{{ person.address }}">
+
+    {# Toolbar: the same height as the list's, as in the conversation view. #}
+    <div class="px-3 py-1 border-b border-line flex-shrink-0">
+        <div class="flex items-center gap-2 min-h-[var(--pane-header-h)]">
+            <button type="button"
+                    data-action="click->mail--mail-pane#close"
+                    aria-label="{{ 'message.back'|trans }}"
+                    title="{{ 'message.back'|trans }}"
+                    class="action-btn flex items-center justify-center h-8 rounded-lg text-ink-muted hover:text-ink hover:bg-hover transition-colors">
+                <i class="fa-solid fa-arrow-left text-sm" aria-hidden="true"></i>
+                <span class="action-btn-label">{{ 'message.back'|trans }}</span>
+            </button>
+
+            <span {{ pictures.attributes(person.address, false, _picture) }}
+                  class="relative overflow-hidden flex-shrink-0 flex items-center justify-center rounded-full
+                         w-8 h-8 text-xs font-semibold select-none {{ person.address|avatar_tone }}"
+                  aria-hidden="true">{{ person.name|avatar_initial(person.address) }}{{ pictures.image(_picture) }}</span>
+            <div class="min-w-0 flex-1 leading-tight">
+                <div class="truncate text-sm font-semibold text-ink" data-fork-chat-name>{{ person.name }}</div>
+                {% if person.name != person.address %}
+                    <div class="truncate text-xs text-ink-muted">{{ person.address }}</div>
+                {% endif %}
+            </div>
+
+            {# Whether the pages loaded so far hold unread mail from this person, as
+               a bubble draws it (see _bubble.html.twig). Not the whole chat on a
+               long one; the button's wording is about the whole chat anyway. #}
+            {% set _hasUnread = page.items|filter(i => i.kind == 'bubble' and not i.own and i.message.seenAt is null)|length > 0 %}
+            <div class="ml-auto flex items-center gap-1">
+                {% if _hasUnread %}
+                    <form method="post" action="{{ path('app_fork_chat_read') }}" class="flex"
+                          data-action="submit->fork--chat#markRead" data-fork--chat-target="readForm">
+                        <input type="hidden" name="_token" value="{{ csrf_token('fork-chat-read') }}">
+                        <input type="hidden" name="with" value="{{ person.address }}">
+                        <button type="submit"
+                                title="{{ 'chat.mark_read'|trans({}, 'fork') }}"
+                                aria-label="{{ 'chat.mark_read'|trans({}, 'fork') }}"
+                                data-fork-chat-mark-read
+                                class="action-btn flex items-center justify-center h-8 rounded-lg text-ink-muted hover:text-ink hover:bg-hover transition-colors">
+                            <i class="fa-regular fa-envelope-open text-sm" aria-hidden="true"></i>
+                            <span class="action-btn-label">{{ 'chat.mark_read'|trans({}, 'fork') }}</span>
+                        </button>
+                    </form>
+                {% endif %}
+                <span class="flex">{% include '_partials/_pane_controls.html.twig' only %}</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="flex-1 overflow-y-auto"
+         data-fork--chat-target="scroller"
+         data-fork--overlay-scrollbar-target="scroller">
+        <div class="w-full py-4">
+            <div class="flex justify-center pb-2 {{ page.olderBefore is null ? 'hidden' : '' }}" data-fork--chat-target="olderRow">
+                <button type="button"
+                        data-action="click->fork--chat#older"
+                        data-fork--chat-target="older"
+                        data-before="{{ page.olderBefore ?? '' }}"
+                        class="px-3 py-1.5 rounded-full text-xs font-medium text-ink-muted bg-sunken hover:text-ink hover:bg-hover transition-colors">
+                    {{ 'chat.older'|trans({}, 'fork') }}
+                </button>
+            </div>
+
+            <div data-fork--chat-target="items">
+                {% include 'fork/chat/_items.html.twig' with { page: page } only %}
+            </div>
+
+            {# What a chat does not do yet: write. Answering goes through the
+               normal view of the person's newest mail. #}
+            {% if page.latestIncoming is not null and page.latestIncoming.thread is not null %}
+                <div class="flex justify-center px-4 pt-5 pb-2" data-fork-chat-reply>
+                    <a href="{{ path('app_mail_thread', { id: page.latestIncoming.thread.id }) }}"
+                       data-action="click->mail--mail-pane#open"
+                       data-turbo-prefetch="false"
+                       class="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-accent transition-colors">
+                        <i class="fa-solid fa-reply text-[11px]" aria-hidden="true"></i>
+                        {{ 'chat.reply_latest'|trans({}, 'fork') }}
+                    </a>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
