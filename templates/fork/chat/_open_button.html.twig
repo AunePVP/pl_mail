@@ -1,0 +1,21 @@
+{#
+    FORK (FORK.md 39): the icon button in a message's header that opens the chat
+    with the person this mail is to or from. Nothing for a mail with no such
+    person (fork_chat_counterpart returns null, e.g. a mail to yourself).
+
+    Variables:
+      message  Message
+#}
+{% set _who = fork_chat_counterpart(message) %}
+{% if _who is not null %}
+    {% set _label = 'chat.open_button'|trans({ '%name%': _who.name ?: _who.address }, 'fork') %}
+    {# stop: the header's own click toggles the message open and closed. #}
+    <a href="{{ path('app_fork_chat_show', { with: _who.address }) }}"
+       data-action="click->mail--mail-pane#open:stop"
+       data-turbo-prefetch="false"
+       title="{{ _label }}"
+       aria-label="{{ _label }}"
+       class="flex items-center justify-center w-8 h-8 rounded-lg text-ink-muted hover:text-ink hover:bg-hover transition-colors">
+        <i class="fa-regular fa-comments text-[15px]" aria-hidden="true"></i>
+    </a>
+{% endif %}

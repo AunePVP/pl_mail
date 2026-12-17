@@ -1,0 +1,63 @@
+{#
+    FORK (FORK.md 39): one person in the chat list.
+
+    Rebuilt from the server on every list refresh and morphed into the page
+    (mail--mail-pane#_morphRows), so the row carries no state the server does not
+    know: a stable id from the address, and the open chat only as `current`.
+
+    Variables:
+      person   ForkChatPerson
+      current  ?string  the address of the chat that is open beside the list
+#}
+{% import '_partials/_sender_picture.html.twig' as pictures %}
+{% set _unread = person.unread > 0 %}
+{% set _seed = person.address %}
+<li id="fork_chat_person_{{ person.address }}"
+    class="group relative hover:shadow-sm"
+    {% if current|default(null) is same as(person.address) %}data-selected="true" aria-current="true"{% endif %}
+    data-fork-chat-person="{{ person.address }}"
+    data-unread="{{ _unread ? 'true' : 'false' }}">
+    <a href="{{ path('app_fork_chat_show', { with: person.address }) }}"
+       data-action="click->mail--mail-pane#open"
+       data-turbo-prefetch="false"
+       draggable="false"
+       class="absolute inset-0 z-0"
+       aria-label="{{ person.name }}"
+       tabindex="-1"></a>
+
+    <div class="pointer-events-none relative flex items-center gap-3 pl-3 pr-4 list-row-y cursor-pointer transition-colors
+                {{ _unread ? 'row-unread' : 'bg-transparent' }} hover:bg-white/60 dark:hover:bg-white/[0.06]">
+        {% set _picture = sender_picture(person.address, false) %}
+        <span {{ pictures.attributes(person.address, false, _picture) }}
+              class="relative overflow-hidden flex-shrink-0 flex items-center justify-center rounded-full
+                     w-10 h-10 text-sm font-semibold select-none {{ _seed|avatar_tone }}"
+              aria-hidden="true">{{ person.name|avatar_initial(_seed) }}{{ pictures.image(_picture) }}</span>
+
+        <div class="flex-1 min-w-0">
+            <div class="flex items-baseline justify-between gap-2">
+                <span class="truncate text-sm {{ _unread ? 'font-semibold text-ink' : 'font-medium text-ink-muted' }}">{{ person.name }}</span>
+                <span class="flex-shrink-0 text-xs whitespace-nowrap {{ _unread ? 'text-accent' : 'text-ink-faint' }}">
+                    {% if person.lastAt|date('Y-m-d') == 'now'|date('Y-m-d') %}
+                        {{ person.lastAt|date(clock.time) }}
+                    {% elseif person.lastAt|date('Y') == 'now'|date('Y') %}
+                        {{ person.lastAt|intl_date('dMMM') }}
+                    {% else %}
+                        {{ person.lastAt|intl_date('dMMMy') }}
+                    {% endif %}
+                </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 mt-0.5">
+                <span class="truncate text-sm {{ _unread ? 'text-ink-soft' : 'text-ink-muted' }}">
+                    {%- if person.preview != '' -%}
+                        {{ person.lastOwn ? 'chat.you'|trans({ '%text%': person.preview }, 'fork') : person.preview }}
+                    {%- endif -%}
+                </span>
+                {% if _unread %}
+                    <span class="flex-shrink-0 text-xs font-semibold px-1.5 py-0.5 rounded-full bg-accent text-accent-ink"
+                          data-fork-chat-unread
+                          aria-label="{{ 'chat.unread'|trans({ '%count%': person.unread }, 'fork') }}">{{ person.unread }}</span>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</li>

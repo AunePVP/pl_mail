@@ -1270,6 +1270,157 @@ Tests: `tests/e2e/fork-frame-scrollbars.spec.ts` („letters hanging below a lin
 **Grund:** Fehlerbehebung (sichtbar bei Netflix-Mails).
 **Kandidat fürs Original:** nur zusammen mit Abweichung 32, die das Original nicht hat.
 
+### 39. Chat-Ansicht je Person (Testbau)
+
+Eine zweite Art, Mail zu lesen, neben Liste und Unterhaltung: links Personen, rechts der Verlauf mit
+einer Person als Blasen wie in einem Messenger, eigene Mail rechts, fremde links. Gebaut als
+**Testbau** (2026-12-17), um die Idee an echter Mail auszuprobieren; im Chat selbst kann man noch
+nicht schreiben.
+
+**Was man sieht.** In der Seitenleiste steht unter „Alle Mails“ der Eintrag „Chats“
+(`/mail/fork/chats`): eine Zeile je Person mit Name, Zeit und Vorschau der neuesten Mail („Du: …“ bei
+eigener) und der Zahl ungelesener Mails, darüber ein Suchfeld. Ein Klick öffnet den Chat im
+Lesebereich (`/mail/fork/chat?with=<Adresse>`). In jeder geöffneten Mail steht neben dem Datum ein
+Chat-Knopf, der den Chat mit dem Absender öffnet (bei eigener Mail mit dem ersten Empfänger).
+Im Chat: Datumstrenner, eine Zeile mit dem Betreff, wo er wechselt, und je Mail eine Blase mit
+
+- nur dem, was der Absender diesmal geschrieben hat: Die mitgeschickte ursprüngliche Mail und die
+  Signatur sind abgeschnitten, lange Texte nach 12 Zeilen gekürzt („Mehr“);
+- oben einem Verweis auf die beantwortete Mail (Name oder „Du“, erste Worte), wenn das nicht die Blase
+  direkt darüber ist. Ein Klick springt zu ihrer Blase; liegt sie in einem anderen Chat, öffnet er sie; ist
+  sie nicht im Postfach, steht dort der Anfang des mitgeschickten Zitats;
+- den Anhängen, der Uhrzeit und „Ganze Mail“: klappt die Mail darunter so auf, wie die
+  Unterhaltungsansicht sie zeigt (`mail/_message_body.html.twig`, also mit Rahmen, Warnungen und
+  Bilder-Leiste);
+- einer Karte statt Text, wenn die Mail keinen eigenen Text hat: „Weitergeleitete Mail“ mit dem Anfang
+  der weitergeleiteten, sonst der Betreff. Ein Hinweis steht bei Bildern oder einer Tabelle im eigenen
+  Text und bei Antworten, die zwischen den Zeilen des Zitats stehen (dann zeigt die Blase die ganze
+  Mail, Zitatzeilen mit „> “).
+
+„Ältere laden“ holt die 40 Mails davor. Einen Chat zu öffnen ändert nichts: Nichts wird als gelesen
+markiert. Dafür steht im Kopf des Chats „Alles als gelesen markieren“, sobald eine geladene Blase
+ungelesen ist: Der Knopf markiert alle ungelesenen Mails dieser Person (höchstens 500 je Klick, die
+neuesten zuerst) über `ThreadStatusUpdater::markRead()`, also auf demselben Weg wie das normale
+Gelesen-Markieren, mit Zählern, JMAP und dem Flag auf dem Mailserver (`ForkChatMarkRead`).
+
+**Umschalter „Mails | Chats“ (Nachtrag vom selben Tag).** Im Posteingang steht unter der
+Werkzeugleiste, in der Chat-Liste unter dem Suchfeld an derselben Stelle ein Umschalter. „Chats“ schaltet die Chat-Ansicht für den
+Benutzer generell ein: Der Posteingang (`app_mail_inbox`, auch ein gemeinsamer Posteingang) **ist**
+dann die Chat-Liste. `ForkChatViewSubscriber` leitet jeden GET dorthin um (`kernel.controller`, nach
+der Firewall; die Query bleibt, weil `?compose=…` darüber läuft) und zeichnet bei einer Unteranfrage
+(`WorkspaceRedrawController`) die Chat-Liste an Stelle des Posteingangs. Damit landet alles, was zum
+Posteingang führt, bei den Chats: Anmeldung, die installierte App, „Zurück“ aus einer Mail, `g i`,
+Benachrichtigungen, das Nachladen der Liste. Markiert, Gesendet, Entwürfe, Ordner, Labels und Suche
+bleiben Mail-Listen und zeigen keinen Umschalter. Die Wahl steht in den vorhandenen
+Benutzereinstellungen unter dem Schlüssel `fork.chat_view` (über `User::getSetting()` /
+`setSetting()`, keine Konstante in `User.php`), gilt also auf allen Geräten; die
+Konfigurationssicherung nimmt sie nicht mit (`ForkChatView`).
+
+**Was zu einem Chat gehört** (`ForkChat`, `ForkChatRepository`):
+
+- Eine Person ist eine E-Mail-Adresse, über alle Konten des Benutzers (`UserAccounts::inMail()`).
+- In ihren Chat gehört, was sie geschickt hat, und eigene Mail, bei der sie in An oder CC steht.
+- Eingehende Mail nur mit Kategorie Primary, Forums oder ohne; nie Entwürfe, Papierkorb, Spam oder
+  verschwundene Zeilen (über die Label-IDs der Rollen, wie Abweichung 36). Dieselbe Mail in zwei
+  Ordnern (gleiche Message-ID) erscheint einmal.
+- **Eigene Mail** erkennt der Chat nicht nur an der Kontoadresse: Im Bürokonto tragen 18.777 Mails das
+  Label Gesendet, aber nur 540 haben die Adresse des Kontos als Absender. Eigene Adressen sind die
+  Kontoadressen, die Aliase und jede Absenderadresse, die auf mindestens 5 der neuesten 400 Mails
+  mit Label Gesendet steht (`ForkChatOwnAddresses`, eine Abfrage je Anfrage). Eine gefundene Mail gilt
+  als eigen, wenn sie Gesendet trägt oder von einer eigenen Adresse kommt.
+- Die Personenliste entsteht aus den neuesten 3.000 empfangenen Mails je Konto und den neuesten 300
+  gesendeten, höchstens 60 Personen, ohne eigene Adressen und ohne Maschinen (`noreply`,
+  `mailer-daemon`, `notification` …). Die Suche sucht in diesem Fenster. Wer weiter zurückliegt, ist
+  über den Chat-Knopf an einer seiner Mails erreichbar.
+
+**Der Text einer Blase** (`ForkChatTextExtractor`, `ForkChatTextMarkup`, `ForkChatTextRules`): Das
+Zitat endet an derselben Stelle wie die „···“ der Mailansicht und die Vorschau der Liste
+(`QuoteCollapser`). Die Signatur beginnt an der Zeile `-- `, an einer Grußformel (deutsch, englisch,
+französisch; auch zwei auf einer Zeile) oder an „Von meinem iPhone gesendet“ und Ähnlichem. Eine
+Signatur ohne solche Marke bleibt stehen. Besteht eine Mail nur aus Anrede, Gruß und Signatur, ist der
+Text leer (Karte). „Danke“ allein bleibt eine Nachricht. Im Zweifel bleibt mehr stehen: Ein Zitat, das
+stehen bleibt, stört; verschluckter eigener Text wäre ein Fehler.
+
+**Zitat aus dem Webmail von Open-Xchange.** `QuoteCollapser` erkannte Antworten aus OX App Suite
+nicht: Dort steht die Zeile „Name <adresse> hat am 12.12.2026 10:21 CET geschrieben:“ als erste Zeile
+**im** Zitatblock. Im Bürokonto betraf das 14 % der Antworten (fast alle von Kollegen); die „···“
+fehlten, und die Vorschau der Liste zeigte das Zitat. Jetzt gilt ein `<blockquote>`, dessen Text so
+beginnt, als Zitatanfang (nur der Block selbst, nie ein umgebendes Element). `MessageSnippet::VERSION`
+steht deshalb auf 2: Gespeicherte Vorschauen werden neu gebildet, sobald ihre Zeile das nächste Mal
+in einer Liste steht (je Seite, kein Lauf über alle Mails).
+
+**Gemessen auf der Produktion** (2026-12-17, nur lesend, nur Zählwerte): Zitat in 93 % der 2.500
+neuesten Antworten des Bürokontos abgeschnitten (vorher 78 %); Blase typisch 179 Zeichen, 3 Zeilen;
+0 Fehler über 5.800 Mails, 1,5 ms je Mail. Jede sechste Büro-Mail hat keinen eigenen Text (Karte): 7 %
+Weiterleitungen ohne Kommentar, 9 % nur Gruß und Signatur. In 4 % bleibt eine Signatur ohne Grußformel
+stehen. Im privaten Konto sind 78 % der „Mails zwischen Personen“ formatierte Mails von Shops und
+Portalen; dort taugt die Ansicht wenig. Personenliste ~100 ms, ein Chat 100–225 ms (der größte hat
+4.900 Mails). Schneller geht es nur mit einem Index auf die Empfänger: Eigene Mail an eine Person
+findet sich nur, indem alle rund 19.000 eigenen Mails gelesen werden.
+
+**Bekannte Grenzen des Testbaus**
+
+- Kein Schreibfeld im Chat; „Auf die letzte Mail antworten“ öffnet deren Unterhaltung.
+- „Alles als gelesen markieren“ erscheint nur, wenn eine **geladene** Blase ungelesen ist. Liegt das
+  Ungelesene weiter oben, erst „Ältere laden“. Ob nach 500 Mails noch welche übrig sind, sagt der
+  Knopf nicht.
+- Der Umschalter steht bei jedem Benutzer im Posteingang, auch wenn er die Chats nie benutzt.
+- Mit eingeschalteter Chat-Ansicht ist in der Seitenleiste „Chats“ hervorgehoben, nicht
+  „Posteingang“; beide Zeilen führen dann zur selben Liste.
+- Der Eintrag „Chats“ fehlt in einer selbst eingerichteten Seitenleiste eines Arbeitsbereichs
+  (`_sidebar_custom.html.twig`); dort führt nur der Chat-Knopf an einer Mail hinein.
+- Eigene Mail von einer selten benutzten Absenderadresse (im Bürokonto etwa 10 Mails) fehlt im Chat:
+  Gesucht wird über die eigenen Adressen, nicht über das Label Gesendet (halbiert die Ladezeit).
+- Ein Chat über die Adresse einer Maschine lässt sich öffnen; nur die Liste lässt Maschinen weg.
+- Verschlüsselte Mail, deren Text der Server nicht hat, erscheint als Karte.
+- Die iOS-App kennt die Ansicht nicht.
+
+Neu: `src/Service/Fork/Chat/` (`ForkChat`, `ForkChatOwnAddresses`, `ForkChatAddress`, die
+Wertobjekte `ForkChatPerson`, `ForkChatPage`, `ForkChatItem`, `ForkChatReference`, `ForkChatText`,
+und `ForkChatTextExtractor`, `ForkChatTextMarkup`, `ForkChatTextRules`),
+`ForkChatView`, `ForkChatMarkRead` ebenda, `src/EventSubscriber/Fork/ForkChatViewSubscriber.php`,
+`src/Repository/Fork/ForkChatRepository.php`, `src/Controller/Fork/ForkChatController.php`
+(`app_fork_chat_list`, `app_fork_chat_show`, `app_fork_chat_message`, `app_fork_chat_view`,
+`app_fork_chat_read`),
+`src/Twig/Fork/ForkChatExtension.php` (`fork_chat_counterpart()`, `fork_chat_view()`),
+`templates/fork/chat/`,
+`assets/controllers/fork/chat_controller.js`, Schlüssel `chat.*` in `translations/fork.*.yaml`,
+`src/Command/Test/SeedForkChatCommand.php` (`app:test:seed-fork-chat`, nur Testumgebung) mit
+`src/Repository/Fork/ForkChatSeedRepository.php`. Tests:
+`tests/Service/Fork/Chat/ForkChatTextExtractorTest.php`, `tests/Service/Fork/ForkQuoteCollapserOxTest.php`,
+`tests/Service/Fork/ForkChatTimelineTest.php`, `tests/Controller/Fork/ForkChatTest.php`,
+`tests/Controller/Fork/ForkChatViewTest.php`, `tests/e2e/fork-chat.spec.ts`.
+
+Änderungen an Dateien des Originals (markiert):
+
+- `src/Service/Mail/QuoteCollapser.php`: eine Bedingung in `isQuoteStart()` und `isOxAttribution()`.
+- `src/Service/Mail/MessageSnippet.php`: `VERSION` 1 → 2. Hebt das Original die Zahl selbst an, beim
+  Update die höhere nehmen und um eins erhöhen.
+- `templates/_partials/_sidebar.html.twig`: ein `include` von `fork/chat/_nav.html.twig` nach „Alle
+  Mails“.
+- `templates/_layout/_mailbox.html.twig`: ein `include` von `fork/chat/_view_switch.html.twig` in
+  `list_frame`, direkt **nach** dem Block `inbox_toolbar` (eigene Zeile unter der Werkzeugleiste,
+  außerhalb der `data-list-region`-Bereiche, damit das Nachladen der Liste sie nicht anfasst; das
+  Partial zeichnet nur auf `app_mail_inbox*` und `app_fork_chat*`). Die Werkzeugleiste muss die erste
+  Zeile der Liste bleiben: Über ihr verschob der Umschalter sie um 43 px, und die Linie unter ihr lief
+  nicht mehr mit den Kopfzeilen der Bereiche daneben durch (`message-pane.spec.ts`,
+  `workspaces.spec.ts`). Die Chat-Liste hat deshalb als erste Zeile eine gleich hohe mit dem Suchfeld
+  (`fork/chat/_toolbar.html.twig`).
+- `templates/mail/_thread_message.html.twig`: ein `include` von `fork/chat/_open_button.html.twig` in
+  `thread-message-meta`, nach dem Abmelden-Chip.
+
+Nebenbei: `tests/e2e/fork-overlay-scrollbar.spec.ts` (Abweichung 34) zieht den Scrollbalken jetzt,
+indem der Zeiger sofort auf ihn geht und erst dann auf die volle Deckkraft gewartet wird. Vorher
+blieben dafür rund 100 ms (800 ms greifbar, 600 ms Einblenden); der zusätzliche Knopf im Mailkopf
+genügte, um das zu verfehlen (6 von 8 Läufen rot, am Verhalten für Menschen ändert sich nichts).
+
+**Datenbank:** keine Änderung.
+**Grund:** Wunsch der Nutzer nach einer Ansicht wie in einem Messenger; „je Person“ statt „je
+Unterhaltung“, damit falsch getrennte Unterhaltungen (10 % der Antworten im Altbestand) keine Rolle
+spielen.
+**Kandidat fürs Original:** die OX-Regel in `QuoteCollapser` ja (Fehlerbehebung; erst Issue, nur nach
+Freigabe). Die Chat-Ansicht höchstens als Idee.
+
 ## Update vom Original
 
 **Stand:** Der Fork steht auf **v0.5.0** (Update am 2026-12-10 von v0.4.1 über v0.4.2, v0.4.3, v0.4.4

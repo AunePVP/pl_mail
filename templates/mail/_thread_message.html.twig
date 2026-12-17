@@ -241,6 +241,8 @@ Variables:
             {% include 'fork/project/_chip.html.twig' with { message: message } only %}
             {# FORK (FORK.md): Unsubscribe from List-Unsubscribe, always in this spot. #}
             {% include 'fork/_unsubscribe.html.twig' with { message: message, variant: 'chip' } only %}
+            {# FORK (FORK.md 39): open the chat with the person this mail is to or from. #}
+            {% include 'fork/chat/_open_button.html.twig' with { message: message } only %}
 
             <span class="thread-message-date text-xs text-ink-faint whitespace-nowrap">
                 {# Date through the locale, time through the user's 12/24-hour

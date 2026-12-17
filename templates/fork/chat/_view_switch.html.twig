@@ -1,0 +1,45 @@
+{#
+    FORK (FORK.md 39): the switch between the mail view and the chat view, a
+    row of its own at the top of the list on the Inbox and on the chat list —
+    one include in _layout/_mailbox.html.twig, so both draw it in the same
+    place and it does not jump when one switches.
+
+    Outside every data-list-region on purpose: a background refresh morphs the
+    regions and never this, and it has no state a refresh could change (the
+    setting only changes by the redirect this form's post answers with).
+
+    A real form with two submit buttons: it works without JS, and
+    data-turbo-frame="_top" takes the whole page along to the redirect instead
+    of leaving the list frame, as the conversation-view switch does.
+
+    Only where it means something. The mail lists that share this layout
+    (Starred, Sent, a label, a search) are left without it: "Chats" there would
+    lead away from what the sidebar says the user chose.
+#}
+{% set _route = app.request.attributes.get('_route') %}
+{% if _route starts with 'app_mail_inbox' or _route starts with 'app_fork_chat' %}
+    {% set _on = fork_chat_view() %}
+    {% set _segment = 'flex items-center gap-1.5 h-7 px-3 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer' %}
+    <form method="post" action="{{ path('app_fork_chat_view') }}" data-turbo-frame="_top"
+          class="flex items-center px-3 py-1 border-b border-line bg-raised shrink-0"
+          data-fork-chat-switch>
+        <input type="hidden" name="_token" value="{{ csrf_token('fork-chat-view') }}">
+        <div role="group" aria-label="{{ 'chat.switch.label'|trans({}, 'fork') }}"
+             class="grid grid-flow-col auto-cols-fr rounded-pane border border-line overflow-hidden">
+            <button type="submit" name="on" value="0"
+                    aria-pressed="{{ _on ? 'false' : 'true' }}"
+                    data-fork-chat-switch-side="mails"
+                    class="{{ _segment }} {{ _on ? 'text-ink-muted hover:bg-hover' : 'bg-accent text-accent-ink' }}">
+                <i class="fa-regular fa-envelope text-[13px]" aria-hidden="true"></i>
+                {{ 'chat.switch.mails'|trans({}, 'fork') }}
+            </button>
+            <button type="submit" name="on" value="1"
+                    aria-pressed="{{ _on ? 'true' : 'false' }}"
+                    data-fork-chat-switch-side="chats"
+                    class="{{ _segment }} {{ _on ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:bg-hover' }}">
+                <i class="fa-regular fa-comments text-[13px]" aria-hidden="true"></i>
+                {{ 'chat.switch.chats'|trans({}, 'fork') }}
+            </button>
+        </div>
+    </form>
+{% endif %}
